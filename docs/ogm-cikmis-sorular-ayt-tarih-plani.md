@@ -61,3 +61,10 @@ Bu artefaktlar private kalır; öğrenci API'si bunları doğrudan sunmaz.
 şık için en fazla 372 sabit ses birimi demektir; yinelenen metinler manifest
 düzeyinde tek kayda düşürülür. Kaggle LLM köprüsü bu TTS hattından bağımsızdır:
 LLM yanıtı dinamik, soru/şık sesleri ise önceden üretilmiş sabit varlıklardır.
+
+İlk manifest `data/private/ogm-released-ayt-history-v5-audio-input-v1/manifest.json`
+altında hazırdır: 62 soru, 372 birim ve 368 benzersiz metin içerir. Mevcut
+Kaggle V5 koşucusu rakam içeren sesletimleri ayrı telaffuz doğrulamasına
+bıraktığından 67 birim bu ilk koşumda bekletilir; kalan 305 birim doğrudan
+üretim adaydır. Rakamlı birimler için normalizasyon kuralı ve ayrı Kaggle
+koşumu tamamlanmadan yerel Piper geri dönüşü kullanılır.

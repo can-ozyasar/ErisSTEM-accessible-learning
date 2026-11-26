@@ -27,6 +27,7 @@ from .job_store import (
     TableReviewStore,
     make_session_factory,
 )
+from .kaggle_llm_bridge import kaggle_llm_router
 from .learning_operations import LearningOperationsStore
 from .learning_routes import learning_router
 from .local_tts import (
@@ -453,6 +454,7 @@ app.include_router(learning_router(learning_operations_store, exam_store))
 app.include_router(history_router)
 app.include_router(question_bank_router(learning_operations_store))
 app.include_router(ayt_tutor_router())
+app.include_router(kaggle_llm_router(job_store.sessions))
 
 
 def job_response(job: ProcessingJob, created: bool) -> QueueJobResponse:

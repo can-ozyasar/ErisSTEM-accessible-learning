@@ -25,6 +25,10 @@ services:
       # Enabling the endpoint also requires a private, sealed-evaluation and
       # expert-review acceptance manifest. Empty keeps the LLM route closed.
       LOCAL_TUTOR_LLM_ACCEPTANCE_MANIFEST: ${LOCAL_TUTOR_LLM_ACCEPTANCE_MANIFEST:-}
+      # Disabled by default. This is a queued Kaggle notebook bridge for
+      # teacher-triggered GPU jobs, never the interactive student coach path.
+      KAGGLE_LLM_BRIDGE_ENABLED: ${KAGGLE_LLM_BRIDGE_ENABLED:-false}
+      KAGGLE_LLM_WORKER_TOKEN: ${KAGGLE_LLM_WORKER_TOKEN:-}
       # Explicitly opt in after offline evaluation; the learner must also consent.
       DEEPSEEK_COACH_ENABLED: ${DEEPSEEK_COACH_ENABLED:-false}
       # Separate rights/data-processing gate; student consent alone is insufficient.

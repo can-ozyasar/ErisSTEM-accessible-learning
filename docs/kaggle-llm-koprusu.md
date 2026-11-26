@@ -29,6 +29,18 @@ export KAGGLE_LLM_WORKER_TOKEN='yalnız-yerel-gizli-deger'
 docker compose up -d --build api
 ```
 
+Kaggle işçisinin erişeceği dar ara geçidi ayrıca başlatın. Bu servis sadece
+makinenin kendisinde `127.0.0.1:8787` dinler ve yalnız iki işçi rotasını API'ye
+iletir; öğretmen, öğrenci, OpenAPI ve veritabanı rotalarını iletmez:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.kaggle.yml up -d kaggle-bridge
+curl -i http://127.0.0.1:8787/v1/kaggle-llm/worker/jobs/next
+```
+
+Son komut, token gönderilmediği için `403` dönmelidir. Bu, ara geçidin ana
+uygulama yerine yalnız işçi sınırını gördüğünü doğrular.
+
 API iş oluşturma rotası yalnız öğretmen/yönetici rolü ister:
 
 ```http
@@ -54,9 +66,24 @@ Private GPU notebook'a
 yükleyin veya içeriğini tek hücre olarak çalıştırın. Kaggle Secrets'a aşağıdaki
 iki değer eklenir:
 
-- `ERISTEM_BRIDGE_URL`: geçici HTTPS noktasının `/api` son ekini de içeren
-  temel adresi; örneğin `https://gecici-ornek.example/api`
+- `ERISTEM_BRIDGE_URL`: geçici HTTPS noktasının temel adresi; örneğin
+  `https://gecici-ornek.example`
 - `ERISTEM_WORKER_TOKEN`: yereldeki `KAGGLE_LLM_WORKER_TOKEN` ile aynı değer
+
+`ERISTEM_BRIDGE_URL` için bir HTTPS tüneli gerekir. Tüneli yerel makinede
+başlatın ve **yalnız** loopback ara geçidine hedefleyin:
+
+```bash
+cloudflared tunnel --url http://127.0.0.1:8787
+```
+
+Komutun ürettiği geçici `https://...trycloudflare.com` adresini
+`ERISTEM_BRIDGE_URL` olarak Kaggle Secret'a kaydedin. Tünel komutu açık olduğu
+sürece çalışır; notebook veya tünel kapandığında yeni iş alınmaz. Geçici URL,
+işçi tokenı veya istem/yanıt Git'e, terminal kaydına ya da ekran görüntüsüne
+konmaz. `cloudflared` kurulu değilse önce sağlayıcının resmî kurulum adımıyla
+kurulmalıdır; tünel yerine modem yönlendirmesi ya da API portu yayınlama
+kullanılmaz.
 
 İsteğe bağlı `ERISTEM_MODEL_ID`, varsayılan `Qwen/Qwen3-14B` yerine Kaggle
 ortamında erişilebilen modeli seçer. İşçi istemi veya yanıtı terminale

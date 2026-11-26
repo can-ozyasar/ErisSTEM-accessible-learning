@@ -1,0 +1,20 @@
+# Opt-in ingress for a Kaggle notebook worker.
+#
+# This service binds to loopback only. A temporary HTTPS tunnel may target
+# 127.0.0.1:8787, but it can reach only the two authenticated worker routes.
+# Never publish this port on 0.0.0.0 and do not add the API or database to a
+# public network.
+services:
+  kaggle-bridge:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8787:8080"
+    volumes:
+      - ./infra/kaggle-bridge/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      api:
+        condition: service_healthy
+    # `edge` is required only for Docker to publish the loopback port on this
+    # host. The API and database remain exclusively on `internal`.
+    networks: [internal, edge]

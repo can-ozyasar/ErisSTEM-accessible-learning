@@ -4,6 +4,7 @@ This inventories blocks >= 40 characters only within indexed TOC page ranges; it
 cannot measure page-level recall, OCR omissions, or all information in a PDF.
 """
 from __future__ import annotations
+
 import argparse
 import hashlib
 import json
@@ -13,6 +14,7 @@ from collections import defaultdict
 from pathlib import Path
 
 import pymupdf
+
 from ..history_rag import _clean, load_index
 
 

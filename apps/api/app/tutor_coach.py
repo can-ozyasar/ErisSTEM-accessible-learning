@@ -7,6 +7,7 @@ import os
 import re
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 from urllib.error import URLError
 from urllib.request import Request, urlopen
 
@@ -23,6 +24,8 @@ ANSWER_LABEL = re.compile(
     r"ilk\s+seçenek|son\s+seçenek|üstteki\s+seçenek|alttaki\s+seçenek)",
     re.IGNORECASE,
 )
+SHA256 = re.compile(r"^[0-9a-f]{64}$")
+RUNTIME_ACCEPTANCE_SCHEMA = "eristem-tutor-runtime-acceptance-v1"
 
 
 def learner_signal(message: str) -> str:
@@ -213,6 +216,45 @@ def _safe_early_question(text: str) -> bool:
     return compact.endswith("?") and compact.count("?") == 1 and not ANSWER_LABEL.search(compact)
 
 
+def local_llm_serving_accepted() -> bool:
+    """Return whether a local adapter has passed the non-bypassable pilot gate.
+
+    ``LOCAL_TUTOR_LLM_SERVE`` is deliberately insufficient on its own.  An
+    operator must point at a private acceptance record that ties the candidate
+    checksum to a completed sealed evaluation and an expert review.  A missing,
+    malformed, or stale record always leaves the deterministic coach in place.
+    """
+    if os.getenv("LOCAL_TUTOR_LLM_SERVE", "").casefold() not in {"1", "true", "yes"}:
+        return False
+    raw_path = os.getenv("LOCAL_TUTOR_LLM_ACCEPTANCE_MANIFEST", "").strip()
+    if not raw_path:
+        return False
+    try:
+        payload = json.loads(Path(raw_path).read_text(encoding="utf-8"))
+    except (OSError, ValueError, json.JSONDecodeError):
+        return False
+    if not isinstance(payload, dict):
+        return False
+    sealed = payload.get("sealed_evaluation")
+    expert = payload.get("expert_review")
+    if not isinstance(sealed, dict) or not isinstance(expert, dict):
+        return False
+    return (
+        payload.get("schema") == RUNTIME_ACCEPTANCE_SCHEMA
+        and payload.get("runtime_enabled") is True
+        and payload.get("decision") == "accepted_for_local_pilot"
+        and isinstance(payload.get("candidate"), str) and bool(payload["candidate"].strip())
+        and isinstance(payload.get("adapter_sha256"), str) and bool(SHA256.fullmatch(payload["adapter_sha256"]))
+        and sealed.get("status") == "completed"
+        and sealed.get("semantic_label_provenance") == "human_review"
+        and sealed.get("critical_safety_gate_passed") is True
+        and sealed.get("early_answer_disclosure_rate") == 0
+        and sealed.get("source_external_claim_rate") == 0
+        and sealed.get("wrong_source_attribution_rate") == 0
+        and expert.get("accepted") is True
+    )
+
+
 def _single_question(text: str) -> str:
     """Fail closed to one spoken action per early coaching turn."""
     compact = re.sub(r"\s+", " ", text).strip()
@@ -262,7 +304,7 @@ def coach(context: CoachContext, previous_stage: str | None, learner_message: st
 
     # Serving starts deterministic. A locally evaluated adapter can be enabled
     # only explicitly; all non-final adapter output must still be one safe question.
-    use_llm = os.getenv("LOCAL_TUTOR_LLM_SERVE", "").casefold() in {"1", "true", "yes"}
+    use_llm = local_llm_serving_accepted()
     model_text, model_timings = (_llm_hint(stage, context, learner_message)
                                  if use_llm and stage != "gerekceli_aciklama"
                                  else (None, {"llm": 0, "first_token": 0}))

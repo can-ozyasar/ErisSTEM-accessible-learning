@@ -1,6 +1,7 @@
 import pytest
-from app.pipeline.history_rag_pdf_sentence_catalog import sentences, resolve
+
 from app.pipeline.history_rag_pdf_quote_trace import make_index
+from app.pipeline.history_rag_pdf_sentence_catalog import resolve, sentences
 
 
 def test_extract_only_and_reject_foreign_case_or_source():

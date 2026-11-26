@@ -2,7 +2,8 @@
 import argparse
 import json
 from pathlib import Path
-from .history_rag_independent_eval import digest,score
+
+from .history_rag_independent_eval import digest, score
 from .history_rag_paired_review import write
 
 CHECKS=('choice_consistent','answer_supported','explanation_supported')

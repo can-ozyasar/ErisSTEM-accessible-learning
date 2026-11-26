@@ -4,10 +4,12 @@ import hashlib
 import json
 import re
 from pathlib import Path
+
 import pymupdf
+
 from .history_rag_independent_eval import digest
-from .history_rag_paired_review import canonical,write
-from .history_rag_pdf_quote_trace import extract_lines,make_index,trace
+from .history_rag_paired_review import canonical, write
+from .history_rag_pdf_quote_trace import extract_lines, make_index, trace
 
 
 def sentences(index,source_id,pdf_checksum):

@@ -1,7 +1,9 @@
 import copy
+
 import pytest
-from app.pipeline.history_rag_independent_eval import digest
+
 from app.pipeline.history_rag_extractive_selection import evaluate
+from app.pipeline.history_rag_independent_eval import digest
 
 
 def test_case_scoped_sentence_selection_rejects_foreign_id():

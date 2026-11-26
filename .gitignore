@@ -17,3 +17,6 @@ data/derived/
 *.epub
 *.brf
 *.db
+.tools/
+build/
+.ruff_cache/

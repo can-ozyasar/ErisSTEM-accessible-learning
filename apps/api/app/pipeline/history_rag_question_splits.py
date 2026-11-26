@@ -1,5 +1,6 @@
 """Freeze page-grouped local question splits, with no claim of semantic deduplication."""
 from __future__ import annotations
+
 import argparse
 import hashlib
 import json
@@ -19,7 +20,7 @@ def page_split(checksum: str, page: int, seed: int) -> str:
 
 
 def build(book, index, exposed_ids, exposed_pages, seed=20261029):
-    if not isinstance(exposed_ids, set) or not isinstance(exposed_pages, set): raise ValueError('exposure sets required')
+    if not isinstance(exposed_ids, set) or not isinstance(exposed_pages, set): raise ValueError('exposure sets required')  # noqa: TRY004 - Keep the serialized-input validation contract.
     eligible=[]; counts=Counter(); by_section=defaultdict(Counter)
     for item in book['questions']:
         q=item['question']

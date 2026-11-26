@@ -3,10 +3,12 @@
 An exact quote proves occurrence, never semantic entailment or expert approval.
 """
 from __future__ import annotations
+
 import argparse
 import json
 import re
 from pathlib import Path
+
 from .history_rag_independent_eval import digest, score
 from .history_rag_paired_review import write
 

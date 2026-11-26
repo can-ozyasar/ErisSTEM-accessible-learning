@@ -1,6 +1,7 @@
 """Conservative plural-form retrieval probe. This is not a Turkish stemmer."""
 from __future__ import annotations
-from ..history_rag import terms, retrieve
+
+from ..history_rag import retrieve, terms
 
 
 def normalize_words(text):

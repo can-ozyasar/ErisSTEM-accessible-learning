@@ -3,6 +3,7 @@
 Research only: all candidates are considered available, never production approval.
 """
 from __future__ import annotations
+
 import argparse
 import hashlib
 import json

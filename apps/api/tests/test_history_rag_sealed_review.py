@@ -1,5 +1,7 @@
 from copy import deepcopy
+
 import pytest
+
 from app.pipeline.history_rag_sealed_review import prepare
 
 

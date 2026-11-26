@@ -15,7 +15,6 @@ import re
 from collections import defaultdict
 from pathlib import Path
 
-
 SCHEMA = "ogm-ayt-source-grounded-research-split-v1"
 _GROUP = re.compile(r":(d[1-9][0-9]*):p[1-9][0-9]*:q[1-9][0-9]*$")
 

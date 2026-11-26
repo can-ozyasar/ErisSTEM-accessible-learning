@@ -128,11 +128,13 @@ doğrulanmadan çevrim içi koçluğu etkinleştirmeyin.
 ## Kurulum ve bakım
 
 ```bash
-docker compose up --build -d
-docker compose ps
+./baslat.sh
+./baslat.sh durum
 ```
 
-API sağlık kontrolünden geçmeden web ve sınav bakım servisi başlamaz.
+`./baslat.sh`, API, PostgreSQL, Piper ve web sağlık kontrollerini bekler; hazır
+mesajı bundan önce vermez. API sağlık kontrolünden geçmeden web ve sınav bakım
+servisi başlamaz.
 PostgreSQL migrasyonu `0008_learning_records.sql` yeni kayıt tablosunu
 oluşturur; mevcut kitap/öğretmen tabloları silinmez. Web imajı kilitli npm
 bağımlılıklarıyla `npm ci` kullanır. Web portu yalnız `127.0.0.1:5173`'tedir.
@@ -142,10 +144,9 @@ ham yanıtları temizler ve yedi günden eski prova kayıtlarını siler. Pilot
 kayıtlarını bu bakım silmez; araştırma süresi ve geri çekme süreci ayrı yönetilir.
 Bakım yalnız sayıları loglar; cevap veya gözlem metni yazmaz.
 
-Uygulamayı durdurup yeniden açmak için `docker compose down` ve sonra
-`docker compose up -d` kullanın; named volume'ler korunur. Güncelleme sonrası
-imajları yeniden derleyin: `docker compose up --build -d`. Sağlık durumunu
-`docker compose ps` ile kontrol edin; ses sorununda
+Uygulamayı veriyi koruyarak durdurup yeniden açmak için `./baslat.sh durdur` ve
+sonra `./baslat.sh` kullanın; named volume'ler korunur. Sağlık durumunu
+`./baslat.sh durum` ile kontrol edin; ses sorununda
 `docker compose logs --tail=100 api tts`, veritabanı/API sorununda
 `docker compose logs --tail=100 api db` kullanın. Yedek almadan
 `docker compose down -v` çalıştırmayın.
@@ -161,6 +162,25 @@ parolayı komut satırına yazmayın. Kaynak PDF'leri ve `data/private` içeriğ
 ayrıca erişimi kısıtlı, şifreli yedekleyin; `.env`, kaynaklar, cevap anahtarları
 ve pilot kayıtlarını Git'e veya harici yedek servisine göndermeyin. Piper cache'i
 yeniden üretilebilir ve veritabanı yedeklemesinin yerine geçmez.
+
+Geri yüklemeyi önce ayrı, geçici bir veritabanında sınayın; canlı `eristem`
+veritabanına geri yükleme yapmayın. Custom-format yerel dönüş yedeği için örnek:
+
+```bash
+backup=data/private/local-pilot-backups/eristem-$(date -u +%Y%m%dT%H%M%SZ).dump
+umask 077
+docker compose exec -T db pg_dump -U eristem -d eristem -Fc > "$backup"
+chmod 600 "$backup"
+docker compose exec -T db createdb -U eristem eristem_restore_check
+cat "$backup" | docker compose exec -T db pg_restore --exit-on-error --no-owner --no-privileges -U eristem -d eristem_restore_check
+docker compose exec -T db psql -U eristem -d eristem_restore_check -c "SELECT count(*) FROM pg_tables WHERE schemaname = 'public';"
+docker compose exec -T db dropdb -U eristem eristem_restore_check
+```
+
+Bu makinedeki dönüş yedeği aynı disk üzerindedir. Ayrı ortamda şifreli yedek
+hedefi, sorumlusu ve sıklığı proje sahibi tarafından belirlenmeden disk arızası
+koruması sağlanmış sayılmaz; örnek GPG komutu bu operasyonel kararı tek başına
+yerine getirmez.
 
 Tek bakım geçişi (`apps/api` içinde, uygulamanın `DATABASE_URL` ortamıyla):
 

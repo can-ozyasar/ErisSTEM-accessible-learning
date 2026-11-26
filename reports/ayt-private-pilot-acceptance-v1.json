@@ -565,6 +565,17 @@
     "manual_nvda_talkback_or_participant_testing_performed": false,
     "claim_limit": "Automated local E2E evidence only; not screen-reader or blind/low-vision participant validation."
   },
+  "local_stack_smoke": {
+    "checked_at_utc": "2026-11-25T14:18:05Z",
+    "git_commit": "75ff80da143aac31b213081c684fc237146bc32a",
+    "worktree_dirty_at_check": true,
+    "api_image_id": "sha256:49439f63304027aa9602c42d5bb8bbd6a5083f230719260f8bd52ad15ccc0c16",
+    "services_running": ["api", "db", "exam-maintenance", "tts", "web", "worker"],
+    "healthy_checks": {"api": "healthy", "db": "healthy", "tts": "healthy"},
+    "http_checks": {"web_home": 200, "openapi_via_web_proxy": 200, "api_health_without_role": 401, "api_health_with_student_role": 200, "tts_health_via_web_proxy": 200},
+    "interpretation": "Unauthenticated API health correctly rejects with 401; explicit local-demo student role succeeds.",
+    "scope_limit": "One-time local service smoke check only; not a complete exam/coaching scenario or participant/screen-reader acceptance."
+  },
   "deepseek_source_processing_gate_verification": {
     "recorded_at_utc": "2026-11-25T12:22:40Z",
     "git_commit": "7d57cf236f74e8b9e218c734e91217a1d0694498",
@@ -627,7 +638,49 @@
     "training_progress": {"planned_epochs": 3, "completed_epochs": 3, "global_step": 162},
     "dev_next_token_loss": 0.931361198425293,
     "dev_loss_is_teacher_quality_metric": false,
-    "base_model_paired_comparison": "11_case_synthetic_screen_complete; 144_case_development_pair_pending",
+    "base_model_paired_comparison": "11_case_synthetic_screen_complete; 144_case_paired_dev_not_started_due_to_runtime_dependency_failure_and_stale_queued_version",
+    "paired_development_run": {
+      "kernel": "muhammedcanozyasar/eristem-history-tutor-qlora-paired-dev-v1",
+      "url": "https://www.kaggle.com/code/muhammedcanozyasar/eristem-history-tutor-qlora-paired-dev-v1",
+      "status_at_report": "blocked_pending_safe_cancellation_of_version_1",
+      "last_status_check_utc": "2026-11-25T14:07:41Z",
+      "queued_since_utc": "2026-11-25T13:41:43Z",
+      "failure_message": "Version 2 terminated before model load: transformers 5.20.2 requires bitsandbytes>=0.46.1 for 4-bit loading, but bitsandbytes is absent. No model inference or training occurred.",
+      "run_history": [
+        {"version": 1, "status": "QUEUED", "last_checked_at_utc": "2026-11-25T14:16:19Z", "cancellation": "not attempted: public Kaggle status/CLI does not expose the kernel session id; version number is not assumed to be a safe session-id substitute"},
+        {"version": 2, "status": "ERROR", "failed_at_utc": "2026-11-25T14:03:30Z", "model_loaded": false, "inference_started": false, "training_performed": false, "runtime": {"python": "3.13.16", "torch": "2.11.0+cu130", "transformers": "5.20.2", "accelerate": "1.15.0", "peft": "0.21.2", "bitsandbytes": "missing"}, "output_report": "data/private/kaggle-notebook-outputs/muhammedcanozyasar/eristem-history-tutor-qlora-paired-dev-v1/20261125T140330Z/paired-dev-v1/report.json"},
+        {"version": 3, "status": "ERROR", "purpose": "Kaggle --no-run save only; not an inference submission", "status_checked_at_utc": "2026-11-25T14:16:19Z", "gpu_quota_before_after": {"before": "1.32h used", "after": "1.32h used"}, "failure": "Kaggle server's script-to-notebook conversion attempted nbconvert on the .py source and failed JSON parsing before execution. No GPU/model work occurred.", "logs": "kaggle kernels logs muhammedcanozyasar/eristem-history-tutor-qlora-paired-dev-v1/3"}
+      ],
+      "corrective_runner": {
+        "source": "experiments/kaggle/history_tutor_qwen14b_paired_dev.py",
+        "sha256": "605c19d45d3b6964611527d7ab0edbe70164fc5822a7d019f50b4dc69e185257",
+        "repair": "Install pinned bitsandbytes 0.50.2 with --no-deps, preserve Kaggle torch/CUDA stack, run a CUDA NF4 preflight before loading Qwen3-14B, increase generation ceiling from 96 to 192 tokens, and flag outputs that reach the ceiling.",
+        "development_reference_response_length_words": {"examples": 144, "p50": 13, "p95": 21, "max": 28},
+        "generation_budget_tokens": 192,
+        "truncation_metric": "per-response token_limit_reached flag and per-candidate count/rate",
+        "local_tests_passed": 6,
+        "kaggle_submission": "version 3 --no-run save attempted, failed in Kaggle script conversion before GPU execution; version 1 remains queued. Next submission must be a normal run after version 1 is cancelled."
+      },
+      "gpu_quota_check": {
+        "checked_at_utc": "2026-11-25T13:57:46Z",
+        "time_used": "1:18:14.456",
+        "time_reserved": "0:00:00",
+        "total_time_allowed": "30:00:00",
+        "quota_refresh_utc": "2026-11-28T00:00:00Z",
+        "interpretation": "Weekly GPU quota is not exhausted; queued state is not explained by this quota check."
+      },
+      "training_performed": false,
+      "development_examples_per_candidate": 144,
+      "question_groups": 24,
+      "train_dev_group_overlap": false,
+      "dev_sha256": "07212fee8c0e8042c9948d02cd01ecdf91f43553646173b1faa3cb6ca37b01fd",
+      "train_sha256": "ae30668878fda9e630a2df609d04115e09191ae46a93c83b72d0ee75c423c569",
+      "adapter_files_match_verified_manifest": true,
+      "sealed_test_used": false,
+      "runner_sha256": "3279c403fa1cd1e1bff03a17e88be94c5dac6e667d7ecc5707a450c9509ca75e",
+      "decode_contract": "greedy do_sample=false; not the registered stochastic temperature=0.2 decode",
+      "metrics_scope": "automatic output-pattern and latency heuristics; grounding, attribution, and pedagogy still need blinded semantic review"
+    },
     "sealed_test": "not_run",
     "early_answer_disclosure_gate": "pending_must_be_zero",
     "unsupported_claim_and_wrong_attribution_gates": "pending_must_be_zero",

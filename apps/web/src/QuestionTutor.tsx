@@ -58,6 +58,24 @@ export function QuestionTutor({ api, questionId, selectedChoice }: { api: string
     } catch (error) { setNotice(error instanceof Error ? error.message : "Yanıt alınamadı."); }
     finally { setPending(false); }
   };
+  const clearSession = async () => {
+    if (pending) return;
+    recognition.current?.abort();
+    if (sessionId) {
+      setPending(true); setNotice("Konuşma oturumu siliniyor.");
+      try {
+        const response = await fetch(`${api}/v1/question-bank/student/questions/${questionId}/tutor/${encodeURIComponent(sessionId)}`, {
+          method: "DELETE", headers: { "X-Role": "student" },
+        });
+        if (!response.ok) throw Error("Konuşma oturumu silinemedi.");
+      } catch (error) {
+        setNotice(error instanceof Error ? error.message : "Konuşma oturumu silinemedi.");
+        setPending(false);
+        return;
+      }
+    }
+    setEntries([]); setSessionId(null); setMessage(""); setNotice("Konuşma oturumu silindi."); setPending(false);
+  };
   return <section className="question-phase" aria-labelledby="tutor-title">
     <p className="phase-number">İSTEĞE BAĞLI / BİRLİKTE ÇÖZ</p><h3 id="tutor-title">Soru üzerine konuşalım</h3>
     <p>Yardım istediğinde soruyu birlikte inceleriz. Kaynak bilgisini kullanırız; doğru şıkkı hemen söylemeyiz.</p>
@@ -74,6 +92,7 @@ export function QuestionTutor({ api, questionId, selectedChoice }: { api: string
         <button type="submit" disabled={pending || !message.trim()}>Gönder</button>
         {entries.length >= 3 && selectedChoice && <button type="button" disabled={pending} onClick={() => void ask(message.trim() || "Yanıtımı kaynakla kontrol edelim.", true)}>Yanıtımı kontrol et</button>}
         {entries.length === 0 && <button type="button" className="quiet-button" disabled={pending} onClick={() => void ask("Bu soruyu beraber nasıl çözebiliriz?")}>İlk ipucunu iste</button>}
+        {entries.length > 0 && <button type="button" className="quiet-button" disabled={pending} onClick={() => void clearSession()}>Konuşmayı sil</button>}
       </form>}
       <p role="status">{notice || speechStatus || (entries.length >= 12 ? "Bu sorudaki konuşma sınırına ulaştın. Şimdi kendi yanıtını ve gerekçeni yazabilirsin." : "")}</p>
     </>

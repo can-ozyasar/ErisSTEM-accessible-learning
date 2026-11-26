@@ -1,5 +1,6 @@
 """Build local, unapproved experimental candidates with source regions intact."""
 from __future__ import annotations
+
 import argparse
 import hashlib
 import json
@@ -7,6 +8,7 @@ import os
 from pathlib import Path
 
 import pymupdf
+
 from ..history_rag import _clean, load_index
 from .history_rag_coverage_audit import evaluate_omissions
 from .history_rag_layout_audit import CITATION, LOWER_START, TERMINAL, analyze

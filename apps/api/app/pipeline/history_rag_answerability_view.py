@@ -2,8 +2,8 @@
 import argparse
 import json
 from pathlib import Path
+
 from .history_rag_independent_eval import digest
-from .history_rag_paired_review import write
 
 HTML = '''<!doctype html><html lang="tr"><meta charset="utf-8"><title>Kanıt yeterliliği incelemesi</title><style>body{font:17px system-ui;max-width:980px;margin:2em auto;padding:0 1em;line-height:1.5}article{border:1px solid #aaa;padding:1em;margin:1em 0}label{display:block;margin:1em 0}select,input,button{font:inherit}pre{white-space:pre-wrap;font:inherit}summary{cursor:pointer}</style>
 <h1>Kanıt yeterliliği incelemesi · geliştirme kümesi</h1><p>Bu özel araştırma çalışmasıdır; burada işaretleme, kaynağı öğrenciye yayınlamak için onaylamaz. Her durumda sadece gösterilen kanıtları kullanarak sorunun tek seçeneğine güvenle ulaşılıp ulaşılmadığını değerlendirin. Boş kanıtlar yapay kontrol örnekleridir. Soruyu ve tüm kaynak bölgelerini PDF'de kontrol edin; emin değilseniz belirsiz seçin.</p><label>İnceleyen adınız veya kodunuz <input id="who" maxlength="100"></label><button id="export">İncelemeyi JSON olarak indir</button><p id="progress"></p><main id="items"></main>

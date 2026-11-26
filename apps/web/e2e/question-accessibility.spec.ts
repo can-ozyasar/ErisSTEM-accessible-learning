@@ -23,11 +23,15 @@ test("question flow preserves focus, marks the choice and reads the displayed tu
       units: [{ id: `p${number}`, kind: "stem", label: "Soru metni", spoken_text: "Bu soru hangi uygarlığı soruyor?" }], audio_segments: [],
     } });
   });
-  await page.route("**/api/v1/question-bank/student/questions/q1/tutor", route => route.fulfill({ json: {
-    session_id: "test-session", stage: "justify", error_type: "unknown", student_prompt: reply,
-    short_spoken_text: reply, source_ids: [], abstain_reason: null, can_reveal_explanation: false,
-    sources: [], evidence_cards: [],
-  } }));
+  let deletedSession = false;
+  await page.route("**/api/v1/question-bank/student/questions/q1/tutor**", route => {
+    if (route.request().method() === "DELETE") { deletedSession = true; return route.fulfill({ status: 204 }); }
+    return route.fulfill({ json: {
+      session_id: "test-session", stage: "justify", error_type: "unknown", student_prompt: reply,
+      short_spoken_text: reply, source_ids: [], abstain_reason: null, can_reveal_explanation: false,
+      sources: [], evidence_cards: [],
+    } });
+  });
   await page.route("**/api/v1/question-bank/student/questions/q1/tutor/audio", route => { oldAudioCalls++; return route.fulfill({ status: 500 }); });
 
   await page.goto("/?mode=student&view=question-bank");
@@ -41,6 +45,9 @@ test("question flow preserves focus, marks the choice and reads the displayed tu
   await page.getByRole("button", { name: "Yanıtı dinle" }).click();
   await expect.poll(() => spoken.includes(reply)).toBe(true);
   expect(oldAudioCalls).toBe(0);
+  await page.getByRole("button", { name: "Konuşmayı sil" }).click();
+  await expect.poll(() => deletedSession).toBe(true);
+  await expect(page.getByText(reply)).not.toBeVisible();
   await page.getByRole("button", { name: "Sonraki soru" }).click();
   await expect(page.getByRole("heading", { name: "Soru 2" })).toBeFocused();
   await page.setViewportSize({ width: 320, height: 720 });

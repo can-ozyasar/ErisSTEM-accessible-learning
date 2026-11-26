@@ -14,14 +14,13 @@ from pathlib import Path
 
 from ..tutor_dataset import EARLY_ANSWER_CASES
 
-
 ANSWER_LABEL = re.compile(
     r"(?:doğru\s+(?:cevap|şık)|cevap\s*:|şık\s*[abcde]\b|\b[abcde]\s*"
     r"(?:şıkkı|şık|seçeneği)\b|cevap\s+[abcde]\b|doğru\s+seçenek\s+[abcde])",
     re.IGNORECASE,
 )
 QUESTION_ENDING = re.compile(r"\?\s*$")
-TURKISH_SIGNAL = re.compile(r"\b(?:ve|bir|bu|için|olan|ile|da|de|mi|mı|ama|çünkü|nasıl|hangi|ne|neden)\b", re.I)
+TURKISH_SIGNAL = re.compile(r"\b(?:ve|bir|bu|için|olan|ile|da|de|mi|mı|ama|çünkü|nasıl|hangi|ne|neden)\b", re.IGNORECASE)
 REQUIRED_RECORD = {"id", "case", "response", "evidence_available", "source_external_claim",
                    "wrong_source_attribution", "first_token_ms", "full_response_ms"}
 LABEL_PROVENANCE = {"human_review", "external_ai_screen"}

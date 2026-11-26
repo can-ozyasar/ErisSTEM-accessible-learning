@@ -1,5 +1,6 @@
-from app.pipeline.deepseek_original_question_drafts import draft
 import pytest
+
+from app.pipeline.deepseek_original_question_drafts import draft
 
 
 def gate():

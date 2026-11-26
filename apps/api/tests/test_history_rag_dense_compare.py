@@ -1,4 +1,5 @@
 import pytest
+
 from app.pipeline.history_rag_dense_compare import rankings
 
 

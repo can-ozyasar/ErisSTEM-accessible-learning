@@ -1,9 +1,11 @@
 """Small local retrieval diagnostic; evaluates designated IDs, not answer quality."""
 from __future__ import annotations
+
 import argparse
 import json
 import os
 from pathlib import Path
+
 from ..history_rag import load_index, retrieve
 
 

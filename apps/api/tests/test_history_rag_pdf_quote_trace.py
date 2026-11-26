@@ -24,6 +24,7 @@ def test_visible_hyphen_and_ambiguous_occurrences_not_silently_fixed():
 def test_extract_restricts_geometry_and_rejects_noncontiguous_regions():
     import pymupdf
     import pytest
+
     from app.pipeline.history_rag_pdf_quote_trace import extract_lines
     pdf=pymupdf.open();page=pdf.new_page();page.insert_text((50,60),'Visible source statement.')
     page.insert_text((50,250),'Separate unrelated statement.')

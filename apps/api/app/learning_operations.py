@@ -184,6 +184,17 @@ class LearningOperationsStore:
                 raise HTTPException(409, "Kayıt değişmiş. Güncel kaydı yeniden yükleyin.") from error
         return self.get(record_id)
 
+    def delete_record(self, record_id: str, kind: str, module_id: str) -> bool:
+        """Delete one narrowly scoped transient record without exposing its payload."""
+        with self.sessions() as session:
+            removed = session.execute(delete(LearningRecord).where(
+                LearningRecord.id == record_id,
+                LearningRecord.kind == kind,
+                LearningRecord.module_id == module_id,
+            ))
+            session.commit()
+        return removed.rowcount == 1
+
     def quality(self, module_id: str):
         checksum = content_checksum(module_id)
         review = self.get(f"review:{module_id}")

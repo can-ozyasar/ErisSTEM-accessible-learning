@@ -1,5 +1,6 @@
 import importlib.util
 from pathlib import Path
+
 import pytest
 
 path = Path(__file__).parents[3] / 'experiments/kaggle/history_tutor_evaluate.py'
@@ -8,9 +9,9 @@ e = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(e)
 
 def row(case, question, split, expected, retrieved, expected_abstain=False, abstained=False):
-    return dict(case_id=case, question_id=question, split=split, expected_source_ids=expected,
-                retrieved_source_ids=retrieved, expected_abstain=expected_abstain, abstained=abstained,
-                review=dict(grounded=True, premature_answer=False, pedagogically_useful=True, natural_turkish=True))
+    return {'case_id': case, 'question_id': question, 'split': split, 'expected_source_ids': expected,
+                'retrieved_source_ids': retrieved, 'expected_abstain': expected_abstain, 'abstained': abstained,
+                'review': {'grounded': True, 'premature_answer': False, 'pedagogically_useful': True, 'natural_turkish': True}}
 
 def test_metrics_and_unanswerable_denominators():
     rows = [row('1','q1','test',['a'],['b','a']), row('2','q2','test',[],[],True,True)]

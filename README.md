@@ -18,6 +18,11 @@ Bu depoda **MEB PDF'si, sayfa görüntüsü veya dönüştürülmüş gerçek ki
 
 ## Çalıştırma
 
+Teslim hedefi tek bilgisayarda kontrollü yerel pilottur. Güncel doğrulama,
+yedekleme ve kabul listesi: [yerel pilot teslim raporu](reports/yerel-pilot-teslim-2026-11-26.md).
+Başlatıcı servis sağlık kontrollerini bekler; başarısızsa hazır mesajı vermez.
+
+
 En kolay yol, proje kökünde:
 
 ```bash
@@ -38,13 +43,16 @@ kısa bölümler halinde yerel Piper ile üretilir; aynı oturumda dinlenen ses
 ve açılan sorular tarayıcı belleğinde tutulur. Rol seçimi yalnız yerel demo
 içindir ve gerçek oturum açma yerine geçmez.
 
-Script kullanmadan eşdeğer komut:
+Script kullanmadan, aynı sağlık bekleme davranışıyla:
 
 ```bash
-docker compose up --build
+LOCAL_UID=$(id -u) LOCAL_GID=$(id -g) docker compose up -d --build --wait --wait-timeout 180
+docker compose ps
 ```
 
-Linux'ta worker'ın türetilmiş private dosyaları size ait kalması için gerekirse Compose'u şu değişkenlerle başlatın: `LOCAL_UID=$(id -u) LOCAL_GID=$(id -g) docker compose up --build`.
+Linux'ta `LOCAL_UID` ve `LOCAL_GID`, worker'ın türetilmiş private dosyalarını
+yerel kullanıcıya ait tutar. Sağlık kontrolleri tamamlanmadan uygulamayı hazır
+saymayın; normal kullanımda `./baslat.sh` tercih edilir.
 
 Web: `http://localhost:5173` · Geliştirme API dokümantasyonu: `http://localhost:5173/api/docs`
 
@@ -60,8 +68,9 @@ Web uygulaması API'ye aynı origin üzerinden `/api` ile ulaşır. API containe
 Yerelde:
 
 ```bash
-cd apps/api && python -m venv .venv && . .venv/bin/activate && pip install -e '.[dev]' && uvicorn app.main:app --reload
-cd apps/web && npm install && npm run dev
+cd apps/api && python -m venv .venv && . .venv/bin/activate && pip install -c constraints-pilot.txt -e '.[dev]' && uvicorn app.main:app --reload
+nvm use  # repository root: .nvmrc selects Node 22.23.4
+cd apps/web && npm ci && npm run dev
 ```
 
 Demo yetkileri API'de yalnızca geliştirme amacıyla `X-Role` başlığıyla seçilir: `student`, `teacher`, `reviewer`, `admin`. Üretimde OIDC doğrulanmış claim'leri bu bağımlılığı beslemelidir.
@@ -129,10 +138,13 @@ This repository contains **no MEB PDFs, page images, or converted real textbook 
 ## Run
 
 ```bash
-docker compose up --build
+LOCAL_UID=$(id -u) LOCAL_GID=$(id -g) docker compose up -d --build --wait --wait-timeout 180
+docker compose ps
 ```
 
-On Linux, if needed, start Compose with `LOCAL_UID=$(id -u) LOCAL_GID=$(id -g) docker compose up --build` so private derived files remain owned by your local user.
+On Linux, `LOCAL_UID` and `LOCAL_GID` keep worker-generated private files owned
+by the local user. Do not consider the application ready until health checks
+finish; use `./baslat.sh` for normal operation.
 
 Web: `http://localhost:5173` · Development API docs: `http://localhost:5173/api/docs`
 
@@ -141,8 +153,9 @@ The web app reaches the API through the same-origin `/api` path. The API contain
 For local development:
 
 ```bash
-cd apps/api && python -m venv .venv && . .venv/bin/activate && pip install -e '.[dev]' && uvicorn app.main:app --reload
-cd apps/web && npm install && npm run dev
+cd apps/api && python -m venv .venv && . .venv/bin/activate && pip install -c constraints-pilot.txt -e '.[dev]' && uvicorn app.main:app --reload
+nvm use  # repository root: .nvmrc selects Node 22.23.4
+cd apps/web && npm ci && npm run dev
 ```
 
 The API accepts `X-Role` only for development demonstrations: `student`, `teacher`, `reviewer`, and `admin`. Production must supply these roles from verified OIDC claims.

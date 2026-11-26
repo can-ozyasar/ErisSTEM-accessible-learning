@@ -1,5 +1,6 @@
 """Generate a self-contained local review page for an audit sample."""
 from __future__ import annotations
+
 import argparse
 import json
 import os

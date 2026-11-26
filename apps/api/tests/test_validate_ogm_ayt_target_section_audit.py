@@ -1,4 +1,3 @@
-import copy
 import pytest
 
 from app.pipeline.validate_ogm_ayt_target_section_audit import validate

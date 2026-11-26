@@ -13,7 +13,7 @@ from uuid import uuid4
 import pymupdf
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy.exc import IntegrityError
 
 from .auth import Role, require_roles
@@ -92,6 +92,27 @@ def _record_id(checksum: str, question_id: str):
     return f"qb-v1:{checksum[:12]}:{question_id}"
 
 
+def _usage_rights_id(checksum: str, question_id: str):
+    return f"qb-rights:{checksum[:12]}:{question_id}"
+
+
+def _expert_acceptance_id(checksum: str):
+    return f"qb-expert:{checksum[:12]}"
+
+
+def _has_usage_rights(store, checksum: str, question_id: str) -> bool:
+    rights = store.get(_usage_rights_id(checksum, question_id))
+    return bool(rights and rights.get("approved") and rights.get("source_usage_checked")
+                and rights.get("source_checksum") == checksum)
+
+
+def _has_expert_acceptance(store, checksum: str) -> bool:
+    acceptance = store.get(_expert_acceptance_id(checksum))
+    return bool(acceptance and acceptance.get("approved") and acceptance.get("scope_checked")
+                and acceptance.get("evidence_boundaries_checked") and acceptance.get("coaching_boundaries_checked")
+                and acceptance.get("source_checksum") == checksum)
+
+
 def _candidate(book, question_id: str):
     result = next((item for item in book["questions"] if item["question"]["id"] == question_id), None)
     if result is None:
@@ -121,6 +142,41 @@ class PageApproval(BaseModel):
     choices_checked: bool
     reading_order_checked: bool
     reason: str = Field(min_length=10, max_length=500)
+
+
+class UsageRightsApproval(BaseModel):
+    """Human-recorded right to use one source question in the local pilot."""
+    approved: bool
+    source_usage_checked: bool
+    rights_holder: str = Field(min_length=2, max_length=160)
+    authorization_reference: str = Field(min_length=3, max_length=240)
+    reason: str = Field(min_length=10, max_length=500)
+    expected_revision: int = Field(ge=0)
+
+    @model_validator(mode="after")
+    def approval_requires_a_checked_authorization(self):
+        if self.approved and not self.source_usage_checked:
+            raise ValueError("Kullanım onayı için kaynak kullanım kaydı doğrulanmalı")
+        return self
+
+
+class HistoryExpertAcceptance(BaseModel):
+    """Private, source-version-bound acceptance by a history subject expert."""
+    approved: bool
+    reviewer: str = Field(min_length=2, max_length=120)
+    evidence_reference: str = Field(min_length=3, max_length=240)
+    scope_checked: bool
+    evidence_boundaries_checked: bool
+    coaching_boundaries_checked: bool
+    note: str = Field(min_length=10, max_length=600)
+    expected_revision: int = Field(ge=0)
+
+    @model_validator(mode="after")
+    def approval_requires_all_expert_checks(self):
+        if self.approved and not all((self.scope_checked, self.evidence_boundaries_checked,
+                                      self.coaching_boundaries_checked)):
+            raise ValueError("Uzman kabulü için kapsam, kanıt ve koçluk sınırları doğrulanmalı")
+        return self
 
 
 class RagApproval(BaseModel):
@@ -231,12 +287,21 @@ def _graph_id(question_id: str) -> str:
     return f"rag-graph:{question_id}"
 
 
-def _student_question(book, store, question_id):
+def _student_question_without_rights(book, store, question_id):
     _candidate(book, question_id)
     record = store.get(_record_id(book["source_checksum"], question_id))
     if not record or record["question"].get("status") != "approved" or _layout_contaminated(record["question"]):
         raise HTTPException(404, "Onaylı soru bulunamadı")
     return Question.model_validate(record["question"])
+
+
+def _student_question(book, store, question_id):
+    question = _student_question_without_rights(book, store, question_id)
+    if not _has_usage_rights(store, book["source_checksum"], question_id):
+        raise HTTPException(404, "Soru için kullanım hakkı kaydı bulunamadı")
+    if not _has_expert_acceptance(store, book["source_checksum"]):
+        raise HTTPException(404, "Tarih alan uzmanı kabul kaydı bulunamadı")
+    return question
 
 
 def _public_question(question):
@@ -325,12 +390,32 @@ def question_bank_router(store: LearningOperationsStore):
         book = _book()
         module = book["source_checksum"][:16]
         reviews = store.list("qb", module)
-        approved = sum(item["question"]["status"] == "approved" and not _layout_contaminated(item["question"]) for item in reviews)
+        source_reviewed = sum(item["question"]["status"] == "approved" and not _layout_contaminated(item["question"])
+                              for item in reviews)
+        approved = sum(item["question"]["status"] == "approved" and not _layout_contaminated(item["question"])
+                       and _has_usage_rights(store, book["source_checksum"], item["question"]["id"])
+                       for item in reviews)
         quarantined = sum(item["question"]["status"] == "approved" and _layout_contaminated(item["question"]) for item in reviews)
         return {"page_count": book["page_count"], "candidate_count": len(book["questions"]),
-                "approved_count": approved, "quarantined_count": quarantined,
+                "approved_count": approved, "source_reviewed_count": source_reviewed,
+                "quarantined_count": quarantined,
+                "history_expert_accepted": _has_expert_acceptance(store, book["source_checksum"]),
                 "source_checksum": book["source_checksum"],
                 "notice": "Vip Yayınları telifli PDF: yalnız yerel öğretmen incelemesi."}
+
+    @router.get("/teacher/history-expert-acceptance")
+    def get_history_expert_acceptance(_: Role = teacher):
+        book = _book()
+        return store.get(_expert_acceptance_id(book["source_checksum"])) or {
+            "status": "not_recorded",
+        }
+
+    @router.put("/teacher/history-expert-acceptance")
+    def save_history_expert_acceptance(item: HistoryExpertAcceptance, _: Role = teacher):
+        book = _book()
+        payload = {**item.model_dump(exclude={"expected_revision"}), "source_checksum": book["source_checksum"]}
+        return store.save(_expert_acceptance_id(book["source_checksum"]), "qb_history_expert_acceptance",
+                          book["source_checksum"][:16], payload, item.expected_revision)
 
     @router.get("/teacher/tutor/evidence-summary")
     def tutor_evidence_summary(_: Role = teacher):
@@ -743,12 +828,31 @@ def question_bank_router(store: LearningOperationsStore):
                             update.expected_revision)
         return record
 
+    @router.get("/teacher/questions/{question_id}/usage-rights")
+    def get_usage_rights(question_id: str, _: Role = teacher):
+        book = _book()
+        _candidate(book, question_id)
+        return store.get(_usage_rights_id(book["source_checksum"], question_id)) or {
+            "question_id": question_id, "status": "not_recorded",
+        }
+
+    @router.put("/teacher/questions/{question_id}/usage-rights")
+    def save_usage_rights(question_id: str, item: UsageRightsApproval, _: Role = teacher):
+        book = _book()
+        question = _student_question_without_rights(book, store, question_id)
+        payload = {**item.model_dump(exclude={"expected_revision"}), "question_id": question.id,
+                   "source_checksum": book["source_checksum"]}
+        return store.save(_usage_rights_id(book["source_checksum"], question_id), "qb_usage_rights",
+                          book["source_checksum"][:16], payload, item.expected_revision)
+
     @router.get("/student/questions")
     def student_catalog(_: Role = student):
         book = _book()
         records = store.list("qb", book["source_checksum"][:16])
         published = [Question.model_validate(item["question"]) for item in records
-                     if item["question"].get("status") == "approved" and not _layout_contaminated(item["question"])]
+                     if item["question"].get("status") == "approved" and not _layout_contaminated(item["question"])
+                     and _has_usage_rights(store, book["source_checksum"], item["question"]["id"])
+                     and _has_expert_acceptance(store, book["source_checksum"])]
         return [{"id": item.id, "number": item.number, "page": item.source.page,
                  "question_type": item.question_type, "context": book["page_contexts"][item.source.page]}
                 for item in sorted(published, key=lambda q: (q.source.page, q.source.bbox[0], q.source.bbox[1]))]
@@ -834,6 +938,19 @@ def question_bank_router(store: LearningOperationsStore):
     @router.post("/student/questions/{question_id}/tutor")
     def tutor(question_id: str, turn: TutorTurn, _: Role = student):
         return tutor_data(question_id, turn)
+
+    @router.delete("/student/questions/{question_id}/tutor/{session_id}", status_code=204)
+    def delete_tutor_session(question_id: str, session_id: str, _: Role = student):
+        """Remove the transient coaching state for this question and source version."""
+        if not re.fullmatch(r"[a-f0-9]{32}", session_id):
+            raise HTTPException(404, "Koçluk oturumu bulunamadı")
+        index = _rag_index()
+        record = store.get(f"tutor:{session_id}")
+        if not record or record.get("question_id") != question_id:
+            raise HTTPException(404, "Koçluk oturumu bulunamadı")
+        if not store.delete_record(f"tutor:{session_id}", "tutor", index["source_checksum"][:16]):
+            raise HTTPException(404, "Koçluk oturumu bulunamadı")
+        return Response(status_code=204)
 
     @router.post("/student/questions/{question_id}/tutor/audio")
     def tutor_audio(question_id: str, turn: TutorTurn, _: Role = student):

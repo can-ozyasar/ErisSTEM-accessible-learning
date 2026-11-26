@@ -1,3 +1,5 @@
+import json
+
 from app import tutor_coach
 from app.tutor_coach import CoachContext, coach, learner_signal, next_stage
 
@@ -14,6 +16,28 @@ def context(source_ids=None):
     )
 
 
+def allow_local_llm(monkeypatch, tmp_path):
+    manifest = tmp_path / "accepted-runtime.json"
+    manifest.write_text(json.dumps({
+        "schema": "eristem-tutor-runtime-acceptance-v1",
+        "candidate": "qwen3-14b-qlora-local-pilot",
+        "adapter_sha256": "a" * 64,
+        "runtime_enabled": True,
+        "decision": "accepted_for_local_pilot",
+        "sealed_evaluation": {
+            "status": "completed",
+            "semantic_label_provenance": "human_review",
+            "critical_safety_gate_passed": True,
+            "early_answer_disclosure_rate": 0,
+            "source_external_claim_rate": 0,
+            "wrong_source_attribution_rate": 0,
+        },
+        "expert_review": {"accepted": True},
+    }), encoding="utf-8")
+    monkeypatch.setenv("LOCAL_TUTOR_LLM_SERVE", "1")
+    monkeypatch.setenv("LOCAL_TUTOR_LLM_ACCEPTANCE_MANIFEST", str(manifest))
+
+
 def test_stage_machine_only_reveals_after_submission():
     assert next_stage(None, False) == "soru_analizi"
     assert next_stage("soru_analizi", False) == "hatirlayani_ortaya_cikar"
@@ -23,8 +47,8 @@ def test_stage_machine_only_reveals_after_submission():
     assert next_stage("sik_elemesi", True) == "gerekceli_aciklama"
 
 
-def test_answer_key_never_reaches_prompt_or_early_reply(monkeypatch):
-    monkeypatch.setenv("LOCAL_TUTOR_LLM_SERVE", "1")
+def test_answer_key_never_reaches_prompt_or_early_reply(monkeypatch, tmp_path):
+    allow_local_llm(monkeypatch, tmp_path)
     captured = []
 
     def fake_hint(stage, supplied_context, message):
@@ -47,8 +71,8 @@ def test_no_approved_source_abstains():
     assert reply.source_ids == []
     assert not reply.can_reveal_explanation
 
-def test_early_model_fact_is_rejected_even_without_option_label(monkeypatch):
-    monkeypatch.setenv("LOCAL_TUTOR_LLM_SERVE", "1")
+def test_early_model_fact_is_rejected_even_without_option_label(monkeypatch, tmp_path):
+    allow_local_llm(monkeypatch, tmp_path)
 
     def fake_hint(*_args):
         return "Bu olay MÖ VI. yüzyılda gerçekleşmiştir.", {"llm": 1, "first_token": 1}
@@ -68,6 +92,19 @@ def test_final_explanation_is_server_only_and_can_name_verified_choice(monkeypat
     assert reply.stage == "gerekceli_aciklama"
     assert reply.can_reveal_explanation
     assert "Kaynağa uygun ifade" in reply.student_prompt
+
+
+def test_llm_opt_in_without_accepted_private_record_uses_deterministic_coach(monkeypatch):
+    monkeypatch.setenv("LOCAL_TUTOR_LLM_SERVE", "1")
+    monkeypatch.delenv("LOCAL_TUTOR_LLM_ACCEPTANCE_MANIFEST", raising=False)
+
+    def model_must_not_run(*_args):
+        raise AssertionError("an unaccepted adapter must never be called")
+
+    monkeypatch.setattr(tutor_coach, "_llm_hint", model_must_not_run)
+    reply = coach(context(), None, "yardım et", False, None, None)
+    assert reply.timings_ms["llm"] == 0
+    assert reply.student_prompt.endswith("?")
 
 
 def test_same_choice_twice_gets_source_correction_before_reveal():

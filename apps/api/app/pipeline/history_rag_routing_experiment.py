@@ -1,5 +1,6 @@
 """Research-only topic-routing and ranking comparison on a fresh question sample."""
 from __future__ import annotations
+
 import argparse
 import hashlib
 import json

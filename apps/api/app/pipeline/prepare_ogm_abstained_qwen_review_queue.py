@@ -1,8 +1,12 @@
 """Project validated Qwen dense candidates into the source-review queue."""
 from __future__ import annotations
-import argparse, json
+
+import argparse
+import json
 from pathlib import Path
+
 from .prepare_ogm_real_question_evidence_queue import _documents
+
 
 def build(challenger: dict, corpus: dict, rankings: dict) -> dict:
     if challenger.get("schema") != "ogm-ayt-real-question-evidence-queue-v1": raise ValueError("challenger queue gerekli")

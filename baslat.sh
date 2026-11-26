@@ -4,6 +4,8 @@
 
 set -euo pipefail
 
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
+
 ACTION="${1:-baslat}"
 
 if ! command -v docker >/dev/null 2>&1; then
@@ -23,9 +25,9 @@ case "$ACTION" in
     ;;
   baslat)
     echo "ErişSTEM servisleri derleniyor ve başlatılıyor..."
-    LOCAL_UID="$(id -u)" LOCAL_GID="$(id -g)" docker compose up -d --build
+    LOCAL_UID="$(id -u)" LOCAL_GID="$(id -g)" docker compose up -d --build --wait --wait-timeout 180
     echo
-    echo "Uygulama hazır olduğunda: http://localhost:5173"
+    echo "Uygulama hazır: http://localhost:5173"
     echo "Servis durumu için: ./baslat.sh durum"
     ;;
   durdur)

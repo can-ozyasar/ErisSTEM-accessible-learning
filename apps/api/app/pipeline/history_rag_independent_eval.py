@@ -4,11 +4,13 @@ Research tooling only: exposure tracking is limited to supplied local records;
 no expert identity, answer truth, or corpus completeness is inferred.
 """
 from __future__ import annotations
+
 import argparse
 import hashlib
 import json
 from collections import Counter, defaultdict
 from pathlib import Path
+
 from .history_rag_paired_review import canonical, write
 
 

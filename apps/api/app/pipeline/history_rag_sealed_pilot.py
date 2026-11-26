@@ -4,11 +4,13 @@ Input may contain copyrighted excerpts; never publish. Selection explicitly mark
 previously exposed groups and cannot produce an expert-validated test by itself.
 """
 from __future__ import annotations
+
 import argparse
 import hashlib
 import json
 import random
 from pathlib import Path
+
 from ..history_rag import load_index
 from ..question_bank_extract import extract_book
 from .history_rag_paired_review import write

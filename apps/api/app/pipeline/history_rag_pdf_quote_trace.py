@@ -5,12 +5,15 @@ hyphens, punctuation and letters are never repaired. An occurrence says nothing
 about whether the quote supports an answer.
 """
 from __future__ import annotations
+
 import argparse
 import hashlib
 import json
 import re
 from pathlib import Path
+
 import pymupdf
+
 from .history_rag_independent_eval import digest
 from .history_rag_paired_review import write
 

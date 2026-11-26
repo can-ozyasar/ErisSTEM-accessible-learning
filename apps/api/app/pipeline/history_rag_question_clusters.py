@@ -1,5 +1,6 @@
 """Group pages and lexical near-duplicates for research splits, not semantic proof."""
 from __future__ import annotations
+
 import argparse
 import itertools
 import json

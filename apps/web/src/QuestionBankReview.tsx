@@ -9,8 +9,12 @@ type Visual = { id: string; kind: string; label: string | null; source: Box; cap
 type Question = { id: string; number: number; question_type: string; source: Box; parts: Part[]; choices: Choice[]; visuals: Visual[]; status: "draft" | "review_required" | "approved"; answer_label: string | null; answer_source_checked?: boolean };
 type Item = { question: Question; issues: string[]; revision: number; review_reason: string | null; source_candidate?: Question | null };
 type PageContext = { topic: string | null; test_name: string | null; test_number: number | null };
-type Summary = { page_count: number; candidate_count: number; approved_count: number; quarantined_count: number; notice: string };
+type Summary = { page_count: number; candidate_count: number; approved_count: number; source_reviewed_count: number; quarantined_count: number; history_expert_accepted: boolean; notice: string };
+type UsageRights = { approved: boolean; source_usage_checked: boolean; rights_holder: string; authorization_reference: string; reason: string; revision: number };
+type ExpertAcceptance = { approved: boolean; reviewer: string; evidence_reference: string; scope_checked: boolean; evidence_boundaries_checked: boolean; coaching_boundaries_checked: boolean; note: string; revision: number };
 const headers = { "X-Role": "teacher" };
+const emptyUsageRights = (): UsageRights => ({ approved: false, source_usage_checked: false, rights_holder: "", authorization_reference: "", reason: "", revision: 0 });
+const emptyExpertAcceptance = (): ExpertAcceptance => ({ approved: false, reviewer: "", evidence_reference: "", scope_checked: false, evidence_boundaries_checked: false, coaching_boundaries_checked: false, note: "", revision: 0 });
 
 export function QuestionBankReview({ api }: { api: string }) {
   const [summary, setSummary] = useState<Summary | null>(null);
@@ -26,6 +30,8 @@ export function QuestionBankReview({ api }: { api: string }) {
   const [choicesChecked, setChoicesChecked] = useState(false);
   const [orderChecked, setOrderChecked] = useState(false);
   const [draftDirty, setDraftDirty] = useState(false);
+  const [usageRights, setUsageRights] = useState<UsageRights>(emptyUsageRights);
+  const [expertAcceptance, setExpertAcceptance] = useState<ExpertAcceptance>(emptyExpertAcceptance);
   const [message, setMessage] = useState("Soru bankası yükleniyor.");
   const selected = items.find(item => item.question.id === selectedId);
   const selectItem = (item?: Item) => {
@@ -55,6 +61,14 @@ export function QuestionBankReview({ api }: { api: string }) {
     void fetch(`${api}/v1/question-bank/teacher/summary`, { headers })
       .then(response => { if (!response.ok) throw Error(); return response.json() as Promise<Summary>; })
       .then(setSummary).catch(() => setMessage("Soru bankası PDF'si veya inceleme hizmeti kullanılamıyor."));
+  }, [api]);
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetch(`${api}/v1/question-bank/teacher/history-expert-acceptance`, { headers, signal: controller.signal })
+      .then(response => { if (!response.ok) throw Error(); return response.json() as Promise<Partial<ExpertAcceptance>>; })
+      .then(value => { if (!controller.signal.aborted) setExpertAcceptance({ ...emptyExpertAcceptance(), ...value }); })
+      .catch(() => { if (!controller.signal.aborted) setExpertAcceptance(emptyExpertAcceptance()); });
+    return () => controller.abort();
   }, [api]);
   useEffect(() => {
     const controller = new AbortController();
@@ -90,6 +104,15 @@ export function QuestionBankReview({ api }: { api: string }) {
       .then(blob => { if (!controller.signal.aborted) { url = URL.createObjectURL(blob); setImage(url); } })
       .catch(() => { if (!controller.signal.aborted) setImage(""); });
     return () => { controller.abort(); if (url) URL.revokeObjectURL(url); };
+  }, [api, selectedId]);
+  useEffect(() => {
+    if (!selectedId) return;
+    const controller = new AbortController();
+    void fetch(`${api}/v1/question-bank/teacher/questions/${selectedId}/usage-rights`, { headers, signal: controller.signal })
+      .then(response => { if (!response.ok) throw Error(); return response.json() as Promise<Partial<UsageRights>>; })
+      .then(value => { if (!controller.signal.aborted) setUsageRights({ ...emptyUsageRights(), ...value }); })
+      .catch(() => { if (!controller.signal.aborted) setUsageRights(emptyUsageRights()); });
+    return () => controller.abort();
   }, [api, selectedId]);
   const changePage = (number: number) => {
     if (number === page || (draftDirty && !window.confirm("Kaydedilmemiş düzeltmeler silinsin mi?"))) return;
@@ -141,6 +164,39 @@ export function QuestionBankReview({ api }: { api: string }) {
       void fetch(`${api}/v1/question-bank/teacher/summary`, { headers }).then(r => r.json() as Promise<Summary>).then(setSummary);
     } catch (error) { setMessage(error instanceof Error ? error.message : "Kaydetme başarısız."); }
   };
+  const saveUsageRights = async () => {
+    if (!draft) return;
+    setMessage("Kullanım hakkı kaydı kaydediliyor.");
+    try {
+      const response = await fetch(`${api}/v1/question-bank/teacher/questions/${draft.id}/usage-rights`, {
+        method: "PUT", headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ ...usageRights, approved: usageRights.source_usage_checked, expected_revision: usageRights.revision }),
+      });
+      if (!response.ok) { const body = await response.json().catch(() => null); throw Error(typeof body?.detail === "string" ? body.detail : "Kullanım hakkı kaydı kaydedilemedi."); }
+      const saved = await response.json() as UsageRights;
+      setUsageRights({ ...emptyUsageRights(), ...saved });
+      const updated = await fetch(`${api}/v1/question-bank/teacher/summary`, { headers });
+      if (updated.ok) setSummary(await updated.json() as Summary);
+      setMessage("Kullanım hakkı kaydı kaydedildi. Soru, diğer tüm kapılar da tamamsa öğrenciye açılır.");
+    } catch (error) { setMessage(error instanceof Error ? error.message : "Kullanım hakkı kaydı kaydedilemedi."); }
+  };
+  const saveExpertAcceptance = async () => {
+    setMessage("Tarih alan uzmanı kabul kaydı kaydediliyor.");
+    try {
+      const response = await fetch(`${api}/v1/question-bank/teacher/history-expert-acceptance`, {
+        method: "PUT", headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ ...expertAcceptance,
+          approved: expertAcceptance.scope_checked && expertAcceptance.evidence_boundaries_checked && expertAcceptance.coaching_boundaries_checked,
+          expected_revision: expertAcceptance.revision }),
+      });
+      if (!response.ok) { const body = await response.json().catch(() => null); throw Error(typeof body?.detail === "string" ? body.detail : "Uzman kabul kaydı kaydedilemedi."); }
+      const saved = await response.json() as ExpertAcceptance;
+      setExpertAcceptance({ ...emptyExpertAcceptance(), ...saved });
+      const updated = await fetch(`${api}/v1/question-bank/teacher/summary`, { headers });
+      if (updated.ok) setSummary(await updated.json() as Summary);
+      setMessage("Tarih alan uzmanı kabul kaydı kaydedildi. Soru başına kullanım hakkı ve kanıt kapıları ayrıca zorunludur.");
+    } catch (error) { setMessage(error instanceof Error ? error.message : "Uzman kabul kaydı kaydedilemedi."); }
+  };
   const clean = items.filter(item => !item.issues.length);
   const approveCleanPage = async () => {
     if (draftDirty) { setMessage("Önce açık sorudaki değişiklikleri kaydedin."); return; }
@@ -165,15 +221,16 @@ export function QuestionBankReview({ api }: { api: string }) {
     <header><p className="brand">ErişSTEM · öğretmen denetimi</p></header>
     <main id="bank-review" className="bank-review">
       <p className="eyebrow">KAYNAK DENETİMİ</p><h1>Tarih soru bankası</h1>
-      <p className="notice">{summary?.notice ?? "Kaynak kontrol ediliyor."} Öğrenci yalnız kaynağı doğrulanmış soruları görür.</p>
+      <p className="notice">{summary?.notice ?? "Kaynak kontrol ediliyor."} Öğrenci yalnız kaynak denetimi ve kullanım hakkı kaydı birlikte tamamlanan soruları görür.</p>
       <section className="study-card" aria-labelledby="ayt-candidate-preview-title">
         <p className="eyebrow">AYRI İNCELEME KUYRUĞU</p>
         <h2 id="ayt-candidate-preview-title">120 özgün AYT Tarih sorusu için kaynak önizlemesi</h2>
         <p>Bu soru bankası PDF’sinden ayrıdır. Her özgün adayın öğrenciye gösterilecek soru ve şıkları, dayandığı MEB PDF kesitiyle aynı ekranda açılır. Kitaptan soru aramanız gerekmez.</p>
         <a className="button-link" href="/api/v1/review/ayt-history/">120 aday soruyu ve MEB kesitlerini aç</a>
       </section>
+      <section className="study-card" aria-labelledby="history-expert-title"><p className="eyebrow">ZORUNLU UZMAN KABULÜ</p><h2 id="history-expert-title">Tarih alan uzmanı kabul kaydı</h2><p>Bu kayıt, soru kitabının kapsamını, MEB kanıt sınırlarını ve koçluk açıklama sınırlarını birlikte kabul eder. Gerçek uzman incelemesi olmadan kaydetmeyin.</p><label>Uzmanın adı veya kayıtlı rolü<input value={expertAcceptance.reviewer} maxLength={120} onChange={event => setExpertAcceptance(value => ({ ...value, reviewer: event.target.value }))} /></label><label>Private kabul kaydı referansı<input value={expertAcceptance.evidence_reference} maxLength={240} onChange={event => setExpertAcceptance(value => ({ ...value, evidence_reference: event.target.value }))} /></label><label>İnceleme notu<textarea value={expertAcceptance.note} maxLength={600} onChange={event => setExpertAcceptance(value => ({ ...value, note: event.target.value }))} /></label><label className="bank-check"><input type="checkbox" checked={expertAcceptance.scope_checked} onChange={event => setExpertAcceptance(value => ({ ...value, scope_checked: event.target.checked }))} /> Soru kapsamını inceledim.</label><label className="bank-check"><input type="checkbox" checked={expertAcceptance.evidence_boundaries_checked} onChange={event => setExpertAcceptance(value => ({ ...value, evidence_boundaries_checked: event.target.checked }))} /> MEB kanıt demetlerinin sınırlarını inceledim.</label><label className="bank-check"><input type="checkbox" checked={expertAcceptance.coaching_boundaries_checked} onChange={event => setExpertAcceptance(value => ({ ...value, coaching_boundaries_checked: event.target.checked }))} /> Koçluğun erken cevap ve çekimserlik sınırlarını inceledim.</label><button type="button" className="quiet-button" disabled={!expertAcceptance.reviewer.trim() || !expertAcceptance.evidence_reference.trim() || !expertAcceptance.note.trim()} onClick={() => void saveExpertAcceptance()}>Uzman kabul kaydını kaydet</button></section>
       <p role="status">{message}</p>
-      {summary && <div className="review-stats" aria-label="Denetim özeti"><div><strong>{summary.page_count}</strong><span>PDF sayfası</span></div><div><strong>{summary.candidate_count}</strong><span>çıkarılmış soru adayı</span></div><div><strong>{summary.approved_count}</strong><span>öğrenciye açık soru</span></div>{summary.quarantined_count > 0 && <div><strong>{summary.quarantined_count}</strong><span>yeniden denetlenecek onaylı soru</span></div>}</div>}
+      {summary && <div className="review-stats" aria-label="Denetim özeti"><div><strong>{summary.page_count}</strong><span>PDF sayfası</span></div><div><strong>{summary.candidate_count}</strong><span>çıkarılmış soru adayı</span></div><div><strong>{summary.source_reviewed_count}</strong><span>kaynağı denetlenmiş soru</span></div><div><strong>{summary.approved_count}</strong><span>hak kaydıyla öğrenciye açık soru</span></div>{summary.quarantined_count > 0 && <div><strong>{summary.quarantined_count}</strong><span>yeniden denetlenecek onaylı soru</span></div>}</div>}
       {pageContext && <p className="notice">Konu: {pageContext.topic ?? "Başlık doğrulanamadı"} · {pageContext.test_name ?? "Test türü doğrulanamadı"}{pageContext.test_number ? ` ${pageContext.test_number}` : ""}</p>}
       <nav className="history-navigation" aria-label="Soru bankası sayfaları">
         <button type="button" disabled={page <= 3} onClick={() => changePage(page - 1)}>Önceki sayfa</button>
@@ -192,6 +249,7 @@ export function QuestionBankReview({ api }: { api: string }) {
             {draft.visuals.length > 0 && <h3>Görsel betimlemesi</h3>}{draft.visuals.map(visual => <fieldset key={visual.id}><legend>Görsel {visual.label ?? visual.id}</legend>{visual.description && !visual.description_reviewed && <p className="review-warning">Bu yalnız bir taslaktır; kaynak görüntüsüyle doğrulayın.</p>}<label>Tür<select value={visual.kind} onChange={event => changeVisual(visual.id, "kind", event.target.value)}><option value="unknown">Belirsiz</option><option value="photo">Fotoğraf</option><option value="map">Harita</option><option value="diagram">Şekil</option><option value="table">Tablo</option></select></label><label>Öğrenciye sunulacak betimleme<textarea value={visual.description ?? ""} onChange={event => changeVisual(visual.id, "description", event.target.value)} /></label><label className="bank-check"><input type="checkbox" checked={visual.description_reviewed} onChange={event => changeVisual(visual.id, "description_reviewed", event.target.checked)} /> Betimlemeyi kaynakla karşılaştırdım; cevabı ele vermiyor.</label></fieldset>)}
             {draft.choices.length > 0 && <h3>Şıklar</h3>}{draft.choices.map(choice => <label key={choice.label}>Şık {choice.label}<textarea value={choice.text} onChange={event => changeChoice(choice.label, event.target.value)} /></label>)}
             {draft.question_type === "multiple_choice" && <fieldset><legend>Cevap anahtarı · öğrenciye gösterilmez</legend><label>Kaynakta doğrulanmış şık<select value={draft.answer_label ?? ""} onChange={event => { setDraftDirty(true); setDraft(previous => previous ? { ...previous, answer_label: event.target.value || null, answer_source_checked: false } : previous); }}><option value="">Henüz doğrulanmadı</option>{draft.choices.map(choice => <option key={choice.label} value={choice.label}>{choice.label}</option>)}</select></label><label className="bank-check"><input type="checkbox" disabled={!draft.answer_label} checked={Boolean(draft.answer_source_checked)} onChange={event => { setDraftDirty(true); setDraft(previous => previous ? { ...previous, answer_source_checked: event.target.checked } : previous); }} /> Cevabı ayrı cevap anahtarıyla karşılaştırdım.</label></fieldset>}
+            <fieldset><legend>Kullanım hakkı · öğrenciye açma kapısı</legend><p className="source-note">Bu alan yalnız hak sahibi veya yetkili kaydın gerçekten incelenmesinden sonra doldurulur. Kaynak PDF denetimi tek başına yeterli değildir.</p><label>Hak sahibi veya yetkili kurum<input value={usageRights.rights_holder} maxLength={160} onChange={event => setUsageRights(value => ({ ...value, rights_holder: event.target.value }))} /></label><label>Yetki kaydı referansı<input value={usageRights.authorization_reference} maxLength={240} onChange={event => setUsageRights(value => ({ ...value, authorization_reference: event.target.value }))} /></label><label>Kayıt notu<textarea value={usageRights.reason} maxLength={500} onChange={event => setUsageRights(value => ({ ...value, reason: event.target.value }))} /></label><label className="bank-check"><input type="checkbox" checked={usageRights.source_usage_checked} onChange={event => setUsageRights(value => ({ ...value, source_usage_checked: event.target.checked }))} /> Kullanım hakkı kaydını gerçekten inceledim ve bu yerel pilot için geçerli olduğunu doğruladım.</label><button type="button" className="quiet-button" disabled={!usageRights.rights_holder.trim() || !usageRights.authorization_reference.trim() || !usageRights.reason.trim()} onClick={() => void saveUsageRights()}>Kullanım hakkı kaydını kaydet</button></fieldset>
             <div className="student-actions"><button type="button" className="quiet-button" onClick={() => void save(false)}>Taslağı kaydet</button><button type="button" onClick={() => void save(true)}>Kaynakla karşılaştırdım, onayla</button></div></>}
         </section>
       </div>

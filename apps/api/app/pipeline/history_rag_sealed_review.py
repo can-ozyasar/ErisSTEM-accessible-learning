@@ -1,10 +1,12 @@
 """Convert a sealed Kaggle ID-only ranking result to a local pooled review."""
 from __future__ import annotations
+
 import argparse
 import hashlib
 import json
 import random
 from pathlib import Path
+
 from ..history_rag import load_index, retrieve
 from ..question_bank_extract import extract_book
 from .history_rag_paired_review import canonical, write

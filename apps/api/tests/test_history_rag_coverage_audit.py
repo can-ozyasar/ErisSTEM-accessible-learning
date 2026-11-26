@@ -1,11 +1,11 @@
-from copy import deepcopy
 import hashlib
+from copy import deepcopy
 
 import pymupdf
 import pytest
 
 from app.history_rag import _clean
-from app.pipeline.history_rag_coverage_audit import sample_omissions, evaluate_omissions
+from app.pipeline.history_rag_coverage_audit import evaluate_omissions, sample_omissions
 
 
 def test_omitted_sample_excludes_indexed_blocks_and_checks_integrity():

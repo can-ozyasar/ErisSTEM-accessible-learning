@@ -15,7 +15,6 @@ from pathlib import Path
 from ..history_rag import PreparedBM25
 from .prepare_ogm_real_question_evidence_queue import _diverse, _documents
 
-
 SCHEMA = "ogm-ayt-real-question-evidence-queue-v1"
 
 

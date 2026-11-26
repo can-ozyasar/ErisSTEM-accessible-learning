@@ -4,6 +4,7 @@ This audits existing candidates only; blocks excluded before indexing are out of
 No data is approved, uploaded, removed or added to retrieval.
 """
 from __future__ import annotations
+
 import argparse
 import hashlib
 import json
@@ -11,6 +12,7 @@ import os
 import random
 from collections import Counter, defaultdict
 from pathlib import Path
+
 from ..history_rag import candidate_review_warnings, load_index
 
 LABELS = {'lesson_fact', 'activity', 'caption', 'incomplete', 'extraction_error', 'other'}

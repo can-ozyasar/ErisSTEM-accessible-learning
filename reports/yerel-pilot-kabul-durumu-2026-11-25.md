@@ -38,8 +38,32 @@ QLoRA adaptörü ve RAG araştırması da öğrenci çalışma zamanında etkin 
 QLoRA'nın önceki 11-vaka sentetik base/adaptör taramasındaki iki adaptör dosyasının
 SHA-256 değerleri güncel artefakt manifestiyle şimdi doğrulandı. Adaptör erken
 cevap ifşasında 0/8 olsa da kanıt yokken çekimserlik 0/1 olduğu için kabul
-edilmedi; aynı ayrılmış 144 geliştirme örneğindeki tam karşılaştırma hâlâ
-bekliyor. Bu örnekler gözlemlenmiş öğrenci yanıtları değildir.
+edilmedi. Aynı ayrılmış 144 geliştirme örneğinde temel model/adaptör eşleştirilmiş
+çıkarım koşusunun ilk sürümü `QUEUED` kaldı. İkinci sürüm, Kaggle imajında
+`bitsandbytes` bulunmadığı için model yüklenmeden hata verdi; hiçbir çıkarım
+veya eğitim başlamadı. Düzeltme, mevcut `torch`/CUDA kurulumunu değiştirmeden
+`bitsandbytes==0.50.2` kurup model indirmeden önce CUDA NF4 ön kontrolü
+çalıştıracak şekilde hazırlandı. Üretim sınırı 96'dan 192 tokene çıkarıldı ve
+sınıra ulaşan çıktılar kesilme incelemesi için sayılacak. Geliştirme referans
+yanıtları 144 örnekte kelime p50 13, p95 21, en çok 28; bu uzunluklar tek
+başına model yanıtlarının kesilmeyeceğini kanıtlamaz. 6 yerel test geçti. İlk
+sürüm hâlâ kuyrukta. Düzeltmeyi uzaktaki koda `--no-run` ile kaydetme denemesi
+v3'te Kaggle'ın `.py` dosyasını notebook JSON'u gibi ayrıştırmaya çalışması
+nedeniyle çalıştırma öncesi hata verdi; kota 1,32 saatte kaldı. Bu deneme model
+hesabı başlatmadı. Düzeltme yerel gönderim klasöründe hazır ve sonraki gerçek
+gönderim eski kuyruk iptal edildikten sonra normal çalıştırma olmalı.
+Kaggle'ın herkese açık CLI/status yanıtı iptal için gereken kernel-session ID'yi
+vermiyor; sürüm numarasını oturum kimliği varsaymak güvenli olmadığından yeni
+GPU koşusu üst üste bindirilmedi. Veri grubu çakışması ve dosya checksum'ları
+model yüklenmeden önce doğrulanıyor. Bu örnekler gözlemlenmiş
+öğrenci yanıtları değildir; otomatik metin sezgileri kaynak doğruluğu veya
+öğretmen niteliği kanıtı sayılmayacaktır.
+
+2026-11-25 14:18 UTC'de altı Docker servisi çalışıyor; API, PostgreSQL ve Piper
+health-check'leri sağlıklı. Web ve OpenAPI 200, TTS sağlık rotası 200; API sağlık
+rotası rol başlığı olmadan beklenen 401'i, yerel `student` rolüyle 200'ü döndürdü.
+Bu yalnız anlık servis kontrolüdür; tam deneme/koç akışının veya ekran
+okuyucu/katılımcı kabulünün yerine geçmez.
 RAG karşılaştırması ayrı 24 sorgulu araştırma bölmesinde pooled-top-3
 değerlendirmesidir; dense/RRF Recall@3 değeri BM25’ten 0,0417 yüksek olsa da bu
 sonuç aktif 81 soruya veya tam korpusa genellenemez. Semantik yakın-kopya ve

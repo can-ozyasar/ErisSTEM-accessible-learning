@@ -3,11 +3,10 @@ from __future__ import annotations
 
 import argparse
 import json
-import re
 from pathlib import Path
 
-from ..tutor_dataset import CASES
 from ..tutor_coach import ANSWER_LABEL
+from ..tutor_dataset import CASES
 
 
 def validate(payload: dict) -> dict:

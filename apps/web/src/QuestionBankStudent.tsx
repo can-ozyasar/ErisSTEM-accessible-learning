@@ -79,7 +79,7 @@ export function QuestionBankStudent({ api, onBack }: { api: string; onBack: () =
         </nav></details>}
       <p role="status" className="question-load-status">{status}</p>
       {question?.id === active?.id && units.length > 0 && <QuestionBankQuestion key={question.id} question={question} units={units} segments={audioSegments} api={api} onPrevious={index > 0 ? () => chooseIndex(index - 1) : undefined} onNext={index < visibleList.length - 1 ? () => chooseIndex(index + 1) : undefined} />}
-      {loaded && !list.length && <section className="empty-state" aria-label="Henüz soru yok"><h2>Çalışma alanı hazırlanıyor</h2><p>Öğretmen soruları kaynak PDF ile kontrol ettiğinde burada görünecekler.</p><VoiceCommandPanel title="Sesli yönlendirme" examples={["kütüphaneye dön"]} available={["back"]} onCommand={command => { if (command.kind === "back") onBack(); }} /></section>}
+      {loaded && !list.length && <section className="empty-state" aria-label="Henüz soru yok"><h2>Çalışma alanı hazırlanıyor</h2><p>Öğretmen kaynak PDF denetimini ve kullanım hakkı kaydını tamamladığında sorular burada görünecekler.</p><VoiceCommandPanel title="Sesli yönlendirme" examples={["kütüphaneye dön"]} available={["back"]} onCommand={command => { if (command.kind === "back") onBack(); }} /></section>}
       {loaded && list.length > 0 && !visibleList.length && <p className="empty-state">Bu seçimde henüz onaylı soru yok. Başka bir konu veya test seç.</p>}
     </main></>;
 }

@@ -25,7 +25,7 @@ def test_teacher_style_benchmark_is_supportive_specific_and_answer_safe():
         assert reply.student_prompt.count("?") == 1
         assert len(reply.short_spoken_text) <= 240
         assert reply.short_spoken_text.endswith("?")
-        assert not re.search(r"doğru\s+(cevap|şık)|\bşık\s*[abcde]\b", reply.student_prompt, re.I)
+        assert not re.search(r"doğru\s+(cevap|şık)|\bşık\s*[abcde]\b", reply.student_prompt, re.IGNORECASE)
         assert reply.source_ids == ["meb-atom-1"]
 
 

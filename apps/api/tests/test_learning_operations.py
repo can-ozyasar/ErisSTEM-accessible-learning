@@ -71,6 +71,18 @@ def test_staff_endpoints_reject_students_and_publish_has_separate_role(setup):
                        json=review_request().model_dump()).status_code == 403
 
 
+def test_scoped_transient_record_deletion_does_not_touch_other_records(setup):
+    store, _, _ = setup
+    store.save("tutor:one", "tutor", "source-v1", {"question_id": "question-1"}, 0)
+    store.save("tutor:two", "tutor", "source-v1", {"question_id": "question-2"}, 0)
+
+    assert not store.delete_record("tutor:one", "tutor", "other-source")
+    assert store.get("tutor:one") is not None
+    assert store.delete_record("tutor:one", "tutor", "source-v1")
+    assert store.get("tutor:one") is None
+    assert store.get("tutor:two") is not None
+
+
 def test_publication_requires_current_expert_and_real_pilot_and_survives_restart(setup):
     store, _, _ = setup
     with pytest.raises(HTTPException):

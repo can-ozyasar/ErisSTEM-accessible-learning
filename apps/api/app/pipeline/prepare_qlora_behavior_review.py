@@ -50,7 +50,7 @@ def main() -> None:
     namespace = runpy.run_path(str(args.runner))
     cases = namespace.get("EVAL_CASES")
     if not isinstance(cases, list):
-        raise ValueError("runner EVAL_CASES listesini tanımlamıyor")
+        raise ValueError("runner EVAL_CASES listesini tanımlamıyor")  # noqa: TRY004 - Keep the serialized-input validation contract.
     payload = build(json.loads(args.report.read_text(encoding="utf-8")), cases, candidate=args.candidate,
                     report_sha256=sha256(args.report), runner_sha256=sha256(args.runner))
     args.output.parent.mkdir(parents=True, exist_ok=True)

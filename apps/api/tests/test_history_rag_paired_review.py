@@ -1,5 +1,6 @@
-from copy import deepcopy
 import hashlib
+from copy import deepcopy
+
 import pytest
 
 from app.pipeline.history_rag_paired_review import canonical, score

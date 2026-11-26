@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 import time
@@ -44,11 +43,9 @@ def parse(body: dict, expected: set[str]) -> list[dict]:
 
 def _call_with_retry(request_body: dict, api_key: str, timeout_s: float, request_fn) -> tuple[dict, int]:
     """Retry only a transport-level failure once; invalid review JSON never retries."""
-    attempts = 0
-    for delay in (0.0, 1.0):
+    for attempts, delay in enumerate((0.0, 1.0), start=1):
         if delay:
             time.sleep(delay)
-        attempts += 1
         try:
             return request_fn(request_body, api_key, timeout_s), attempts
         except RuntimeError:

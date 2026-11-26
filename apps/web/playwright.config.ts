@@ -20,7 +20,15 @@ export default defineConfig({
   webServer: [
     { command: "../api/.venv/bin/python -m uvicorn app.main:app --app-dir ../api --host 127.0.0.1 --port 18765",
       url: "http://127.0.0.1:18765/openapi.json", reuseExistingServer: false,
-      env: { DATABASE_URL: `sqlite:///${join(testDirectory, "test.db")}`, APP_ENV: "development", ...privatePilotEnv } },
+      env: {
+        DATABASE_URL: `sqlite:///${join(testDirectory, "test.db")}`,
+        APP_ENV: "development",
+        LOCAL_TUTOR_LLM_URL: "",
+        DEEPSEEK_COACH_ENABLED: "false",
+        DEEPSEEK_SOURCE_PROCESSING_AUTHORIZED: "false",
+        DEEPSEEK_API_KEY: "",
+        ...privatePilotEnv,
+      } },
     { command: "npm run dev -- --host 127.0.0.1 --port 18766 --strictPort",
       url: "http://127.0.0.1:18766", reuseExistingServer: false,
       env: { VITE_API_PROXY_TARGET: "http://127.0.0.1:18765" } },

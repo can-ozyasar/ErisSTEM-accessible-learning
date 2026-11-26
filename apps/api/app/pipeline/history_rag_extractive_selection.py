@@ -3,7 +3,8 @@ import argparse
 import json
 from collections import Counter
 from pathlib import Path
-from .history_rag_independent_eval import digest,score
+
+from .history_rag_independent_eval import digest, score
 from .history_rag_paired_review import write
 from .history_rag_pdf_sentence_catalog import resolve
 
@@ -34,7 +35,8 @@ def evaluate(bundle,labels,catalog,inputs,raw):
             if label not in c['choice_labels'] or len(candidates)!=1 or not isinstance(explanation,str) or not explanation.strip() or len(explanation)>500:
                 reason='invalid_selection'
             else:
-                s=candidates[0];match=resolve(catalog,cid,s['source_id'],sid)
+                s = candidates[0]
+                match = resolve(catalog, cid, s['source_id'], sid)
                 if s['text']!=match['quote']:raise ValueError('catalog selection modified')
                 answer=label;reason='extractive_selection';extra={'source_id':s['source_id'],'sentence_id':sid,'explanation':explanation}
         predictions.append({'case_id':cid,'action':'answer' if answer else 'abstain','answer_label':answer,'reason':reason,**extra})

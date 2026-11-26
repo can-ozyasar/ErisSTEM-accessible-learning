@@ -13,7 +13,7 @@ def test_audit_flags_quote_missing_from_pdf_crop(tmp_path, monkeypatch):
     doc.save(tmp_path / "source.pdf")
     doc.close()
     source = SimpleNamespace(id="source", relative_path="source.pdf")
-    common = dict(source_id="source", source_checksum="a" * 64, page=1, bbox=(60, 60, 400, 130))
+    common = {"source_id": "source", "source_checksum": "a" * 64, "page": 1, "bbox": (60, 60, 400, 130)}
     evidence = [SimpleNamespace(**common, quote="Tarih bilimi kaynak kullanir"),
                 SimpleNamespace(**common, quote="Olmayan kelimeler kaynakta bulunmaz")]
     pack = SimpleNamespace(pack_id="test", sources=[source], questions=[SimpleNamespace(id="q1", evidence=evidence)])

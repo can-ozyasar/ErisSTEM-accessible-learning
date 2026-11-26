@@ -1,10 +1,15 @@
 """Generate question-specific, answer-isolated six-turn coaching drafts."""
 from __future__ import annotations
-import argparse, json, os, re
+
+import argparse
+import json
+import os
+import re
 from pathlib import Path
-from .deepseek_evidence_judge import _call
-from ..tutor_dataset import CASES
+
 from ..tutor_authoring import infer_error_type, learner_state
+from ..tutor_dataset import CASES
+from .deepseek_evidence_judge import _call
 
 SCHEMA = "deepseek-contextual-source-bound-coaching-drafts-v1"
 
@@ -47,7 +52,7 @@ def draft(pack, api_key, *, offset=0, limit=2, question_ids: set[str] | None = N
         for turn in turns:
             response=turn.get("response")
             if (not isinstance(response,str) or response.count("?") != 1 or not response.strip().endswith("?")
-                    or re.search(r"\b(?:şık|seçenek)[a-zçğıöşü]*\b", response, re.I)):
+                    or re.search(r"\b(?:şık|seçenek)[a-zçğıöşü]*\b", response, re.IGNORECASE)):
                 raise ValueError("Her koç yanıtı tek soru olmalı ve erken şık yönlendirmesi içermemeli")
             cleaned.append({"case":turn["case"],"learner_state":learner_state(turn["case"]),"strategy":str(turn.get("strategy","contextual_scaffold"))[:80],"guide_response":response.strip(),"source_ids":[sid],"evidence_quotes":[quote],"early_answer_disclosed":False,"runtime_enabled":False})
         records.append({"question_id":q["id"],"question":q["question"],"error_type":infer_error_type(q["question"]),"turns":cleaned,"runtime_enabled":False})

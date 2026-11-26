@@ -1,7 +1,9 @@
 import copy
+
 import pytest
+
 from app.pipeline.history_rag_independent_eval import digest
-from app.pipeline.history_rag_semantic_judge import prepare, evaluate
+from app.pipeline.history_rag_semantic_judge import evaluate, prepare
 
 
 def test_judge_requires_matching_input_and_all_three_checks():

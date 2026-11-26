@@ -35,7 +35,7 @@ def validate(queue: dict, pack: dict, audit: dict, *, expected_questions: int | 
     records = audit.get("records", [])
     if expected_questions is not None and len(records) != expected_questions:
         raise ValueError("Beklenen soru sayısı eşleşmiyor")
-    if set(pack_rows) != set(proposals) or set(records_by_id := {row.get("candidate_id") for row in records}) != set(proposals):
+    if set(pack_rows) != set(proposals) or {row.get("candidate_id") for row in records} != set(proposals):
         raise ValueError("Kuyruk, paket ve audit soru kümeleri eşleşmiyor")
     counts: Counter[str] = Counter()
     supported = 0

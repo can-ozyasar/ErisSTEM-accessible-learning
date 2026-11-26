@@ -47,7 +47,7 @@ def build(discovery: dict, rankings: dict) -> dict:
     max_depth = 0
     for query_id, row in ranking_rows.items():
         if not isinstance(row, dict):
-            raise ValueError(f"{query_id} sıralaması nesne olmalı")
+            raise ValueError(f"{query_id} sıralaması nesne olmalı")  # noqa: TRY004 - Keep the serialized-input validation contract.
         for method in METHODS:
             values = row.get(method)
             if not isinstance(values, list) or not values:
@@ -64,7 +64,7 @@ def build(discovery: dict, rankings: dict) -> dict:
     # runners may expose p50/p95 fields. Preserve either explicit format while
     # rejecting arbitrary values.
     if not isinstance(latencies, (dict, list)):
-        raise ValueError("latencies_ms nesne veya liste olmalı")
+        raise ValueError("latencies_ms nesne veya liste olmalı")  # noqa: TRY004 - Keep the serialized-input validation contract.
     return {
         "schema": "official-ayt-multisource-dense-rankings-validation-v1",
         "ranking_schema": rankings["schema"],

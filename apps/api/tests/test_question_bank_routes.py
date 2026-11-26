@@ -42,6 +42,30 @@ def test_teacher_review_controls_student_release(tmp_path, monkeypatch):
                        json={"question": approved, "expected_revision": 0,
                              "reason": "PDF metni ve seçenekler karşılaştırıldı"})
     assert saved.status_code == 200, saved.text
+    assert client.get(f"{base}/student/questions", headers=student).json() == []
+    missing_rights = client.put(f"{base}/teacher/questions/{approved['id']}/usage-rights", headers=teacher,
+                                json={"approved": True, "source_usage_checked": False,
+                                      "rights_holder": "Test hak sahibi", "authorization_reference": "test-only-rights",
+                                      "reason": "Kullanım hakkı kaydı test ediliyor", "expected_revision": 0})
+    assert missing_rights.status_code == 422
+    rights = client.put(f"{base}/teacher/questions/{approved['id']}/usage-rights", headers=teacher,
+                        json={"approved": True, "source_usage_checked": True,
+                              "rights_holder": "Test hak sahibi", "authorization_reference": "test-only-rights",
+                              "reason": "Kullanım hakkı kaydı test ediliyor", "expected_revision": 0})
+    assert rights.status_code == 200, rights.text
+    assert client.get(f"{base}/student/questions", headers=student).json() == []
+    incomplete_expert = client.put(f"{base}/teacher/history-expert-acceptance", headers=teacher,
+                                   json={"approved": True, "reviewer": "Test tarih uzmanı",
+                                         "evidence_reference": "test-only-expert", "scope_checked": True,
+                                         "evidence_boundaries_checked": False, "coaching_boundaries_checked": True,
+                                         "note": "Kapsam ve koçluk sınırı incelendi", "expected_revision": 0})
+    assert incomplete_expert.status_code == 422
+    expert = client.put(f"{base}/teacher/history-expert-acceptance", headers=teacher,
+                        json={"approved": True, "reviewer": "Test tarih uzmanı",
+                              "evidence_reference": "test-only-expert", "scope_checked": True,
+                              "evidence_boundaries_checked": True, "coaching_boundaries_checked": True,
+                              "note": "Kapsam, kanıt ve koçluk sınırı incelendi", "expected_revision": 0})
+    assert expert.status_code == 200, expert.text
     listing = client.get(f"{base}/student/questions", headers=student).json()
     assert [item["id"] for item in listing] == [approved["id"]]
     assert listing[0]["context"]["topic"] == "Tarih Öğrenmenin Faydaları, Tarihin Doğası"

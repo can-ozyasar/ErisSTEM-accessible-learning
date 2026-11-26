@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Adım 1: RAG → çeşitli koçluk draft'ı üretim ve kalite kontrol.
 
 Her bekleyen soru için:
@@ -12,7 +11,6 @@ Onay sonrası: export_tutor_qlora_pilot.py ile Kaggle'a gönderilecek.
 """
 from __future__ import annotations
 
-import hashlib
 import json
 import math
 import re
@@ -43,7 +41,7 @@ ANSWER_LABEL = re.compile(
 STOP = {
     "ve", "veya", "ile", "bir", "bu", "da", "de", "için", "olan", "olarak",
     "tarih", "tarihi", "tarihin", "hangi", "aşağıdaki", "göre", "ise", "en",
-    "ne", "mi", "mı", "mu", "mü", "ya", "ki", "bu", "şu", "o", "ama",
+    "ne", "mi", "mı", "mu", "mü", "ya", "ki", "şu", "o", "ama",
 }
 
 # ---------------------------------------------------------------------------

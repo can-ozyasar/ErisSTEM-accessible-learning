@@ -1,6 +1,6 @@
 import pytest
 
-from app.pipeline.validate_ogm_ayt_coaching_drafts import validate, STAGES
+from app.pipeline.validate_ogm_ayt_coaching_drafts import STAGES, validate
 
 
 def _payload():

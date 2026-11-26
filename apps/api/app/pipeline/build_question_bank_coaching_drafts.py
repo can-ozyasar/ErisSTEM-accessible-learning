@@ -7,8 +7,8 @@ import json
 import re
 from pathlib import Path
 
-from ..tutor_dataset import CASES
 from ..tutor_authoring import infer_error_type, learner_state
+from ..tutor_dataset import CASES
 
 
 def _quote(text: str, limit: int = 180) -> str:

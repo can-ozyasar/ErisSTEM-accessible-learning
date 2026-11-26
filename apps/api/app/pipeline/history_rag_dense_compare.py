@@ -4,7 +4,9 @@ Callers must compute vectors locally and retain private text and results locally
 This module does not download models, train, or assign relevance labels.
 """
 from __future__ import annotations
+
 import math
+
 from ..history_rag import matching_sections, retrieve
 
 

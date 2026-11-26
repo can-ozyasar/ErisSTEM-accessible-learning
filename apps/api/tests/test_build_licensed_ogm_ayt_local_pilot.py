@@ -6,7 +6,6 @@ from app import exam_practice
 from app.exam_practice import AytHistoryExamPack
 from app.pipeline.build_licensed_ogm_ayt_local_pilot import build
 
-
 QUESTION_CHECKSUM = "a" * 64
 BOOK_CHECKSUM = "b" * 64
 

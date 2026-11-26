@@ -6,7 +6,7 @@ import json
 import re
 from pathlib import Path
 
-ANSWER = re.compile(r"(?:doğru\s+(?:cevap|şık)|cevap\s*:|\bşık\s*[abcde]\b|\b[abcde]\s*şıkk[ıi])", re.I)
+ANSWER = re.compile(r"(?:doğru\s+(?:cevap|şık)|cevap\s*:|\bşık\s*[abcde]\b|\b[abcde]\s*şıkk[ıi])", re.IGNORECASE)
 
 
 def validate(payload: dict) -> dict:

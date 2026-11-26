@@ -6,7 +6,6 @@ import hashlib
 import json
 from pathlib import Path
 
-
 REVIEW_SCHEMA = "deepseek-ogm-ayt-evidence-review-v1"
 
 

@@ -6,6 +6,37 @@ geri yazar ve sonraki işi bekler. Bu nedenle öğretmen tarafından başlatıla
 denemeler, kısa batch işlemleri ve model davranışı incelemesi için uygundur;
 anlık öğrenci sohbeti için uygun değildir.
 
+## Sunum için çalışma akışı
+
+```mermaid
+sequenceDiagram
+    participant U as Yerel uygulama
+    participant A as Yerel API
+    participant K as Kaggle GPU işçisi
+
+    U->>A: LLM görevi oluşturur
+    K->>K: Modeli bir kez yükler
+    loop İşçi çalıştığı sürece
+        K->>A: Bekleyen görev var mı?
+        A-->>K: İstem ve iş kimliği
+        K->>K: Yüklü modelle yanıt üretir
+        K->>A: Sonucu geri yazar
+    end
+    A-->>U: Görev durumu ve sonuç
+```
+
+Bu düzende her görevde model yeniden yüklenmez. Kaggle işçisi başladığında
+model GPU belleğine bir kez alınır; sonraki görevler aynı yüklü modelle
+çalışır. Yerel uygulama görevi asenkron olarak oluşturur, sonra işin durumunu
+ve tamamlanmış sonucunu yerel API'den alır.
+
+`Save Version` günlük istek akışının parçası değildir. Yalnız işçi kodu,
+model seçimi veya Secret'lar değiştiğinde ya da Kaggle çalışması sonlandığında
+yeni sürüm başlatmak için kullanılır. Çalışma devam ettiği sürece işçi görev
+çekmeye devam eder. Kaggle oturumunun süre ve erişilebilirlik sınırları
+nedeniyle bu tasarım denetimli yerel pilot içindir; kesintisiz üretim modeli
+sunucusu değildir.
+
 ## Sınırlar
 
 - Varsayılan olarak kapalıdır.

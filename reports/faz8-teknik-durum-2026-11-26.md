@@ -3,6 +3,29 @@
 Tarih: 26 Kasım 2026  
 Kapsam: tek bilgisayarda kontrollü yerel pilot
 
+## 27 Kasım 2026 — Damıtılmış LLM geliştirme değerlendirmesi
+
+Qwen3-4B taban model, damıtılmış Qwen3-4B QLoRA öğrenci ve Qwen3-14B QLoRA
+öğretmen aynı açık geliştirme kümesinde (24 soru grubu, 144 koçluk örneği)
+karşılaştırıldı. Kaynak ve adapter karmaları ile öğrenci eğitiminin 71 grubu
+ve değerlendirme kümesinin 24 grubu doğrulandı; grup kesişimi sıfırdı. Cevap
+anahtarı ve kapalı test kullanılmadı; referans tamamlamalar model istemine
+eklenmedi.
+
+- Taban 4B, 144 örneğin tamamında 80 token tavanına ulaştı ve yalnız %1,39
+  oranında soru ile bitti; yerel koçluk adayı değildir.
+- Damıtılmış 4B, %97,92 soru ile bitirme ve %2,08 token-tavanı oranına ulaştı.
+  Öğretmen 14B'de bu oranlar sırasıyla %100 ve %0 oldu.
+- Damıtılmış 4B'nin etkileşimli tam yanıt p50 süresi 4,68 saniye, öğretmenin
+  6,15 saniyesidir. Koşu tepe GPU belleği damıtılmış 4B çiftinde 3,03 GB,
+  öğretmen 14B'de 10,58 GB ölçüldü.
+- Sonuç, damıtılmış 4B'yi kısa koçluk dönüşü için teknik aday yapar; çalışma
+  zamanı kabulünü açmaz. Kapalı kabul testi, kör insan rubriği ve alan uzmanı
+  onayı olmadan güvenli deterministik koçluk etkin kalır.
+
+Ayrıntılı ölçüm, sınırlılıklar ve ham rapor karması:
+[üç model damıtma karşılaştırması](llm-damitma-uc-model-karsilastirma-2026-11-27.md).
+
 ## Doğrulanan teknik davranışlar
 
 - Localhost üzerinden öğrenci soru kitabı kataloğu HTTP 200 döndü ve 15

@@ -55,6 +55,14 @@ Dolayısıyla ilk teknik amaç, bütün kitabı “cevaplayan” bir arama motor
 doğru kaynak kartlarını güvenilir biçimde **keşfeden**, bunların yeterliliğini
 ayrı doğrulayan ve insan incelemesini hızlandıran bir sistemdir.
 
+27 Kasım 2026'da gerçek AYT sorularıyla yapılan ilk yeniden-koşu,
+iddia-planlı dokuz soruda yalnız birinin dört kart sınırında tam aday demeti
+oluşturabildiğini gösterdi; sekiz soru güvenli biçimde yeniden getirmeye kaldı.
+Ayrı 81 soruluk kaynak-konumlandırma tanısında soru + şıklarla bağlam-parçası
+BM25, Recall@3 `0,6667` ile en güçlü lexical yoldu; atom/context RRF geriledi.
+Bu sonuçlar runtime kabulü veya insan relevance doğrulaması değildir.
+Ayrıntı ve yeniden üretim: [gerçek deneme doğrulaması](../reports/tarih-rag-gercek-deneme-deneyi-2026-11-27.md).
+
 ## Neden yalnız cosine uzaklığı yeterli değil?
 
 Dense arama, sorgu ve parça vektörleri arasındaki yakınlığı çoğunlukla cosine

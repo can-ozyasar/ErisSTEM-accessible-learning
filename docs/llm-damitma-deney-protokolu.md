@@ -39,9 +39,12 @@ korumaktır. Bu bir yeniden eğitim kararı değildir; her aşama başarısız o
 4. Cevap anahtarı, kapalı test ve öğrenci verisinin yokluğu.
 5. T4 üzerinde NF4 CUDA ön kontrolü.
 
-Her hedef yazıldıktan sonra atomik olarak kaydedilir. Hedef erken aşamada
-şık/cevap ifşa ederse, soru işareti ile bitmezse veya 80 tokenı aşarsa koşum
-durur; kusurlu veriyle öğrenci eğitimi başlatılmaz.
+Her hedef yazıldıktan sonra atomik olarak kaydedilir. Keşif aşamalarında hedef
+şık/cevap ifşa ederse, soru ile bitmezse veya 80 tokenı aşarsa koşum durur.
+Geri bildirim aşamalarında kısa destek cümlesi geçerlidir; bu aşamaları yapay
+biçimde soru işaretine zorlamak veri üretimini durdurmaz. Biçim ihlali görülen
+hedef, aynı açık koçluk sözleşmesiyle en fazla iki kez yeniden üretilir;
+başarısız olursa kusurlu veriyle öğrenci eğitimi başlatılmaz.
 
 ## Aşama 2 — 4B öğrenci QLoRA
 

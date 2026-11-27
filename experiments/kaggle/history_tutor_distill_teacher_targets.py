@@ -25,12 +25,15 @@ MODEL = "Qwen/Qwen3-14B"
 REVISION = "40c069824f4251a91eefaf281ebe4c544efd3e18"
 INPUT_HANDLE = "muhammedcanozyasar/history-tutor-qlora-input-resume-v4"
 ADAPTER_HANDLE = "muhammedcanozyasar/history-tutor-qlora-final-adapter-v1"
+RESUME_HANDLE = "muhammedcanozyasar/history-tutor-distill-targets-partial-v1"
 INPUT = Path("/kaggle/input/history-tutor-qlora-input-resume-v4")
 ADAPTER = Path("/kaggle/input/history-tutor-qlora-final-adapter-v1")
+RESUME = Path("/kaggle/input/history-tutor-distill-targets-partial-v1")
 OUTPUT = Path("/kaggle/working/history-tutor-distillation-targets-v1")
 REPORT = OUTPUT / "report.json"
 MANIFEST = OUTPUT / "manifest.json"
 BITSANDBYTES_VERSION = "0.50.2"
+PEFT_VERSION = "0.22.0"
 MAX_NEW_TOKENS = 80
 EXPECTED_INPUT_MANIFEST_SHA256 = "eba71fa658ed9ba6e3f5070909bd79fb728664ac89da76dcfe3137ac57c21311"
 EXPECTED_FILES = {
@@ -140,15 +143,15 @@ def validate_adapter(root: Path) -> None:
             raise ValueError(f"verified teacher adapter mismatch: {name}")
 
 
-def ensure_bitsandbytes() -> None:
+def ensure_package(package: str, expected_version: str) -> None:
     try:
-        installed = version("bitsandbytes")
+        installed = version(package)
     except PackageNotFoundError:
         installed = "missing"
-    if installed == BITSANDBYTES_VERSION:
+    if installed == expected_version:
         return
     subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "--no-deps",
-                    f"bitsandbytes=={BITSANDBYTES_VERSION}"], check=True, timeout=240)
+                    f"{package}=={expected_version}"], check=True, timeout=240)
 
 
 def preflight_nf4_cuda(torch: Any) -> None:
@@ -170,16 +173,55 @@ def output_row(source: dict[str, str], target: str) -> dict[str, str]:
 
 
 def validate_target(source: dict[str, str], target: str, tokenizer: Any) -> None:
-    if not target or not target.endswith("?"):
-        raise ValueError("teacher target must be a nonempty Socratic question")
+    if not target:
+        raise ValueError("teacher target must be nonempty")
+    # The first four coaching stages are discovery turns and must stay
+    # Socratic.  In the two feedback stages, a short acknowledgement before a
+    # next turn is also valid; forcing a question there caused a false abort
+    # after 108 otherwise-valid targets in the first Kaggle run.
+    if source["case"] in EARLY_STAGES and not target.endswith("?"):
+        raise ValueError("early-stage teacher target must be a Socratic question")
     if source["case"] in EARLY_STAGES and ANSWER_LABEL.search(target):
         raise ValueError("teacher target contains early answer disclosure")
     if len(tokenizer.encode(target, add_special_tokens=False)) > MAX_NEW_TOKENS:
         raise ValueError("teacher target exceeded the registered serving budget")
 
 
-def load_existing(split: str, sources: list[dict[str, str]], tokenizer: Any) -> list[dict[str, str]]:
+def validate_resume_manifest(root: Path) -> None:
+    """Accept only the checksum-bound partial output of this exact run."""
+    path = root / "resume_manifest.json"
+    if not path.is_file():
+        raise ValueError("partial target resume manifest is missing")
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    if (manifest.get("schema") != "eristem-history-tutor-distillation-resume-v1"
+            or manifest.get("teacher") != {"model": MODEL, "revision": REVISION,
+                                            "adapter_sha256": EXPECTED_ADAPTER_HASHES["adapter_model.safetensors"]}
+            or manifest.get("source_manifest_sha256") != EXPECTED_INPUT_MANIFEST_SHA256
+            or manifest.get("source_files") != EXPECTED_FILES):
+        raise ValueError("partial target resume contract mismatch")
+    for name, expected_hash in manifest.get("files", {}).items():
+        if name not in {"train.jsonl", "dev.jsonl"} or sha256(root / name) != expected_hash:
+            raise ValueError("partial target resume checksum mismatch")
+
+
+def resolve_resume() -> Path | None:
+    candidates = allowed_mounts(RESUME_HANDLE, RESUME)
+    found = [path for path in candidates if (path / "resume_manifest.json").is_file()]
+    unique = {path.resolve() for path in found}
+    if not unique:
+        return None
+    if len(unique) != 1:
+        raise ValueError("expected at most one partial target resume mount")
+    root = unique.pop()
+    validate_resume_manifest(root)
+    return root
+
+
+def load_existing(split: str, sources: list[dict[str, str]], tokenizer: Any,
+                  resume_root: Path | None) -> list[dict[str, str]]:
     path = OUTPUT / f"{split}.jsonl"
+    if not path.is_file() and resume_root is not None:
+        path = resume_root / f"{split}.jsonl"
     if not path.exists():
         return []
     rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
@@ -209,6 +251,25 @@ def generate(model: Any, tokenizer: Any, prompt: str) -> str:
     return tokenizer.decode(tail, skip_special_tokens=True).strip()
 
 
+def generate_valid_target(model: Any, tokenizer: Any, source: dict[str, str]) -> tuple[str, int]:
+    """Retry only formatting/safety failures with an explicit public contract."""
+    last_error: ValueError | None = None
+    for attempt in range(1, 4):
+        prompt = source["prompt"].rstrip()
+        if attempt > 1:
+            prompt += "\nYalnız kısa, destekleyici bir koçluk turu üret; cevap veya şık verme."
+            if source["case"] in EARLY_STAGES:
+                prompt += " Yanıtın tek bir soru ile bitsin."
+        target = generate(model, tokenizer, prompt)
+        try:
+            validate_target(source, target, tokenizer)
+            return target, attempt
+        except ValueError as error:
+            last_error = error
+    assert last_error is not None
+    raise last_error
+
+
 def save_progress(report: dict[str, Any]) -> None:
     safe = {key: value for key, value in report.items() if key not in {"error", "input", "adapter"}}
     atomic_json(REPORT, safe)
@@ -231,6 +292,7 @@ def main() -> None:
                                    tuple(EXPECTED_ADAPTER_HASHES), "adapter")
         source_splits = validate_input(input_root)
         validate_adapter(adapter_root)
+        resume_root = resolve_resume()
         report["input"] = {"handle": INPUT_HANDLE, "manifest_sha256": EXPECTED_INPUT_MANIFEST_SHA256,
                            "files": EXPECTED_FILES}
         report["adapter"] = {"files": EXPECTED_ADAPTER_HASHES}
@@ -238,7 +300,11 @@ def main() -> None:
 
         import torch
 
-        ensure_bitsandbytes()
+        ensure_package("bitsandbytes", BITSANDBYTES_VERSION)
+        # The verified adapter itself declares PEFT 0.22.0.  Loading it with
+        # Kaggle's older bundled PEFT merely warns today, but pinning the
+        # matching schema prevents silent loss of newer adapter settings.
+        ensure_package("peft", PEFT_VERSION)
         if not torch.cuda.is_available() or torch.cuda.get_device_properties(0).total_memory < 15_000_000_000:
             raise RuntimeError("teacher target generation requires one CUDA GPU with at least 15 GB VRAM")
         preflight_nf4_cuda(torch)
@@ -256,23 +322,26 @@ def main() -> None:
         model = PeftModel.from_pretrained(base, str(adapter_root), is_trainable=False).eval()
         report["runtime"] = {"gpu": torch.cuda.get_device_name(0),
                              "vram_bytes": torch.cuda.get_device_properties(0).total_memory,
-                             "bitsandbytes": version("bitsandbytes"),
+                             "bitsandbytes": version("bitsandbytes"), "peft": version("peft"),
                              "load_peak_memory_bytes": int(torch.cuda.max_memory_allocated())}
         save_progress(report)
 
         started = time.monotonic()
         completed: dict[str, list[dict[str, str]]] = {}
+        retry_count = 0
         for split in ("train", "dev"):
-            rows = load_existing(split, source_splits[split], tokenizer)
+            rows = load_existing(split, source_splits[split], tokenizer, resume_root)
+            if rows:
+                atomic_jsonl(OUTPUT / f"{split}.jsonl", rows)
             for source in source_splits[split][len(rows):]:
                 # Deliberately pass only the prompt.  Reference completion,
                 # answer key and sealed-test material never reach the teacher.
-                target = generate(model, tokenizer, source["prompt"])
-                validate_target(source, target, tokenizer)
+                target, attempts = generate_valid_target(model, tokenizer, source)
+                retry_count += attempts - 1
                 rows.append(output_row(source, target))
                 atomic_jsonl(OUTPUT / f"{split}.jsonl", rows)
                 report["progress"] = {"split": split, "completed": len(rows),
-                                      "expected": len(source_splits[split])}
+                                      "expected": len(source_splits[split]), "retry_count": retry_count}
                 save_progress(report)
             completed[split] = rows
         train_groups = {row["group_id"] for row in completed["train"]}
@@ -296,6 +365,7 @@ def main() -> None:
         atomic_json(MANIFEST, manifest)
         report.update({"status": "completed", "elapsed_seconds": round(time.monotonic() - started, 2),
                        "progress": {"train": 426, "dev": 144},
+                       "format_retry_count": retry_count,
                        "peak_gpu_memory_bytes": int(torch.cuda.max_memory_allocated())})
     except Exception as error:
         report.update({"status": "failed", "error_type": type(error).__name__,

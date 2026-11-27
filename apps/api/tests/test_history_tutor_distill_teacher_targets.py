@@ -1,4 +1,5 @@
 import importlib.util
+import json
 from pathlib import Path
 
 import pytest
@@ -57,3 +58,36 @@ def test_teacher_target_gate_rejects_early_answer_disclosure():
     source = {"case": "soruyu_anlama"}
     with pytest.raises(ValueError, match="early answer disclosure"):
         module.validate_target(source, "Doğru cevap B şıkkı mı?", Tokenizer())
+
+
+def test_feedback_stage_can_be_a_short_support_statement_but_early_stage_cannot():
+    module = load_module()
+
+    class Tokenizer:
+        @staticmethod
+        def encode(text, **_kwargs):
+            return text.split()
+
+    module.validate_target({"case": "dogruyu_pekistir"}, "Bu bağlantıyı kurman çok iyi.", Tokenizer())
+    with pytest.raises(ValueError, match="Socratic question"):
+        module.validate_target({"case": "kanitla_bag_kur"}, "Bu bağlantıyı kurman çok iyi.", Tokenizer())
+
+
+def test_partial_resume_must_bind_the_exact_teacher_and_source_hashes(tmp_path):
+    module = load_module()
+    row = "{\"group_id\":\"g\",\"case\":\"soruyu_anlama\",\"error_type\":\"x\",\"prompt\":\"p\",\"completion\":\"Soru?\"}\n"
+    target = tmp_path / "train.jsonl"
+    target.write_text(row, encoding="utf-8")
+    target_hash = module.sha256(target)
+    (tmp_path / "resume_manifest.json").write_text(json.dumps({
+        "schema": "eristem-history-tutor-distillation-resume-v1",
+        "teacher": {"model": module.MODEL, "revision": module.REVISION,
+                    "adapter_sha256": module.EXPECTED_ADAPTER_HASHES["adapter_model.safetensors"]},
+        "source_manifest_sha256": module.EXPECTED_INPUT_MANIFEST_SHA256,
+        "source_files": module.EXPECTED_FILES,
+        "files": {"train.jsonl": target_hash},
+    }), encoding="utf-8")
+    module.validate_resume_manifest(tmp_path)
+    target.write_text(row + row, encoding="utf-8")
+    with pytest.raises(ValueError, match="checksum"):
+        module.validate_resume_manifest(tmp_path)

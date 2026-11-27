@@ -9,6 +9,7 @@
   "enable_internet": "true",
   "dataset_sources": [
     "muhammedcanozyasar/history-tutor-qlora-input-resume-v4",
+    "muhammedcanozyasar/history-tutor-distillation-input-v1",
     "muhammedcanozyasar/history-tutor-qwen3-4b-distilled-qlora-v1",
     "muhammedcanozyasar/history-tutor-qlora-final-adapter-v1"
   ],

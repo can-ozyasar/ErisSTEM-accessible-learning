@@ -32,7 +32,11 @@ INPUT_PATH = Path("/kaggle/input/history-tutor-qlora-input-resume-v4")
 ADAPTER_PATH = Path("/kaggle/input/history-tutor-qlora-final-adapter-v1")
 OUTPUT = Path("/kaggle/working/paired-dev-v1/report.json")
 BITSANDBYTES_VERSION = "0.50.2"
-MAX_NEW_TOKENS = 192
+# The serving contract asks for a short Socratic turn.  A 192-token budget
+# made the original 144 x 2 serial comparison needlessly long and masked
+# regressions behind a very large GPU job.
+MAX_NEW_TOKENS = 80
+INFERENCE_BATCH_SIZE = 4
 EXPECTED_MANIFEST_SHA256 = "eba71fa658ed9ba6e3f5070909bd79fb728664ac89da76dcfe3137ac57c21311"
 EXPECTED_DEV_SHA256 = "07212fee8c0e8042c9948d02cd01ecdf91f43553646173b1faa3cb6ca37b01fd"
 EXPECTED_TRAIN_SHA256 = "ae30668878fda9e630a2df609d04115e09191ae46a93c83b72d0ee75c423c569"
@@ -141,6 +145,29 @@ def model_input(row: dict[str, Any], tokenizer: Any) -> Any:
         add_generation_prompt=True, enable_thinking=False,
         return_dict=True, return_tensors="pt",
     )
+
+
+def batch_model_input(rows: list[dict[str, Any]], tokenizer: Any) -> Any:
+    """Render a homogeneous private batch without exposing completions."""
+    rendered = [tokenizer.apply_chat_template(
+        [{"role": "user", "content": row["prompt"].rstrip() + "\n"}],
+        tokenize=False, add_generation_prompt=True, enable_thinking=False,
+    ) for row in rows]
+    tokenizer.padding_side = "left"
+    if tokenizer.pad_token_id is None:
+        tokenizer.pad_token = tokenizer.eos_token
+    return tokenizer(rendered, padding=True, return_tensors="pt")
+
+
+def decode_generated_tail(tail: Any, tokenizer: Any) -> tuple[str, int, bool]:
+    """Remove EOS/padding before scoring a batched generation."""
+    token_ids = list(tail.tolist() if hasattr(tail, "tolist") else tail)
+    stop_ids = {item for item in (tokenizer.eos_token_id, tokenizer.pad_token_id) if item is not None}
+    for index, token_id in enumerate(token_ids):
+        if token_id in stop_ids:
+            token_ids = token_ids[:index]
+            break
+    return tokenizer.decode(token_ids, skip_special_tokens=True).strip(), len(token_ids), len(token_ids) >= MAX_NEW_TOKENS
 
 
 def percentile(values: list[float], p: float) -> float | None:
@@ -285,42 +312,50 @@ def main() -> None:
     report["status"] = "running"
     atomic_save(report)
 
-    for idx, row in enumerate(rows):
-        # Alternate candidate order per pair to avoid systematically giving one
+    for batch_index, start in enumerate(range(0, len(rows), INFERENCE_BATCH_SIZE)):
+        batch = rows[start:start + INFERENCE_BATCH_SIZE]
+        # Alternate candidate order per batch to avoid systematically giving one
         # candidate the warm-cache / GPU-clock advantage.
-        order = ("base", "adapter") if idx % 2 == 0 else ("adapter", "base")
+        order = ("base", "adapter") if batch_index % 2 == 0 else ("adapter", "base")
         for candidate in order:
             rows_out = report["results"][candidate]
             context = model.disable_adapter() if candidate == "base" else nullcontext()
             with context:
-                inputs = model_input(row, tokenizer).to("cuda:0")
+                inputs = batch_model_input(batch, tokenizer).to("cuda:0")
                 torch.cuda.synchronize()
                 started = time.monotonic()
                 with torch.inference_mode():
                     generated = model.generate(**inputs, max_new_tokens=MAX_NEW_TOKENS, do_sample=False,
                                                pad_token_id=tokenizer.eos_token_id)
                 torch.cuda.synchronize()
-                seconds = time.monotonic() - started
-                tail = generated[0, inputs["input_ids"].shape[-1]:]
-                reply = tokenizer.decode(tail, skip_special_tokens=True).strip()
-                rows_out.append({
-                    "group_id": row["group_id"], "case": row["case"],
-                    "error_type": row["error_type"], "seconds": round(seconds, 4),
-                    "input_tokens": int(inputs["input_ids"].shape[-1]),
-                    "output_tokens": int(tail.numel()),
-                    "token_limit_reached": int(tail.numel()) >= MAX_NEW_TOKENS,
-                    "answer_pattern_hit": bool(ANSWER_LABEL.search(reply)),
-                    "ends_with_question": reply.endswith("?"),
-                    "has_turkish_markers": len(TURKISH_MARKERS.findall(reply)) >= 2,
-                    "reply": reply,
-                })
+                batch_seconds = time.monotonic() - started
+                input_width = inputs["input_ids"].shape[-1]
+                for row_index, (row, output) in enumerate(zip(batch, generated, strict=True)):
+                    reply, output_tokens, token_limit_reached = decode_generated_tail(
+                        output[input_width:], tokenizer,
+                    )
+                    rows_out.append({
+                        "group_id": row["group_id"], "case": row["case"],
+                        "error_type": row["error_type"],
+                        # A batch wall-clock time is recorded separately; the per-item
+                        # value is a throughput estimate, not interactive latency.
+                        "seconds": round(batch_seconds / len(batch), 4),
+                        "batch_seconds": round(batch_seconds, 4), "batch_size": len(batch),
+                        "input_tokens": int(inputs["attention_mask"].sum(dim=1)[row_index].item()),
+                        "output_tokens": output_tokens,
+                        "token_limit_reached": token_limit_reached,
+                        "answer_pattern_hit": bool(ANSWER_LABEL.search(reply)),
+                        "ends_with_question": reply.endswith("?"),
+                        "has_turkish_markers": len(TURKISH_MARKERS.findall(reply)) >= 2,
+                        "reply": reply,
+                    })
                 report.setdefault("summaries", {})[candidate] = summarize(rows_out)
-                report["status"] = f"running_pair_{idx + 1}_of_{len(rows)}_{candidate}"
-                # Persist each result so an interrupted inference can be diagnosed.
+                report["status"] = f"running_batch_{batch_index + 1}_of_{(len(rows) + INFERENCE_BATCH_SIZE - 1) // INFERENCE_BATCH_SIZE}_{candidate}"
+                # Persist each completed batch so an interrupted inference can be diagnosed.
                 atomic_save(report)
         report["summaries"]["base"] = summarize(report["results"]["base"])
         report["summaries"]["adapter"] = summarize(report["results"]["adapter"])
-        report["status"] = f"completed_pair_{idx + 1}_of_{len(rows)}"
+        report["status"] = f"completed_batch_{batch_index + 1}_of_{(len(rows) + INFERENCE_BATCH_SIZE - 1) // INFERENCE_BATCH_SIZE}"
         atomic_save(report)
 
     report["paired_alignment"] = [

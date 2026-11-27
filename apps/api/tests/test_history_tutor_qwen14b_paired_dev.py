@@ -68,14 +68,35 @@ def test_metrics_are_explicitly_heuristic_and_count_early_cases():
     }
 
 
-def test_generation_budget_is_increased_and_truncation_is_measured():
+def test_short_serving_budget_and_truncation_are_measured():
     module = load_module()
-    assert module.MAX_NEW_TOKENS == 192
+    assert module.MAX_NEW_TOKENS == 80
+    assert module.INFERENCE_BATCH_SIZE == 4
     assert module.summarize([
-        {"case": "soruyu_anlama", "seconds": 1.0, "output_tokens": 192,
+        {"case": "soruyu_anlama", "seconds": 1.0, "output_tokens": 80,
          "answer_pattern_hit": False, "ends_with_question": True,
          "has_turkish_markers": True, "token_limit_reached": True},
     ])["token_limit_reached"]["count"] == 1
+
+
+def test_batched_tail_excludes_eos_padding_from_metrics():
+    module = load_module()
+
+    class Tokenizer:
+        eos_token_id = 2
+        pad_token_id = 2
+
+        @staticmethod
+        def decode(token_ids, **_kwargs):
+            return " ".join(str(item) for item in token_ids)
+
+    reply, token_count, limit_reached = module.decode_generated_tail(
+        [11, 12, 2, 2], Tokenizer(),
+    )
+
+    assert reply == "11 12"
+    assert token_count == 2
+    assert limit_reached is False
 
 
 def test_bitsandbytes_repair_is_pinned_and_does_not_resolve_runtime_stack(monkeypatch):

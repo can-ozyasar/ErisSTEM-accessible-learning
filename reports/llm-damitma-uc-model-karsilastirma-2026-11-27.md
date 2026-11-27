@@ -101,6 +101,11 @@ Damıtılmış 4B için bir sonraki kabul kapısı:
 
 ## Kanıt artefact'ı
 
+- Yerel model kasası: `data/private/models/llm/history-tutor-qwen3-4b-distilled-qlora-v1/`.
+  Eğitilmiş LoRA ağırlığı (`adapter_model.safetensors`, 47.224.624 bayt), adapter
+  yapılandırması ve tokenizer burada karma kayıtlarıyla saklanır. Tam temel
+  model kopyalanmaz; yeniden yükleme, sabit `Qwen/Qwen3-4B` revision'ı ile
+  bu adapterın PEFT üzerinden birleştirilmesini gerektirir.
 - Özel ham rapor: `data/private/kaggle-notebook-outputs/muhammedcanozyasar/eristem-history-tutor-threeway-dev-v1/check-v3/threeway-dev-v1/report.json`
 - Ham rapor SHA-256: `a00247de8db2e9df5a1edf724fa9dae3a593f73d88a904062ebea866a48a8c7f`
 - Çalıştırıcı SHA-256: `7c734d3a877e5171c5510415357295846e705812b2b8bce4ad714d80d541bfda`

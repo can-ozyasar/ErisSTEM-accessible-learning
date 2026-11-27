@@ -116,15 +116,22 @@ konmaz. `cloudflared` kurulu değilse önce sağlayıcının resmî kurulum adı
 kurulmalıdır; tünel yerine modem yönlendirmesi ya da API portu yayınlama
 kullanılmaz.
 
-İşçi, varsayılan olarak `Qwen/Qwen3-14B` temel modelinin üstüne private
+İşçi, varsayılan olarak `Qwen/Qwen3-14B` temel modelinin doğrulanmış
+`40c069…3e18` revision'ını NF4 4-bit ile yükler ve private
 `history-tutor-qlora-final-adapter-v1` veri kümesindeki eğitilmiş LoRA
-adaptörünü yükler. Bu nedenle görev yanıtları temel modelden değil,
-`Qwen/Qwen3-14B+history-tutor-qlora-v1` olarak kaydedilen eğitilmiş
-uyarlamadan gelir. İsteğe bağlı `ERISTEM_MODEL_ID`, temel modeli; yalnız
-gerekliyse `ERISTEM_ADAPTER_DIR` ise Kaggle'a bağlanmış adaptör dizinini
-değiştirir. İşçi istemi veya yanıtı terminale yazdırmaz. Notebook oturumu
-bittiğinde işçi durur; bekleyen iş varsa yerel API durumu `queued` kalır ve
-yeni işçi aynı işi tekrar alabilir.
+adaptörünü bunun üstüne ekler. Bu, eğitimdeki adaptör ağırlıklarını değiştirmez;
+tek T4 üzerinde ölçülmüş çıkarım yapılandırmasıdır. Köprü işi en fazla 80 yeni
+token üretir ve ilk token ile tam yanıt gecikmesini ayrı kaydeder. Bu nedenle
+görev yanıtları temel modelden değil,
+`Qwen/Qwen3-14B@40c069…+history-tutor-qlora-v1-nf4` olarak kaydedilen
+eğitilmiş uyarlamadan gelir.
+
+İsteğe bağlı `ERISTEM_MODEL_ID`, `ERISTEM_MODEL_REVISION` ve yalnız gerekliyse
+`ERISTEM_ADAPTER_DIR` temel model/adaptör yolunu değiştirir. Bunları değiştiren
+bir çalışma, mevcut değerlendirme kanıtının dışına çıkar; önce aynı güvenlik ve
+kalite kapılarından geçirilmelidir. İşçi istemi veya yanıtı terminale yazdırmaz.
+Notebook oturumu bittiğinde işçi durur; bekleyen iş varsa yerel API durumu
+`queued` kalır ve yeni işçi aynı işi tekrar alabilir.
 
 Kaggle CLI/API, notebook koşumlarının durum ve çıktı dosyalarını yönetebilir;
 bu köprü ise model yüklüyken işçinin kendi HTTPS isteğiyle işi çekmesini sağlar.

@@ -29,6 +29,29 @@ Plan cevap anahtarı, doğru şık veya öğrencinin kişisel verisini taşımaz
 4. Bir parça birden fazla iddiayı kapsıyorsa tek kartta bütün `claim_ids` saklanır. Böylece ilişki grafiğinde varsayım yerine açık kanıt kapsamı görülür.
 5. İnceleme kuyruğu için sabit üç kart sınırı yoktur. Varsayılan öğrenci demeti `primary + relation/context + isteğe bağlı contrast` ile en fazla üç karttır; gerçekten bağımsız üçüncü ilişki gerektiği insan incelemesiyle gösterilirse dört karta çıkar. QLoRA dışa aktarımında yine yalnız iki kısa alıntı kullanılır: önce `primary + relation`, ilişki yoksa `primary + context`.
 
+### Bilgi önemini soru bağlamında ele alma
+
+Bir ders kitabı paragrafı küresel olarak “önemsiz” diye silinmez. Aynı bilgi,
+başka bir soru için doğrudan `primary` kanıt olabilir. Bu nedenle iki ayrı karar
+verilir:
+
+1. **Belge türü kapısı:** etkinlik yönergesi, görsel açıklaması, sayfa
+   mobilyası, şiirsel alıntı veya OCR riski taşıyan bloklar otomatik kanıt
+   adayı olmaz. Bunlar kaynak inceleme alanında iz bırakır; ders bilgisinin
+   sessizce silinmesine yol açmaz.
+2. **Soru-bağımlı önem kapısı:** ders bilgisini taşıyan aday, ancak açıkta
+   kalan bir zorunlu kanıt iddiasını karşılıyorsa çalışma demetine alınır.
+   Aynı olguyu tekrar eden, yalnız genel bağlam sunan veya kısmi ilişkiyi
+   taşıyan yüksek skorlu parça boş bir kart yuvasını dolduramaz.
+
+`select_minimal_review_slate`, iddia bazlı adaylardan en fazla dört kartlık
+bir inceleme demeti kurar. Seçim her turda en çok yeni zorunlu iddiayı kapatan
+parçayı alır; `primary` kartını zorunlu kılar; kısmi adayları kapsam saymaz ve
+seçilmeyen genel/tekrarlı adayların sayısını kaydeder. Dört kartta bütün
+zorunlu iddialar ve `primary` yoksa sonuç `insufficient_evidence` olur.
+Bu, kaynak onayı veya tarihsel doğruluk kararı değildir; PDF kırpımı incelemesi
+ve öğretmen onayı yine zorunludur.
+
 V9 top-48 tanısında soru grubu başına en fazla beş alıntı tutuldu; bu yalnız
 inceleme raporunun kanıt kapsamını ölçmek içindir. 56 text-only sorunun 5'i
 aday demetinde yeterli görüldü. Bir eşleştirme sorusunda dört ayrı ilişki

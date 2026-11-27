@@ -44,6 +44,7 @@ CLAIM_TYPE_ALIASES = {
 }
 ALLOWED_STAGES = {"question_analysis", "recall", "evidence_link", "choice_check"}
 ALLOWED_OUTCOMES = {"reretrieve", "insufficient", "blocked"}
+MAX_REVIEW_SLATE_CARDS = 4
 
 
 def _case_claims(case: dict) -> list[dict]:
@@ -262,6 +263,126 @@ def _case_pool(pool: list[tuple[dict, dict]], case: dict) -> list[tuple[dict, di
     return filtered or pool
 
 
+def _candidate_claim_ids(item: dict) -> set[str]:
+    """Return only claims supported by a complete, source-bound candidate.
+
+    Discovery rows are useful to a reviewer, but they must never make a
+    question look answerable.  In particular, an alias/constraint lead is not
+    discarded here: the teacher explicitly supplied that alias in the plan.
+    A *partial* match, however, cannot cover a required claim.
+    """
+    if item.get("claim_match_status") == "partial_candidate":
+        return set()
+    return set(item.get("claim_ids") or [item.get("claim_id")]) - {None}
+
+
+def _candidate_roles(item: dict) -> set[str]:
+    return set(item.get("suggested_roles") or [item.get("suggested_role")]) - {None}
+
+
+def _selection_priority(item: dict, uncovered: set[str], selected: list[dict]) -> tuple:
+    """Rank by marginal proof, not by generic whole-question similarity.
+
+    The priority is intentionally lexicographic and deterministic.  It lets a
+    reviewer see why a passage was selected without treating a heuristic score
+    as a factuality or source-approval score.
+    """
+    covered = _candidate_claim_ids(item)
+    roles = _candidate_roles(item)
+    selected_roles = set().union(*(_candidate_roles(row) for row in selected)) if selected else set()
+    components = item.get("score_components", {})
+    return (
+        len(covered & uncovered),
+        int("primary" in roles and "primary" not in selected_roles),
+        int(item.get("claim_proof_mode") == "literal"),
+        len(covered),
+        int((item.get("source_checksum"), item.get("page")) not in {
+            (row.get("source_checksum"), row.get("page")) for row in selected
+        }),
+        item.get("score_components", {}).get("claim_term_coverage", 0),
+        components.get("section_hint_overlap", 0),
+        components.get("query_term_overlap", 0),
+    )
+
+
+def select_minimal_review_slate(suggestions: list[dict], required_claim_ids: list[str],
+                                *, max_cards: int = MAX_REVIEW_SLATE_CARDS) -> dict:
+    """Choose the smallest useful review slate from claim-wise candidates.
+
+    This is not an approval and does not decide historical truth.  It merely
+    prevents a high-scoring but redundant paragraph from taking a slot that a
+    different required fact, relation or time constraint needs.  A candidate
+    must cover at least one required claim; optional context is therefore not
+    added merely because room remains in the four-card student limit.
+    """
+    required = list(dict.fromkeys(required_claim_ids))
+    if max_cards < 1 or max_cards > MAX_REVIEW_SLATE_CARDS:
+        raise ValueError("Kanıt inceleme demeti bir ile dört kart arasında olmalı")
+
+    eligible = [
+        item for item in suggestions
+        if _candidate_claim_ids(item) & set(required)
+    ]
+    selected: list[dict] = []
+    selected_keys: set[str] = set()
+    uncovered = set(required)
+    selection_log = []
+    while uncovered and len(selected) < max_cards:
+        options = [
+            item for item in eligible
+            if item.get("source_key") not in selected_keys
+            and _candidate_claim_ids(item) & uncovered
+        ]
+        if not options:
+            break
+        choice = min(
+            options,
+            key=lambda item: (
+                tuple(-value for value in _selection_priority(item, uncovered, selected)),
+                item.get("grade", 0), item.get("page", 0), item.get("chunk_id", ""),
+            ),
+        )
+        covered_now = sorted(_candidate_claim_ids(choice) & uncovered)
+        selected.append(choice)
+        selected_keys.add(choice["source_key"])
+        uncovered -= set(covered_now)
+        selection_log.append({
+            "source_key": choice["source_key"],
+            "newly_covered_claim_ids": covered_now,
+            "roles": sorted(_candidate_roles(choice)),
+            "reason": "uncovered_required_claim_coverage",
+        })
+
+    selected_roles = set().union(*(_candidate_roles(item) for item in selected)) if selected else set()
+    missing = sorted(uncovered)
+    primary_present = "primary" in selected_roles
+    complete = not missing and primary_present
+    failure_reasons = []
+    if missing:
+        failure_reasons.append(
+            "four_card_budget_exhausted" if len(selected) == max_cards else "required_claim_uncovered"
+        )
+    if not primary_present:
+        failure_reasons.append("primary_required")
+    # Keep this separate from the larger review queue's status.  A reviewer
+    # still needs alternates to repair OCR, crop or source-fit problems.
+    return {
+        "status": "complete_candidate" if complete else "insufficient_evidence",
+        "max_cards": max_cards,
+        "selected_source_keys": [item["source_key"] for item in selected],
+        "covered_required_claim_ids": sorted(set(required) - set(missing)),
+        "missing_required_claim_ids": missing,
+        "primary_present": primary_present,
+        "failure_reasons": failure_reasons,
+        "selection_log": selection_log,
+        "excluded_candidate_count": len(suggestions) - len(eligible),
+        "notice": (
+            "Minimal review slate only: every selected card adds a required claim. "
+            "It is not source approval and requires PDF-crop review before any student use."
+        ),
+    }
+
+
 def _validate_plan(question_candidates: dict, corpus: dict, plan: dict, per_claim: int) -> None:
     if question_candidates.get("schema") != "ayt-tarih2-candidates-v1":
         raise ValueError("Beklenen AYT soru aday şeması bulunamadı")
@@ -366,7 +487,12 @@ def build(question_candidates: dict, corpus: dict, plan: dict, per_claim: int = 
             -len(item["claim_ids"]), -item["score_components"]["claim_term_coverage"],
             -item["score_components"]["section_hint_overlap"], item["grade"], item["page"], item["chunk_id"]
         ))
-        status = "teacher_review_required" if not missing else (
+        review_slate = select_minimal_review_slate(suggestions, required_ids)
+        # A full review queue is not enough: the evidence that would actually
+        # be handed to a student must fit the four-card contract and include a
+        # direct primary candidate.  If it does not, send the case back to
+        # retrieval/claim repair instead of burying the gap in extra context.
+        status = "teacher_review_required" if not missing and review_slate["status"] == "complete_candidate" else (
             "reretrieve_required" if suggestions else "insufficient_evidence"
         )
         proposals.append({
@@ -378,7 +504,9 @@ def build(question_candidates: dict, corpus: dict, plan: dict, per_claim: int = 
                 "claim_count": len(claims),
                 "required_claim_ids": required_ids,
                 "missing_claim_ids": missing,
-                "complete": not missing,
+                "claim_candidates_complete": not missing,
+                "complete": review_slate["status"] == "complete_candidate",
+                "review_slate": review_slate,
                 "option_discriminators": case.get("option_discriminators", []),
                 "evidence_policy": case.get("evidence_policy", {}),
                 "abstain_gate": case.get("abstain_gate", {}),

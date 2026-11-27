@@ -1,6 +1,6 @@
 import pytest
 
-from app.pipeline.ayt_evidence_bundle import build
+from app.pipeline.ayt_evidence_bundle import build, select_minimal_review_slate
 
 
 def _chunk(chunk_id: str, text: str, page: int) -> dict:
@@ -118,3 +118,73 @@ def test_bundle_uses_teacher_hard_section_filter_only_for_discovery():
     plan["cases"][0]["discovery_section_filters"] = [{"section_title": "Hedef bölüm", "hard": True}]
     row = build(questions, corpus, plan)["proposals"][0]
     assert {item["section_title"] for item in row["suggestions"]} == {"Hedef bölüm"}
+
+
+def test_minimal_slate_keeps_only_cards_that_add_a_required_claim():
+    suggestions = [
+        {
+            "source_key": "book:primary", "chunk_id": "primary", "source_checksum": "book",
+            "page": 8, "grade": 9, "claim_ids": ["core"], "suggested_roles": ["primary"],
+            "claim_proof_mode": "literal", "score_components": {"claim_term_coverage": 9},
+        },
+        {
+            "source_key": "book:duplicate", "chunk_id": "duplicate", "source_checksum": "book",
+            "page": 9, "grade": 9, "claim_ids": ["core"], "suggested_roles": ["primary"],
+            "claim_proof_mode": "literal", "score_components": {"claim_term_coverage": 2},
+        },
+        {
+            "source_key": "book:relation", "chunk_id": "relation", "source_checksum": "book",
+            "page": 10, "grade": 9, "claim_ids": ["relation"], "suggested_roles": ["relation"],
+            "claim_proof_mode": "literal", "score_components": {"claim_term_coverage": 2},
+        },
+        {
+            "source_key": "book:partial", "chunk_id": "partial", "source_checksum": "book",
+            "page": 11, "grade": 9, "claim_ids": ["relation"], "suggested_roles": ["relation"],
+            "claim_match_status": "partial_candidate", "score_components": {"claim_term_coverage": 5},
+        },
+        {
+            "source_key": "book:noise", "chunk_id": "noise", "source_checksum": "book",
+            "page": 12, "grade": 9, "claim_ids": ["optional_context"], "suggested_roles": ["context"],
+            "claim_proof_mode": "literal", "score_components": {"claim_term_coverage": 8},
+        },
+    ]
+
+    result = select_minimal_review_slate(suggestions, ["core", "relation"])
+
+    assert result["status"] == "complete_candidate"
+    assert result["selected_source_keys"] == ["book:primary", "book:relation"]
+    assert result["covered_required_claim_ids"] == ["core", "relation"]
+    assert result["excluded_candidate_count"] == 2
+
+
+def test_minimal_slate_fails_closed_when_required_proof_exceeds_four_cards():
+    suggestions = [
+        {
+            "source_key": f"book:{claim}", "chunk_id": claim, "source_checksum": "book",
+            "page": index, "grade": 9, "claim_ids": [claim],
+            "suggested_roles": ["primary" if claim == "c1" else "relation"],
+            "claim_proof_mode": "literal", "score_components": {"claim_term_coverage": 1},
+        }
+        for index, claim in enumerate(["c1", "c2", "c3", "c4", "c5"], 1)
+    ]
+
+    result = select_minimal_review_slate(suggestions, ["c1", "c2", "c3", "c4", "c5"])
+
+    assert result["status"] == "insufficient_evidence"
+    assert len(result["selected_source_keys"]) == 4
+    assert result["missing_required_claim_ids"] == ["c5"]
+    assert result["failure_reasons"] == ["four_card_budget_exhausted"]
+
+
+def test_minimal_slate_requires_a_primary_even_when_other_claims_are_covered():
+    suggestion = {
+        "source_key": "book:relation", "chunk_id": "relation", "source_checksum": "book",
+        "page": 1, "grade": 9, "claim_ids": ["relation"], "suggested_roles": ["relation"],
+        "claim_proof_mode": "literal", "score_components": {"claim_term_coverage": 1},
+    }
+
+    result = select_minimal_review_slate([suggestion], ["relation"])
+
+    assert result["status"] == "insufficient_evidence"
+    assert result["missing_required_claim_ids"] == []
+    assert result["failure_reasons"] == ["primary_required"]

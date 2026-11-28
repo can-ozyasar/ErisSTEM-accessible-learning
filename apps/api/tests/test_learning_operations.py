@@ -364,6 +364,8 @@ def test_exam_coach_is_blocked_until_finish_and_refuses_unsourced_demo_questions
     coach = exams.coach(started["id"], "e1", ExamCoachTurn(revision=finished["revision"], turn=1))
     assert coach["reply"]["stage"] == "source_unavailable"
     assert coach["reply"]["can_reveal_explanation"] is False
+    assert coach["reply"]["evidence_route"] == "insufficient_evidence"
+    assert coach["reply"]["retrieval_performed"] is False
     assert finished["state"] == "finished"
 
 
@@ -510,6 +512,8 @@ def test_sourced_wrong_answer_requires_two_sequential_coach_turns(setup, monkeyp
     first = client.post(url, headers=headers, json={"revision": finished["revision"], "turn": 1}).json()
     assert first["exam"]["results"][0]["correct_answer"] is None
     assert "Çember" not in first["reply"]["text"]
+    assert first["reply"]["evidence_route"] == "preverified_bundle_lookup"
+    assert first["reply"]["retrieval_performed"] is False
     assert client.post(url, headers=headers, json={"revision": first["exam"]["revision"], "turn": 2}).status_code == 422
     second = client.post(url, headers=headers, json={"revision": first["exam"]["revision"], "turn": 2,
                                                    "learner_response": "İki şekli karıştırdım."}).json()

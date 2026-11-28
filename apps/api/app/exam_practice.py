@@ -487,7 +487,11 @@ class ExamStore:
         if not evidence:
             return {"reply": {"stage": "source_unavailable", "turn": 0,
                     "text": "Bu soru için onaylı kaynak kanıtı yok; kaynaklı koçluk ve çözüm açılmadı.",
-                    "source_ids": [], "can_reveal_explanation": False}, "exam": self.public(record)}
+                    "source_ids": [], "can_reveal_explanation": False,
+                    # A fixed exam item without a verified bundle must not
+                    # silently fall through to an ad-hoc corpus search.
+                    "evidence_route": "insufficient_evidence",
+                    "retrieval_performed": False}, "exam": self.public(record)}
         current_turn = record.get("coach_turns", {}).get(question_id, 0)
         if request.turn != current_turn + 1:
             raise HTTPException(409, "Koçluk adımları sırayla açılmalı")
@@ -546,7 +550,12 @@ class ExamStore:
         return {"reply": {"stage": reply.stage, "turn": request.turn,
                 "text": text, "source_ids": source_ids, "strategy": reply.strategy,
                 "provider": provider,
-                "learner_signal": reply.learner_signal, "can_reveal_explanation": reply.can_reveal_explanation},
+                "learner_signal": reply.learner_signal, "can_reveal_explanation": reply.can_reveal_explanation,
+                # Evidence came from the checksum-bound question package. It
+                # was not selected by the answer key at request time and no
+                # dense/BM25 retrieval ran for this fixed item.
+                "evidence_route": "preverified_bundle_lookup",
+                "retrieval_performed": False},
                 "exam": self.public(updated)}
 
     def remove(self, exam_id: str, revision: int):

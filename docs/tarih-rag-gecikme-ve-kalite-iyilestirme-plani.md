@@ -1,6 +1,7 @@
 # Tarih RAG gecikme ve kalite iyileştirme planı
 
-**Durum:** ölçülmüş sorun analizi ve deney sırası; runtime davranışı değişmez.  
+**Durum:** sabit soru lookup yolu etkin; dinamik RAG için model gecikme/kalite
+ablasyonu tamamlandı.
 **Kapsam:** yerel pilotta dinamik tarih sorusu için kaynak getirme. Sabit deneme
 soruları bu yolun dışında, önceden doğrulanmış kanıt demeti lookup'ı ile açılır.
 
@@ -168,3 +169,43 @@ hedef ANN eklemek değil, sabit soru lookup'ını kullanmak ve 0.6B/BGE-M3
 adaylarını aynı aktif-81 + kilitli değerlendirme sözleşmesinde ölçmektir.
 Runtime varsayılanı, kalite kaybı ve yerel uçtan uca gecikme birlikte
 görülmeden değiştirilmez.
+
+## 28 Kasım 2026 — aktif 81 gecikme/model ablation sonucu
+
+Sabit checksum'lı 81 soruda, aynı 2.990 aday chunk ve top-24/top-3 sözleşmesi
+ile dört yol çalıştırıldı. Çıktı; 81 soru kimliği, corpus checksum'ı, belge
+manifesti ve üç tekrar gecikme dizisi yerel evaluator tarafından doğrulandı.
+Sorgu girdisinde cevap anahtarı, açıklama ve gold kanıt bulunmadı.
+
+| Yol | R@1 | R@3 | MRR@3 | T4 sıcak p50 / p95 |
+| --- | ---: | ---: | ---: | ---: |
+| Structural BM25 | 0,3210 | 0,5309 | 0,4198 | 31,76 / 65,31 ms |
+| Qwen3-Embedding-0.6B, raw | 0,3210 | 0,5556 | 0,4218 | 65,83 / 69,31 ms |
+| BGE-M3, raw | 0,3580 | 0,6173 | 0,4753 | **34,54 / 37,91 ms** |
+| Qwen3-Embedding-4B, raw | **0,4444** | **0,7160** | **0,5658** | 145,98 / 246,85 ms |
+
+Qwen 4B, 0.6B karşısında R@3'te 16 tekil kazanım ve 3 tekil kayıp
+(`+0,1605`); BGE-M3 karşısında 13 kazanım ve 5 kayıp (`+0,0988`) verdi.
+Dolayısıyla 0.6B, bu corpus'ta 4B yerine kaliteyi koruyan bir küçültme
+değildir. BGE-M3 anlamlı bir hız/kalite ara adayıdır; ancak 4B'nin R@3'ünün
+`0,0988` gerisindedir. Bu çalışma T4 üzerindeki sıcak retrieval bileşenini
+ölçer; yerel CPU, model yükleme, ağ, LLM, TTS veya uçtan uca öğrenci gecikmesi
+değildir.
+
+Belge embedding ilk kurulum süreleri 4B/0.6B/BGE-M3 için sırasıyla
+292,14 s / 58,41 s / 19,72 s idi ve sorgu gecikmesine katılmadı. 4B yolunda
+exact vektör araması, query encoder'dan küçüktür; bu sonuç HNSW/IVF/PQ'nun
+öncelikli çözüm olmadığı kararını güçlendirir.
+
+**Karar:** 81 sabit deneme sorusu kaynaklı koçlukta retrieval yerine
+[checksum bağlı kanıt demeti lookup'ı](ayt-sabit-soru-kanit-paketi-ve-dinamik-rag.md)
+kullanılır. Dinamik soru yolunda Qwen 4B kalite referansı olarak korunur;
+BGE-M3, belirsizlik yönlendiricisi veya yerel hedef cihaz ablation'ı için
+hız adayıdır. Hiçbiri henüz dinamik runtime varsayılanı değildir: sonraki
+adım, eşik ayarı yapmadan ayrı kilitli sette ve hedef bilgisayarda BM25-only,
+BGE, Qwen4 ve router'ı karşılaştırmaktır.
+
+Doğrulanmış değerlendirme:
+`data/private/yks-ayt-source-v1/rag-evaluations-2026-11-28/active-81-latency-model-ablation-v1.json`.
+Private Kaggle çıktısı:
+`data/private/kaggle-notebook-outputs/muhammedcanozyasar/eristem-active-ayt-latency-model-ablation-v1/20261128T112900Z/active-ayt-latency-model-ablation-rankings-v1.json`.

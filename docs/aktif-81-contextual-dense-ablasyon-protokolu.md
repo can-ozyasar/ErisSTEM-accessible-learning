@@ -68,16 +68,16 @@ PYTHONPATH=apps/api apps/api/.venv/bin/python experiments/kaggle/kaggle_ops.py u
   --version-notes "Private answer-free active 81 contextual dense ablation input v1" --apply
 
 PYTHONPATH=apps/api apps/api/.venv/bin/python experiments/kaggle/kaggle_ops.py push-notebook \
-  --package-dir data/private/kaggle-notebooks/muhammedcanozyasar/eristem-active-ayt-contextual-dense-ablation-v1 \
-  --kernel muhammedcanozyasar/eristem-active-ayt-contextual-dense-ablation-v1 \
+  --package-dir data/private/kaggle-notebooks/muhammedcanozyasar/eristem-active-ayt-contextual-dense-ablation-v3 \
+  --kernel muhammedcanozyasar/eristem-active-ayt-contextual-dense-ablation-v3 \
   --dataset muhammedcanozyasar/eristem-active-ayt-contextual-dense-ablation-v1 --apply
 ```
 
 Notebook tamamlandığında yalnız şu dosya private alana indirilir:
 
 ```bash
-kaggle kernels output muhammedcanozyasar/eristem-active-ayt-contextual-dense-ablation-v1 \
-  --path data/private/kaggle-notebook-outputs/eristem-active-ayt-contextual-dense-ablation-v1 \
+kaggle kernels output muhammedcanozyasar/eristem-active-ayt-contextual-dense-ablation-v3 \
+  --path data/private/kaggle-notebook-outputs/eristem-active-ayt-contextual-dense-ablation-v3 \
   --file-pattern active-ayt-contextual-dense-ablation-rankings-v1.json --force --quiet
 ```
 
@@ -86,7 +86,7 @@ Yerel skorlamanın tek geçerli komutu:
 ```bash
 PYTHONPATH=apps/api apps/api/.venv/bin/python -m app.pipeline.evaluate_active_ayt_contextual_dense_ablation \
   --discovery data/private/active-ayt-contextual-dense-ablation-v1/input.json \
-  --rankings data/private/kaggle-notebook-outputs/eristem-active-ayt-contextual-dense-ablation-v1/active-ayt-contextual-dense-ablation-rankings-v1.json \
+  --rankings data/private/kaggle-notebook-outputs/eristem-active-ayt-contextual-dense-ablation-v3/active-ayt-contextual-dense-ablation-rankings-v1.json \
   --pack data/private/ayt-history-exam/ogm-ai-reviewed-local-pilot-v2.json \
   --corpus data/private/ayt-history-exam/multi-history-rag-v3.json \
   --output data/private/yks-ayt-source-v1/rag-evaluations-2026-11-28/active-81-contextual-dense-ablation-v1.json

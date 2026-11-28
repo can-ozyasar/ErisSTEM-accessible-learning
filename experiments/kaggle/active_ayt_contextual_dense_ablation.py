@@ -21,7 +21,9 @@ OUTPUT_SCHEMA = "active-ayt-contextual-dense-ablation-rankings-v1"
 MODEL_ID = "Qwen/Qwen3-Embedding-4B"
 MODEL_REVISION = "5cf2132abc99cad020ac570b19d031efec650f2b"
 DATASET_HANDLE = "muhammedcanozyasar/eristem-active-ayt-contextual-dense-ablation-v1"
-INPUT = Path("/kaggle/input/eristem-active-ayt-contextual-dense-ablation-v1/input.json")
+# Private datasets are mounted under the owner-qualified path in Kaggle scripts.
+# This form is also used by the project's prior successful private evaluations.
+INPUT = Path("/kaggle/input/datasets") / DATASET_HANDLE / "input.json"
 QUERY_INSTRUCTION = (
     "Given a Turkish high-school history exam question and five answer choices, "
     "retrieve the textbook passage that directly supports resolving the question."

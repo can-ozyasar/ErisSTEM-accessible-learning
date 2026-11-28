@@ -125,3 +125,7 @@ def main() -> None:
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(json.dumps({"queries": result["query_count"], "latency_summary_ms": result["latency_summary_ms"]}, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    main()

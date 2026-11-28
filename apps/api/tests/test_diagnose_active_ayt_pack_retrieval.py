@@ -3,7 +3,11 @@ import json
 
 import pytest
 
-from app.pipeline.diagnose_active_ayt_pack_retrieval import _structural_search_text, build
+from app.pipeline.diagnose_active_ayt_pack_retrieval import (
+    _high_confidence_retrieval_rows,
+    _structural_search_text,
+    build,
+)
 
 
 def _inputs():
@@ -21,6 +25,8 @@ def _inputs():
         "page": 12,
         "bbox": [10.0, 10.0, 90.0, 40.0],
         "text": "Ankara Büyük Millet Meclisi 23 Nisan tarihinde açıldı.",
+        "pre_review": {"decision": "review_for_approval"},
+        "quality": {"text_quality": "clean", "warnings": []},
     }
     pack = {
         "schema": "ayt-history-exam-pack-v1",
@@ -109,3 +115,19 @@ def test_structural_context_uses_only_existing_section_and_heading_metadata():
         "Bölüm: Millî Mücadele\nAlt başlık: Lozan Görüşmeleri\n"
         "Metin: Kapitülasyonların kaldırılması kabul edildi."
     )
+
+
+def test_high_confidence_visibility_hides_uncertain_or_risky_rows_without_deleting_them():
+    rows = [
+        {"id": "eligible", "pre_review": {"decision": "review_for_approval"},
+         "quality": {"text_quality": "clean", "warnings": []}},
+        {"id": "manual", "pre_review": {"decision": "manual_review"},
+         "quality": {"text_quality": "clean", "warnings": []}},
+        {"id": "caption", "pre_review": {"decision": "review_for_approval"},
+         "quality": {"text_quality": "clean", "warnings": [], "visual_or_caption_risk": True}},
+        {"id": "warning", "pre_review": {"decision": "review_for_approval"},
+         "quality": {"text_quality": "review_required", "warnings": ["gorsel_aciklama_olabilir"]}},
+    ]
+
+    assert [row["id"] for row in _high_confidence_retrieval_rows(rows)] == ["eligible"]
+    assert len(rows) == 4

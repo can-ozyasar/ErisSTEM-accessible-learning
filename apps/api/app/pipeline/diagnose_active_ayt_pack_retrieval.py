@@ -23,6 +23,8 @@ SCHEMA = "active-ayt-pack-bm25-diagnostic-v1"
 PACK_SCHEMA = "ayt-history-exam-pack-v1"
 CORPUS_SCHEMA = "multi-history-rag-v1"
 INDEX_KINDS = ("chunks", "evidence_atoms", "context_chunks")
+HIGH_CONFIDENCE_DECISION = "review_for_approval"
+QUALITY_RISK_FLAGS = ("visual_or_caption_risk", "instruction_risk", "ocr_fragment_risk")
 
 
 def _canonical_sha256(value: dict) -> str:
@@ -72,6 +74,44 @@ def _structural_search_text(item: dict) -> str:
         f"Metin: {item['text']}".strip(),
     ]
     return "\n".join(field for field in fields if field not in {"Bölüm:", "Alt başlık:", "Metin:"})
+
+
+def _high_confidence_retrieval_rows(rows: list[dict]) -> list[dict]:
+    """Return the reversible high-confidence view of an index.
+
+    The source corpus is deliberately left intact.  This view is an experiment
+    in *candidate visibility*, not a deletion policy: a row must have been
+    classified as explanatory lesson prose and must not carry a document or
+    transcription warning.  In particular, ``manual_review`` is not treated
+    as false; it is withheld here so the experiment can measure the cost of a
+    strict student-facing candidate pool.
+    """
+    eligible = []
+    for row in rows:
+        quality = row.get("quality", {})
+        if row.get("pre_review", {}).get("decision") != HIGH_CONFIDENCE_DECISION:
+            continue
+        if quality.get("text_quality") != "clean" or quality.get("warnings"):
+            continue
+        if any(bool(quality.get(flag)) for flag in QUALITY_RISK_FLAGS):
+            continue
+        eligible.append(row)
+    return eligible
+
+
+def _primary_evidence_coverage(rows: list[dict], questions: list[dict], *, threshold: float) -> dict:
+    """Count only bbox-localizable primary evidence; never infer relevance."""
+    primary = [evidence for question in questions for evidence in question["evidence"]
+               if evidence.get("role") == "primary"]
+    preserved = sum(
+        any(_same_evidence_box(row, evidence, threshold=threshold) for row in rows)
+        for evidence in primary
+    )
+    return {
+        "primary_evidence_count": len(primary),
+        "primary_evidence_bbox_preserved": preserved,
+        "primary_evidence_bbox_preservation_rate": round(preserved / len(primary), 4) if primary else 0.0,
+    }
 
 
 def _percentile95(values: list[float]) -> float | None:
@@ -209,6 +249,38 @@ def build(pack: dict, corpus: dict, *, bbox_coverage: float = 0.8,
             search_representation="structural_context_v1",
         ))
 
+    # Quality/visibility ablation.  Source rows are not modified or removed:
+    # this creates a separate strict view and reports exactly how much of the
+    # existing localization proxy it can still represent.  It is intentionally
+    # kept offline until its retrieval cost is reviewed.
+    high_confidence_indexes = {
+        kind: _high_confidence_retrieval_rows(rows)
+        for kind, rows in indexes.items()
+    }
+    for kind, rows in high_confidence_indexes.items():
+        if not rows:
+            raise ValueError(f"Yüksek güvenli görünürlük havuzu boş: {kind}")
+        structural_rows = [
+            {**row, "text": _structural_search_text(row),
+             "search_representation": "structural_context_v1"}
+            for row in rows
+        ]
+        engine = PreparedBM25(structural_rows)
+        rankings, latencies = {}, []
+        for question in questions:
+            started = time.perf_counter()
+            rankings[question["id"]] = engine.rank(
+                query_modes["question_plus_choices"](question), candidate_limit)
+            latencies.append((time.perf_counter() - started) * 1000)
+        results.append(_evaluate_method(
+            f"{kind}:question_plus_choices_structural_context_high_confidence_visibility",
+            structural_rows, questions, rankings,
+            threshold=bbox_coverage, latency_ms=latencies,
+            search_representation="structural_context_v1",
+            visibility_policy="high_confidence_lesson_prose_v1",
+            **_primary_evidence_coverage(rows, questions, threshold=bbox_coverage),
+        ))
+
     # Fixed-budget ablations compare retrieval-unit fusion without changing
     # the student path. Exact duplicate text is deduplicated only by source/page.
     query = lambda question: " ".join([question["question"], *question["choices"]])
@@ -320,6 +392,23 @@ def build(pack: dict, corpus: dict, *, bbox_coverage: float = 0.8,
         "primary_evidence_count": primary_evidence_count,
         "bbox_coverage_threshold": bbox_coverage,
         "candidate_limit": candidate_limit,
+        "visibility_policy": {
+            "name": "high_confidence_lesson_prose_v1",
+            "offline_only": True,
+            "source_data_mutated": False,
+            "include": {
+                "pre_review_decision": HIGH_CONFIDENCE_DECISION,
+                "text_quality": "clean",
+                "warnings": False,
+                "risk_flags": False,
+            },
+            "excluded_decisions": ["manual_review", "do_not_use"],
+            "note": (
+                "This is a strict ablation, not a runtime policy. Manual-review rows remain "
+                "in the immutable corpus and require a separately evaluated fallback before use."
+            ),
+            "candidate_counts": {kind: len(rows) for kind, rows in high_confidence_indexes.items()},
+        },
         "runtime_environment": {
             "python_version": platform.python_version(),
             "platform": platform.platform(),

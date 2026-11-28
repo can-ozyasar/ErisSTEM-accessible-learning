@@ -214,6 +214,21 @@ oldu; ham/yapısal dense seçimi ve runtime kabulü kilitli değerlendirme önce
 yapılmayacaktır. Ayrıntı:
 [aktif 81 contextual dense ablation raporu](../reports/tarih-rag-aktif81-contextual-dense-ablasyonu-2026-11-28.md).
 
+### E2.1 sonucu — model boyutu ve gecikme — 28 Kasım 2026
+
+Aynı aktif 81 soru, 2.990 chunk ve cevap-anahtarsız sözleşmede Qwen 4B,
+Qwen 0.6B, BGE-M3 ve contextual-BM25 tekrar karşılaştırıldı. Qwen 4B R@3'te
+`0,7160` ile kalite lideridir; BGE-M3 `0,6173`, Qwen 0.6B `0,5556` ve BM25
+`0,5309` aldı. T4 sıcak p95 sırasıyla `246,85`, `37,91`, `69,31` ve
+`65,31 ms` oldu. Qwen 0.6B, 4B'nin kaliteyi koruyan küçük alternatifi değil;
+BGE-M3 ise dinamik yol için hız/kalite adayıdır.
+
+Bu sonuç, sabit deneme sorularında retrieval çalıştırmak için gerekçe değildir:
+oradaki ürün yolu checksum bağlı kanıt demeti lookup'ıdır. Dinamik yol için
+runtime varsayılanı da bu geliştirme setiyle seçilmez; kilitli set ve hedef
+bilgisayarda router ablation'ı gerekir. Ayrıntılı karar ve doğrulanmış çıktı:
+[gecikme ve kalite iyileştirme planı](tarih-rag-gecikme-ve-kalite-iyilestirme-plani.md).
+
 ### E1 sonucu — 28 Kasım 2026
 
 E1 aynı 81 gerçek kaynak-kartı bağlı soruda çalıştırıldı. Soru + şıklar ile

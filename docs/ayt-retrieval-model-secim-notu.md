@@ -9,9 +9,10 @@ sonra verilir.
 
 | Aday | Kullanım kararı | Gerekçe |
 | --- | --- | --- |
-| `BAAI/bge-m3` | Taban çizgisi ve ilk-aşama adayı | Çok dilli dense ve sparse getirmeyi aynı modelle sağlar; temiz V4 kalibrasyonunda BM25'ten iyi aday sonuç vermiştir. Henüz runtime kabulü yoktur. |
+| `BAAI/bge-m3` | Dinamik yol hız adayı | Aktif 81 ablation'ında T4 sıcak p95'i `37,91 ms`, R@3'ü `0,6173` oldu. Qwen 4B'den hızlı, ancak R@3'te `0,0988` geride; runtime kabulü yoktur. |
 | `BAAI/bge-reranker-v2-m3` | İlk ikinci-aşama deneyi | Çok dilli cross-encoder'dır. Yalnız dense'in ilk 32 adayını yeniden sıralar; tüm kitapta çalışmaz. |
-| `Qwen/Qwen3-Embedding-4B` | Seçilen kalite adayı | T4'te uçtan uca sorgu getirme p95'i hedefin altında kaldı ve kör PDF-kesiti incelemesinde BGE dense'i geçti. İngilizce görev talimatı bu corpus için seçildi; bağımsız holdout ve insan onayı olmadan runtime'a açılmaz. |
+| `Qwen/Qwen3-Embedding-4B` | Dinamik yol kalite referansı | Aktif 81 ablation'ında en yüksek R@3 (`0,7160`) ve MRR@3 (`0,5658`) verdi; T4 sıcak p95 `246,85 ms`. Kilitli test ve hedef cihaz ölçümü olmadan runtime'a açılmaz. |
+| `Qwen/Qwen3-Embedding-0.6B` | Bu corpus için dışarıda | p95 `69,31 ms` olsa da R@3 `0,5556` ile 4B'nin `0,1605` gerisinde kaldı; 4B'nin kaliteyi koruyan küçük sürümü değildir. |
 | `Qwen/Qwen3-Reranker-4B` | Runtime dışında | RRF'nin top-20 ikinci aşama sıralaması, bu geliştirme kümesinde kanıt kapsamını ve MRR'yi düşürdü; T4 p95'i yaklaşık dokuz saniyedir. |
 | `Qwen/Qwen3-Embedding-8B` | Büyük GPU'da ayrı embedding ablasyonu | 100'den fazla dili, 32k bağlamı ve instruction-aware embedding'i destekler. Yüksek çok dilli MTEB puanı, Türkçe tarih kanıtı için kanıt değildir; aynı private geliştirme protokolünde ölçülmelidir. |
 | `Alibaba-NLP/gte-Qwen2-7B-instruct` | Daha büyük GPU varsa ikinci embedding ablasyonu | Çok dilli bir adaydır; model kartındaki fp32 yük boyutu ve önerilen donanım koşulları T4 üzerinde rahat bir ilk deney için uygun değildir. |
@@ -146,6 +147,41 @@ istatistiksel kesinlik veya genel başarı iddiası değildir. Sonraki adım,
 aynı kararın daha önce görülmemiş private holdout'ta korunup korunmadığını
 ölçmek ve yalnız PDF kesitiyle insan onayı verilmiş parçalar için runtime
 allowlist oluşturmaktır.
+
+### Aktif 81 model/gecikme ablation'ı — 28 Kasım 2026
+
+Bu karşılaştırma, önceki küçük deneylerin model adını genellemek için değil,
+aktif yerel pilot paketindeki 81 sabit soru üzerinde kalite-gecikme değişimini
+ölçmek için çalıştırıldı. Aynı 2.990 context chunk, aynı top-24 aday üretimi,
+top-3 skorlama ve üç sıcak tekrar kullanıldı. Sorgu yalnız soru kökü ve
+şıklarından oluştu; cevap anahtarı, çözüm, primary etiketi ve bbox GPU
+girdisine verilmedi. Yerel evaluator; 81 soru kimliğini, corpus checksum'ını,
+belge manifestini ve her yöntem için 243 gecikme örneğini doğruladı.
+
+| Yöntem | R@1 | R@3 | MRR@3 | T4 sıcak p50 / p95 |
+| --- | ---: | ---: | ---: | ---: |
+| Structural BM25 | 0,3210 | 0,5309 | 0,4198 | 31,76 / 65,31 ms |
+| Qwen3-Embedding-0.6B | 0,3210 | 0,5556 | 0,4218 | 65,83 / 69,31 ms |
+| BGE-M3 | 0,3580 | 0,6173 | 0,4753 | **34,54 / 37,91 ms** |
+| Qwen3-Embedding-4B | **0,4444** | **0,7160** | **0,5658** | 145,98 / 246,85 ms |
+
+4B yolunda p95'in çoğu encoder'dır (`212,24 ms`); exact cosine araması
+`36,53 ms`dir. Bu yüzden 2.990 aday için ANN eklemek, ölçülen ana maliyeti
+çözmez. BGE-M3'te encoder p95 `22,02 ms`, exact arama p95 `16,77 ms`dir.
+
+**Uygulanan karar:** sabit 81 deneme sorusunda bu modellerden hiçbiri
+çalıştırılmaz. Her soru, checksum bağlı kanıt demetinden lookup ile açılır;
+bu ürün yolunda dense/BM25 gecikmesi yoktur. Ayrıntı:
+[sabit soru kanıt paketi ve dinamik RAG sınırı](ayt-sabit-soru-kanit-paketi-ve-dinamik-rag.md).
+
+**Dinamik yol kararı:** Qwen 4B kalite referansı, BGE-M3 hız adayı olarak
+tutulur; 0.6B elenir. Dinamik endpoint için model varsayılanı henüz
+etkinleştirilmez, çünkü bu 81 soru geliştirme setidir ve hedef yerel cihaz
+ölçümü/kilitli set henüz yoktur. Sonraki deney, eşik ayarı yapmadan
+BM25-only, BGE-M3, Qwen 4B ve yönlendiriciyi kilitli sette karşılaştıracaktır.
+
+Doğrulanmış çıktı:
+`data/private/yks-ayt-source-v1/rag-evaluations-2026-11-28/active-81-latency-model-ablation-v1.json`.
 
 ## Kaynaklar
 

@@ -190,13 +190,15 @@ ve uçtan uca kaynak-bağlı yanıt ölçülür.
 | Deney | Değişken | Aynı kalanlar | Kabul ölçütü |
 | --- | --- | --- | --- |
 | E1 | ham BM25 ↔ contextual-BM25 | 81 soru, bbox gold, top-3 | R@3 düşmeyecek; p95 artışı açıkça raporlanacak |
-| E2 | Qwen3-Embedding 0.6B boyut/instruction | E1 corpus, sabit split | BM25'e göre Recall/nDCG yararı veya açık hata türü azalması |
+| E2 | Qwen dense contextual ablation | Aktif 81 soru, E1 context chunk, aynı top-24/top-3 ve cevap-anahtarsız sorgu | Ham dense ve yapısal BM25'e göre kaynak-konumlandırma yararı; p95 açıkça raporlanmalı |
 | E3 | BM25 + dense RRF | E2'nin seçilmiş dense'i | Her iki tek yolu kapalı testte geçmeli |
 | E4 | seçici rerank veya geç etkileşim | yalnız E3 belirsiz sorguları | Tam kanıt/yanlış kanıt iyileşmeli; tüm sorgu p95'i bozulmamalı |
 | E5 | ilişki/zaman yönlendirme | kilitli iddia planı | çok koşullu kapsama ve doğru çekimserlik artmalı |
 | E6 | sabit soru demeti | PDF-kırpım ve insan incelemesi | her öğrenci kartı checksum, alıntı ve rol doğrulamasından geçmeli |
 
-Her deney önce geliştirme bölmesinde karar verir; eşik, instruction, `k`,
+E2'nin sabit model sürümü, dört yöntemli karşılaştırması ve yerel gold bağlama
+sözleşmesi [aktif 81 contextual dense ablation protokolünde](aktif-81-contextual-dense-ablasyon-protokolu.md)
+kaydedilmiştir. Her deney önce geliştirme bölmesinde karar verir; eşik, instruction, `k`,
 model boyutu veya router kuralı kilitli test sonucuna bakarak değiştirilmez.
 Çalışma zamanına yalnız E6 sonrası alınır.
 

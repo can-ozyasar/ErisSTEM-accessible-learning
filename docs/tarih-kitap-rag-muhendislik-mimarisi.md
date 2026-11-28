@@ -63,6 +63,12 @@ BM25, Recall@3 `0,6667` ile en güçlü lexical yoldu; atom/context RRF geriledi
 Bu sonuçlar runtime kabulü veya insan relevance doğrulaması değildir.
 Ayrıntı ve yeniden üretim: [gerçek deneme doğrulaması](../reports/tarih-rag-gercek-deneme-deneyi-2026-11-27.md).
 
+28 Kasım 2026'da, aynı bağlam-parçası yoluna kaynakta bulunan bölüm ve alt
+başlık alanları yalnız arama metni olarak eklendi. Bu deterministik yapısal
+bağlam Recall@3'ü `0,6914`, MRR@3'ü `0,5391` yaptı; p95 `10,78 ms` ölçüldü.
+Bu E1 araştırma adayı sonraki dense karşılaştırmasında korunacaktır.
+[Ablation kaydı](../reports/tarih-rag-yapisal-baglam-bm25-ablasyonu-2026-11-28.md).
+
 ## Neden yalnız cosine uzaklığı yeterli değil?
 
 Dense arama, sorgu ve parça vektörleri arasındaki yakınlığı çoğunlukla cosine

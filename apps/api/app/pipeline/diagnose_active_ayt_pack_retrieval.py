@@ -58,6 +58,22 @@ def _rank_key(item: dict) -> tuple[str, int, str]:
     return item["source_name"], item["page"], _norm_text(item["text"])
 
 
+def _structural_search_text(item: dict) -> str:
+    """Add existing PDF structure to the *search* representation only.
+
+    A paragraph can omit the person, event, or period introduced by its
+    heading.  This view restores only source-extracted section/heading text;
+    it never adds an LLM-written summary or changes the quote shown to a
+    reviewer or learner.
+    """
+    fields = [
+        f"Bölüm: {item.get('section_title', '')}".strip(),
+        f"Alt başlık: {item.get('heading', '')}".strip(),
+        f"Metin: {item['text']}".strip(),
+    ]
+    return "\n".join(field for field in fields if field not in {"Bölüm:", "Alt başlık:", "Metin:"})
+
+
 def _percentile95(values: list[float]) -> float | None:
     if not values:
         return None
@@ -147,6 +163,12 @@ def build(pack: dict, corpus: dict, *, bbox_coverage: float = 0.8,
         indexes[kind] = rows
 
     engines = {kind: PreparedBM25(rows) for kind, rows in indexes.items()}
+    structural_indexes = {
+        kind: [{**row, "text": _structural_search_text(row), "search_representation": "structural_context_v1"}
+               for row in rows]
+        for kind, rows in indexes.items()
+    }
+    structural_engines = {kind: PreparedBM25(rows) for kind, rows in structural_indexes.items()}
     results = []
     query_modes = {
         "question_only": lambda question: question["question"],
@@ -168,6 +190,24 @@ def build(pack: dict, corpus: dict, *, bbox_coverage: float = 0.8,
                 f"{kind}:{mode}", indexes[kind], questions, rankings,
                 threshold=bbox_coverage, latency_ms=latencies,
             ))
+
+    # Contextual retrieval ablation: use only source-extracted parent labels
+    # and the strongest observed lexical query form.  Keeping this apart from
+    # the raw index prevents an apparent gain from silently replacing the
+    # existing baseline.
+    for kind in INDEX_KINDS:
+        rankings, latencies = {}, []
+        for question in questions:
+            started = time.perf_counter()
+            rankings[question["id"]] = structural_engines[kind].rank(
+                query_modes["question_plus_choices"](question), candidate_limit)
+            latencies.append((time.perf_counter() - started) * 1000)
+        results.append(_evaluate_method(
+            f"{kind}:question_plus_choices_structural_context",
+            structural_indexes[kind], questions, rankings,
+            threshold=bbox_coverage, latency_ms=latencies,
+            search_representation="structural_context_v1",
+        ))
 
     # Fixed-budget ablations compare retrieval-unit fusion without changing
     # the student path. Exact duplicate text is deduplicated only by source/page.

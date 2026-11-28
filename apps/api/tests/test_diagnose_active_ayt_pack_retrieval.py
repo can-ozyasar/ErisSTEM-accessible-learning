@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from app.pipeline.diagnose_active_ayt_pack_retrieval import build
+from app.pipeline.diagnose_active_ayt_pack_retrieval import _structural_search_text, build
 
 
 def _inputs():
@@ -97,3 +97,15 @@ def test_rrf_keeps_both_localizations_when_duplicate_text_has_distinct_boxes():
     rrf_result = next(row for row in result["results"] if row["method"] == "rrf_top20_each_top3")
     assert rrf_result["bbox_mappable_questions"] == 1
     assert rrf_result["complete_primary_bundle_at_3"] == 1.0
+
+
+def test_structural_context_uses_only_existing_section_and_heading_metadata():
+    search_text = _structural_search_text({
+        "section_title": "Millî Mücadele", "heading": "Lozan Görüşmeleri",
+        "text": "Kapitülasyonların kaldırılması kabul edildi.",
+    })
+
+    assert search_text == (
+        "Bölüm: Millî Mücadele\nAlt başlık: Lozan Görüşmeleri\n"
+        "Metin: Kapitülasyonların kaldırılması kabul edildi."
+    )

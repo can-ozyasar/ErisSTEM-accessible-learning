@@ -52,7 +52,27 @@ cosine ile elde edilir ve top-24 atom kimliğiyle sınırlıdır.
 - Kaggle private kernel:
   `muhammedcanozyasar/eristem-locked-ayt-retrieval-model-ablation-v1`
 - T4 ile başlatıldı: 28 Kasım 2026
-- Durum: sonuç indirilip yerel kapıdan geçirilene kadar **karar bekliyor**.
+- Kaggle durumu: `COMPLETE`
+- Ranking çıktısı SHA-256:
+  `137b398a4fe4d6e873fd5927fcbe702a46c534a8cf422d049375492388129010`
+- Yerel doğrulama çıktısı SHA-256:
+  `14c2303238e50499350f93474e4c2bcd0dd56bd059c4bd150d139c2939741a10`
 
-Sonuç geldiğinde bu belgeye yalnız doğrulanmış gecikme değerleri, kör kanıt
-incelemesinin ortak-havuz metrikleri ve gerekçeli seçim kararı eklenecektir.
+Yerel provenance kapısı 24 sorgu, 3.011 atom, dondurulmuş input checksum'ı,
+sabit model revision'ları ve her yöntem için 72 gecikme örneğini doğruladı.
+
+| Yöntem | p50 (ms) | p95 (ms) | Örnek |
+| --- | ---: | ---: | ---: |
+| BM25 | 25,301 | 38,503 | 72 |
+| BGE-M3 | 35,031 | 36,456 | 72 |
+| Qwen3 Embedding 4B | 150,269 | 184,002 | 72 |
+
+BGE-M3, bu T4 ve bu corpus üzerinde BM25'e yakın p95 ile Qwen-4B'den belirgin
+biçimde hızlıdır. Bu **kalite kararı değildir**: üç yöntem arasında top-3
+örtüşmesi tam değildir (soru başına ortalama BGE–Qwen 1,708 kart). Bu nedenle
+her yöntem için 24 soru × 3 kartlık ayrı sıralama-kör PDF inceleme kuyruğu
+oluşturuldu. Ortak etiket havuzu tamamlanmadan varsayılan retriever veya router
+seçilmeyecektir.
+
+Kör kanıt incelemesi tamamlandığında bu belgeye ortak-havuz metrikleri ve
+gerekçeli seçim kararı eklenecektir.

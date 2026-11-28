@@ -69,6 +69,15 @@ bağlam Recall@3'ü `0,6914`, MRR@3'ü `0,5391` yaptı; p95 `10,78 ms` ölçüld
 Bu E1 araştırma adayı sonraki dense karşılaştırmasında korunacaktır.
 [Ablation kaydı](../reports/tarih-rag-yapisal-baglam-bm25-ablasyonu-2026-11-28.md).
 
+Aynı 81 soruda kaynak kalitesi işaretleriyle yapılan sıkı görünürlük deneyi,
+`review_for_approval` dışındaki parçaları gizlediğinde gerçek primary kanıtların
+yalnız `%17,3`ünü korudu. Bu yüzden `manual_review` mevcut haliyle runtime
+filtreleme etiketi değildir; kaynak denetimi ve PDF-kırpım incelemesi için
+korunur. Ham corpus silinmeden tutulur ve görünürlük politikası ancak ayrı
+gold-retention kapılarından geçerse aday olabilir. Ayrıntı:
+[retrieval görünürlüğü ablation'ı](../reports/tarih-rag-retrieval-gorunurluk-ablasyonu-2026-11-28.md)
+ve [genel veri kalitesi politikası](rag-veri-kalitesi-ve-gorunurluk-politikasi.md).
+
 ## Neden yalnız cosine uzaklığı yeterli değil?
 
 Dense arama, sorgu ve parça vektörleri arasındaki yakınlığı çoğunlukla cosine

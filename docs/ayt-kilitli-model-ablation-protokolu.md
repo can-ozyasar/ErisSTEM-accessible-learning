@@ -76,3 +76,34 @@ seçilmeyecektir.
 
 Kör kanıt incelemesi tamamlandığında bu belgeye ortak-havuz metrikleri ve
 gerekçeli seçim kararı eklenecektir.
+
+## Karar: yerel pilot ve sonraki dinamik arama
+
+**Yerel pilotta aktif 81 soru için retrieval açılmayacak.** Soru başına
+sürümlenmiş kanıt demeti, kaynak gösterimi ve kanıt yetersizliğinde
+çekimserlik mevcut ürün davranışı olarak korunur. Bu karar, ölçümün henüz
+öğrenci çalışma yolundaki açık uçlu aramayı temsil etmemesinden kaynaklanır.
+
+Özgün 24 soruda ikinci bir kaynak-localization kontrolü yapıldı. Soru
+üretilirken kaydedilen `source_checksum:atom_id` hedefi BM25, BGE-M3 ve
+Qwen-4B ile sırasıyla top-1/top-3'te **24/24** bulundu. Bu cevap anahtarıyla
+değil, sorunun oluşturulma kaynağıyla yapılan bir kontrolüdür. Soruların
+doğrudan bu atomlardan yazılmış olması nedeniyle sonuç relevance kalitesinde
+üç modeli ayırmaz; yalnız hiçbir modelin bu dondurulmuş contract'ta kaynak
+bağını kaybetmediğini gösterir.
+
+Bu nedenle, ileride yalnız yeni ve kanıtı önceden paketlenmemiş kitap soruları
+için açılacak dinamik yolun **birinci aşama retriever adayı BGE-M3** olarak
+belirlendi:
+
+1. BGE-M3 ham alıntı corpus'unda top-24 aday üretir.
+2. Kanıt seçimi yalnız kaynak alıntısı, sayfa ve bbox ile birlikte çalışır;
+   yeterli kanıt yoksa yanıt üretmek yerine çekimser kalır.
+3. Qwen-4B varsayılan çağrı değildir. BGE adayları yetersizse veya ileride
+   kör relevance ölçümü Qwen'in anlamlı kalite artışı gösterirse kontrollü
+   escalation/reference modeli olarak değerlendirilir.
+
+Bu seçim, BGE-M3'ün aynı source-atom localization sonucunda Qwen-4B'den
+yaklaşık beş kat düşük p95 gecikme vermesine dayanır. Yeni dinamik endpoint
+veya otomatik model router bu belgeyle etkinleşmez; bunlar açık uçlu soru
+kümesi ve ortak kör relevance metrikleriyle ayrıca kabul edilmelidir.

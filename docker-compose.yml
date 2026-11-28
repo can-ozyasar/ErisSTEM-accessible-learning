@@ -29,6 +29,9 @@ services:
       # teacher-triggered GPU jobs, never the interactive student coach path.
       KAGGLE_LLM_BRIDGE_ENABLED: ${KAGGLE_LLM_BRIDGE_ENABLED:-false}
       KAGGLE_LLM_WORKER_TOKEN: ${KAGGLE_LLM_WORKER_TOKEN:-}
+      KAGGLE_TTS_BRIDGE_ENABLED: ${KAGGLE_TTS_BRIDGE_ENABLED:-false}
+      KAGGLE_TTS_WORKER_TOKEN: ${KAGGLE_TTS_WORKER_TOKEN:-}
+      KAGGLE_TTS_OUTPUT_ROOT: /private/tts-cache/kaggle
       # Explicitly opt in after offline evaluation; the learner must also consent.
       DEEPSEEK_COACH_ENABLED: ${DEEPSEEK_COACH_ENABLED:-false}
       # Separate rights/data-processing gate; student consent alone is insufficient.

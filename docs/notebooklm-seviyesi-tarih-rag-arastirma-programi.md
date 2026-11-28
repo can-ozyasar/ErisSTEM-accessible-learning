@@ -202,6 +202,18 @@ kaydedilmiştir. Her deney önce geliştirme bölmesinde karar verir; eşik, ins
 model boyutu veya router kuralı kilitli test sonucuna bakarak değiştirilmez.
 Çalışma zamanına yalnız E6 sonrası alınır.
 
+### E2 sonucu — 28 Kasım 2026
+
+E2, aynı 81 cevap-anahtarından bağımsız soru ve 2.990 tekilleştirilmiş context
+chunk üzerinde tamamlandı. Qwen3-Embedding-4B dense retrieval, en iyi
+lexical kol olan contextual-BM25'e karşı Recall@3'ü `0,5309`dan `0,7284`e
+yükseltti. Dense temsil içinde ham metin R@1 (`0,4444`) ve MRR@3 (`0,5658`)
+açısından çok az daha iyi; yapısal dense ise R@3'te (`0,7284`e karşı `0,7160`)
+yalnız bir net ek isabet sağladı. Bu nedenle dense yol E3 hibrit deneyine aday
+oldu; ham/yapısal dense seçimi ve runtime kabulü kilitli değerlendirme öncesi
+yapılmayacaktır. Ayrıntı:
+[aktif 81 contextual dense ablation raporu](../reports/tarih-rag-aktif81-contextual-dense-ablasyonu-2026-11-28.md).
+
 ### E1 sonucu — 28 Kasım 2026
 
 E1 aynı 81 gerçek kaynak-kartı bağlı soruda çalıştırıldı. Soru + şıklar ile

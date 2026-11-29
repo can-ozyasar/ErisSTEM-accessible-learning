@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import binascii
 import hashlib
 import os
 import secrets
@@ -28,7 +29,7 @@ class StrictInput(BaseModel):
 
 
 class TtsJobCreate(StrictInput):
-    text: str = Field(min_length=1, max_length=6_000)
+    text: str = Field(min_length=1, max_length=1_200)
     voice_version: str = Field(min_length=1, max_length=120, pattern=r"^[A-Za-z0-9._-]+$")
     external_processing_confirmed: bool
 
@@ -136,7 +137,7 @@ class KaggleTtsStore:
     def complete(self, job_id: str, token: str | None, result: TtsWorkerResult) -> None:
         self._verify(token)
         try: audio = base64.b64decode(result.wav_base64, validate=True)
-        except ValueError as error: raise HTTPException(422, "Geçersiz WAV kodlaması") from error
+        except (ValueError, binascii.Error) as error: raise HTTPException(422, "Geçersiz WAV kodlaması") from error
         if not 44 <= len(audio) <= MAX_WAV_BYTES or audio[:4] != b"RIFF" or audio[8:12] != b"WAVE":
             raise HTTPException(422, "Geçersiz veya sınırı aşan WAV")
         now = _now()

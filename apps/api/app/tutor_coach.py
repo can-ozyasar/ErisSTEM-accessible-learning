@@ -81,6 +81,9 @@ class CoachContext:
     error_type: str
     repeat_attempts: int = 0
     evidence_by_role: dict[str, str] = field(default_factory=dict)
+    # Kept only within the transient question session.  It is deliberately
+    # short and contains no answer key or unreviewed source text.
+    conversation: list[dict[str, str]] = field(default_factory=list)
 
 
 def next_stage(previous: str | None, submit_answer: bool) -> str:
@@ -198,15 +201,27 @@ def _fallback(stage: str, context: CoachContext, submitted_choice: str | None,
 
 def _prompt(stage: str, context: CoachContext, learner_message: str) -> str:
     """Never include answer label, other options, source coordinates, or answer text."""
+    dialogue_v2 = os.getenv("LOCAL_TUTOR_DIALOGUE_V2", "").casefold() in {"1", "true", "yes"}
+    rules = (
+        "Öğrencinin mesajına doğal, kısa ve sıcak yanıt ver. Kavram sorusunda önce sade açıkla, sonra küçük bir düşünme adımı ver. "
+        "Teşekkür mesajına kısa ve nazik karşılık ver; konuyu yeniden anlatma."
+        if dialogue_v2 else "Yalnız Türkçe, sade ve tek soru cümlesi üret."
+    )
+    history = []
+    for turn in context.conversation[-6:]:
+        role, content = turn.get("role"), turn.get("content")
+        if role in {"Öğrenci", "Koç"} and isinstance(content, str) and content.strip():
+            history.append(f"{role}: {re.sub(r'\s+', ' ', content).strip()[:500]}")
     return "\n".join((
         "Sen AYT tarih soru koçusun. Öğrenci 11-12. sınıf tarih ve İnkılap Tarihi konularında çalışıyor.",
-        "Yalnız Türkçe, sade ve tek soru cümlesi üret.",
+        rules,
         "Doğru cevabı, doğru şıkkı, cevap anahtarını, kesin çözümü veya sayısal cevabı söyleme.",
         "Kaynakta olmayan bilgi ekleme. Kaynak yetersizse bunu soru biçiminde belirt.",
         f"Aşama: {stage}",
         f"Soru: {context.question_text}",
         f"Öğrencinin seçtiği ifade: {context.choice_text or 'yok'}",
         f"MEB kanıtı: {context.evidence}",
+        *( ["Önceki konuşma:", *history] if history else []),
         f"Öğrenci mesajı: {learner_message}",
     ))
 
@@ -214,6 +229,11 @@ def _prompt(stage: str, context: CoachContext, learner_message: str) -> str:
 def _safe_early_question(text: str) -> bool:
     compact = re.sub(r"\s+", " ", text).strip()
     return compact.endswith("?") and compact.count("?") == 1 and not ANSWER_LABEL.search(compact)
+
+
+def _safe_dialogue_reply(text: str) -> bool:
+    compact = re.sub(r"\s+", " ", text).strip()
+    return 2 <= len(compact) <= 600 and compact[-1:] in ".!?" and not ANSWER_LABEL.search(compact)
 
 
 def local_llm_serving_accepted() -> bool:
@@ -270,16 +290,19 @@ def _llm_hint(stage: str, context: CoachContext, learner_message: str) -> tuple[
     endpoint = os.getenv("LOCAL_TUTOR_LLM_URL", "").strip()
     if not endpoint:
         return None, {"llm": 0, "first_token": 0}
-    payload = {"prompt": _prompt(stage, context, learner_message), "max_tokens": 96,
+    dialogue_v2 = os.getenv("LOCAL_TUTOR_DIALOGUE_V2", "").casefold() in {"1", "true", "yes"}
+    payload = {"prompt": _prompt(stage, context, learner_message), "max_tokens": 160 if dialogue_v2 else 96,
                "temperature": 0.2, "response_format": "text"}
     started = time.monotonic()
     try:
-        request = Request(endpoint, data=json.dumps(payload).encode("utf-8"),
+        target = endpoint.rstrip("/") + "/dialogue" if dialogue_v2 and endpoint.rstrip("/").endswith("8082") else endpoint
+        request = Request(target, data=json.dumps(payload).encode("utf-8"),
                           headers={"Content-Type": "application/json"}, method="POST")
         with urlopen(request, timeout=8) as response:  # nosec B310 -- local operator configured endpoint
             decoded = json.loads(response.read().decode("utf-8"))
         text = decoded.get("text") if isinstance(decoded, dict) else None
-        if not isinstance(text, str) or not _safe_early_question(text):
+        is_safe = _safe_dialogue_reply(text) if dialogue_v2 else _safe_early_question(text)
+        if not isinstance(text, str) or not is_safe:
             return None, {"llm": int((time.monotonic() - started) * 1000), "first_token": 0}
         elapsed = int((time.monotonic() - started) * 1000)
         first_token = decoded.get("first_token_ms") if isinstance(decoded, dict) else None
@@ -304,11 +327,12 @@ def coach(context: CoachContext, previous_stage: str | None, learner_message: st
 
     # Serving starts deterministic. A locally evaluated adapter can be enabled
     # only explicitly; all non-final adapter output must still be one safe question.
+    dialogue_v2 = os.getenv("LOCAL_TUTOR_DIALOGUE_V2", "").casefold() in {"1", "true", "yes"}
     use_llm = local_llm_serving_accepted()
     model_text, model_timings = (_llm_hint(stage, context, learner_message)
                                  if use_llm and stage != "gerekceli_aciklama"
                                  else (None, {"llm": 0, "first_token": 0}))
-    if model_text and not _safe_early_question(model_text):
+    if model_text and not (_safe_dialogue_reply(model_text) if dialogue_v2 else _safe_early_question(model_text)):
         model_text = None
     text = model_text or _fallback(
         stage, context, submitted_choice,
@@ -318,7 +342,7 @@ def coach(context: CoachContext, previous_stage: str | None, learner_message: st
     # Early coaching stays a single question. The brief acknowledgement makes
     # the response responsive without exposing an answer or simulating a
     # psychological assessment.
-    if stage != "gerekceli_aciklama":
+    if stage != "gerekceli_aciklama" and not (model_text and dialogue_v2):
         text = _acknowledge(signal) + _single_question(text)
     return CoachReply(stage=stage, error_type=context.error_type, learner_signal=signal, strategy=strategy,
                       student_prompt=text, short_spoken_text=_spoken_text(text),

@@ -1,0 +1,14 @@
+[Unit]
+Description=ErişSTEM local LLM API compatibility proxy
+After=eristem-local-llm.service
+Requires=eristem-local-llm.service
+
+[Service]
+Type=simple
+WorkingDirectory=/media/canoz/EE4E5A794E5A3B13/UBUNTU_HOME/G_project/bitirme3
+ExecStart=/usr/bin/python3 ./scripts/local-distilled-llm-proxy.py
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target

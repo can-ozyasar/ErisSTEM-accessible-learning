@@ -134,3 +134,23 @@ def test_coach_adapts_to_the_students_current_confusion_without_diagnosing_them(
 def test_learner_signals_are_coarse_learning_needs_not_personal_profiles():
     assert learner_signal("Neden ile sonuç arasındaki bağlantıyı kuramadım") == "causal_confusion"
     assert learner_signal("Bu bana çok karıştı, yardım eder misin?") == "needs_chunking"
+
+
+def test_accepted_v2_dialogue_keeps_recent_conversation_and_allows_a_complete_reply(monkeypatch, tmp_path):
+    allow_local_llm(monkeypatch, tmp_path)
+    monkeypatch.setenv("LOCAL_TUTOR_DIALOGUE_V2", "true")
+    captured = []
+
+    def fake_hint(stage, supplied_context, message):
+        captured.append(tutor_coach._prompt(stage, supplied_context, message))
+        return "Rica ederim, düşünceni adım adım kurman çok iyi.", {"llm": 1, "first_token": 1}
+
+    monkeypatch.setattr(tutor_coach, "_llm_hint", fake_hint)
+    value = context().__class__(**{**context().__dict__, "conversation": [
+        {"role": "Öğrenci", "content": "Kavramı anlamadım."},
+        {"role": "Koç", "content": "Küçük bir parçadan başlayalım."},
+    ]})
+    reply = coach(value, "soru_analizi", "Teşekkür ederim, şimdi daha net.", False, None, None)
+    assert reply.student_prompt == "Rica ederim, düşünceni adım adım kurman çok iyi."
+    assert "Önceki konuşma:" in captured[0]
+    assert "Kavramı anlamadım." in captured[0]

@@ -1,9 +1,13 @@
-import { useLayoutEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
+import { readSpeechPreferences, saveSpeechPreferences, type SpeechPreferences } from "./speech_preferences";
+import { isSoundCuesEnabled, setSoundCuesEnabled } from "./sound_cues";
+import { EXPLORE_TOGGLE_EVENT, isExploreAudioEnabled } from "./ExploreSpeech";
+import { ACCESSIBILITY_COMMAND_EVENT } from "./VoiceCommandPanel";
 
 const KEY = "eristem-accessibility-preferences";
 type TextSize = "standard" | "large" | "larger" | "largest";
-type Preferences = { textSize: TextSize; highContrast: boolean; reduceMotion: boolean };
-const defaults: Preferences = { textSize: "standard", highContrast: false, reduceMotion: false };
+type Preferences = { textSize: TextSize; highContrast: boolean; darkMode: boolean; reduceMotion: boolean };
+const defaults: Preferences = { textSize: "standard", highContrast: false, darkMode: false, reduceMotion: false };
 const sizes: TextSize[] = ["standard", "large", "larger", "largest"];
 
 function savedPreferences(): Preferences {
@@ -12,6 +16,7 @@ function savedPreferences(): Preferences {
     return {
       textSize: sizes.includes(value?.textSize as TextSize) ? value!.textSize as TextSize : defaults.textSize,
       highContrast: value?.highContrast === true,
+      darkMode: value?.darkMode === true,
       reduceMotion: value?.reduceMotion === true,
     };
   } catch { return defaults; }
@@ -19,33 +24,91 @@ function savedPreferences(): Preferences {
 
 export function AccessibilitySettings() {
   const [preferences, setPreferences] = useState(savedPreferences);
+  const [speechPreferences, setSpeechPreferences] = useState<SpeechPreferences>(readSpeechPreferences);
+  const [exploreEnabled, setExploreEnabled] = useState<boolean>(isExploreAudioEnabled);
+  const [soundCues, setSoundCues] = useState<boolean>(isSoundCuesEnabled);
   const [notice, setNotice] = useState("");
 
   useLayoutEffect(() => {
     const root = document.documentElement;
     root.dataset.textSize = preferences.textSize;
     root.dataset.contrast = preferences.highContrast ? "high" : "standard";
+    root.dataset.theme = preferences.darkMode ? "dark" : "light";
     root.dataset.motion = preferences.reduceMotion ? "reduced" : "standard";
     try { localStorage.setItem(KEY, JSON.stringify(preferences)); } catch { /* storage may be unavailable */ }
   }, [preferences]);
 
+  useEffect(() => {
+    const onVoiceSetting = (event: Event) => {
+      const kind = (event as CustomEvent<{ kind?: string }>).detail?.kind;
+      if (kind === "text_larger") {
+        setPreferences(prev => {
+          const nextIdx = Math.min(sizes.length - 1, sizes.indexOf(prev.textSize) + 1);
+          return { ...prev, textSize: sizes[nextIdx] };
+        });
+        setNotice("Yazı boyutu büyütüldü.");
+      } else if (kind === "text_smaller") {
+        setPreferences(prev => {
+          const nextIdx = Math.max(0, sizes.indexOf(prev.textSize) - 1);
+          return { ...prev, textSize: sizes[nextIdx] };
+        });
+        setNotice("Yazı boyutu küçültüldü.");
+      } else if (kind === "toggle_dark") {
+        setPreferences(prev => ({ ...prev, darkMode: !prev.darkMode }));
+        setNotice("Karanlık mod değiştirildi.");
+      } else if (kind === "toggle_contrast") {
+        setPreferences(prev => ({ ...prev, highContrast: !prev.highContrast }));
+        setNotice("Yüksek kontrast değiştirildi.");
+      }
+    };
+    window.addEventListener(ACCESSIBILITY_COMMAND_EVENT, onVoiceSetting);
+    return () => window.removeEventListener(ACCESSIBILITY_COMMAND_EVENT, onVoiceSetting);
+  }, []);
+
   const change = (next: Preferences, message: string) => { setPreferences(next); setNotice(message); };
+  const changeSpeech = (next: SpeechPreferences, message: string) => {
+    setSpeechPreferences(next);
+    setNotice(saveSpeechPreferences(next) ? message : "Ayar değişti; bu tarayıcıda kaydedilemedi.");
+  };
+  const toggleSoundCues = (enabled: boolean) => {
+    setSoundCues(enabled);
+    setSoundCuesEnabled(enabled);
+    setNotice(enabled ? "Sesli bildirim tonları açıldı." : "Sesli bildirim tonları kapatıldı.");
+  };
+  const toggleExplore = (enabled: boolean) => {
+    setExploreEnabled(enabled);
+    window.dispatchEvent(new CustomEvent(EXPLORE_TOGGLE_EVENT, { detail: { enabled } }));
+    setNotice(enabled ? "Otomatik sesli rehber açıldı." : "Otomatik sesli rehber kapatıldı.");
+  };
+
   return <aside className="accessibility-settings" aria-label="Erişilebilirlik tercihleri">
     <details><summary aria-label="Erişilebilirlik ayarları">Ayarlar</summary>
       <div className="accessibility-settings-panel">
-        <p>Görünümü kendine göre ayarla. Ayarların bu tarayıcıda saklanır.</p>
+        <p className="eyebrow">GÖRÜNÜM VE ERİŞİM</p>
         <label htmlFor="accessibility-text-size">Yazı boyutu</label>
         <select id="accessibility-text-size" value={preferences.textSize} onChange={event => {
           const textSize = event.target.value as TextSize;
           change({ ...preferences, textSize }, "Yazı boyutu değiştirildi.");
         }}><option value="standard">Standart</option><option value="large">Büyük</option><option value="larger">Daha büyük</option><option value="largest">Çok büyük</option></select>
         <label className="accessibility-check"><input type="checkbox" checked={preferences.highContrast} onChange={event => change({ ...preferences, highContrast: event.target.checked }, event.target.checked ? "Yüksek kontrast açıldı." : "Yüksek kontrast kapatıldı.")} /> Yüksek kontrast</label>
+        <label className="accessibility-check"><input type="checkbox" checked={preferences.darkMode} onChange={event => change({ ...preferences, darkMode: event.target.checked }, event.target.checked ? "Karanlık mod açıldı." : "Aydınlık moda dönüldü.")} /> Karanlık mod</label>
         <label className="accessibility-check"><input type="checkbox" checked={preferences.reduceMotion} onChange={event => change({ ...preferences, reduceMotion: event.target.checked }, event.target.checked ? "Hareket azaltıldı." : "Hareket ayarı normale döndü.")} /> Hareketi azalt</label>
-        <details className="accessibility-help"><summary>Kullanım yardımı</summary><ul>
-          <li>Tab ve Shift + Tab ile denetimler arasında ilerle.</li>
-          <li>Enter veya Boşluk ile seçili düğmeyi aç.</li>
-          <li>Kaydırmalı menüde sağ ve sol ok tuşlarını kullan.</li>
-          <li>Ekran okuyucudaki dokunma hareketleri her zamanki gibi çalışır.</li>
+        <label className="accessibility-check"><input type="checkbox" checked={soundCues} onChange={event => toggleSoundCues(event.target.checked)} /> Sesli bildirim tonları</label>
+        <fieldset className="speech-preferences">
+          <legend>Sesli rehber ayarları</legend>
+          <label className="accessibility-check"><input type="checkbox" checked={exploreEnabled} onChange={event => toggleExplore(event.target.checked)} /> Otomatik sesli rehber (ekran ve odak okuma)</label>
+          <label className="accessibility-check"><input type="checkbox" checked={speechPreferences.interfaceNavigation} onChange={event => changeSpeech({ ...speechPreferences, interfaceNavigation: event.target.checked }, event.target.checked ? "Düğme duyuruları açıldı." : "Düğme duyuruları kapatıldı.")} /> Düğme ve alanları söyle</label>
+          <label className="accessibility-check"><input type="checkbox" checked={speechPreferences.pageAnnouncements} onChange={event => changeSpeech({ ...speechPreferences, pageAnnouncements: event.target.checked }, event.target.checked ? "Ekran duyuruları açıldı." : "Ekran duyuruları kapatıldı.")} /> Ekran açılışlarını söyle</label>
+          <label className="accessibility-check"><input type="checkbox" checked={speechPreferences.selectedContent} onChange={event => changeSpeech({ ...speechPreferences, selectedContent: event.target.checked }, event.target.checked ? "Bölüm okutma açıldı." : "Bölüm okutma kapatıldı.")} /> Seçili bölümü seslendir</label>
+        </fieldset>
+        <details className="accessibility-help"><summary>Klavye kısayolları</summary><ul>
+          <li><kbd>Alt</kbd>+<kbd>R</kbd> Soruyu / bölümü seslendir</li>
+          <li><kbd>Alt</kbd>+<kbd>X</kbd> Sesi hemen durdur</li>
+          <li><kbd>Alt</kbd>+<kbd>S</kbd> Tüm şıkları sırayla oku</li>
+          <li><kbd>Alt</kbd>+<kbd>1</kbd>…<kbd>5</kbd> A–E şıkkını seç</li>
+          <li><kbd>Alt</kbd>+<kbd>K</kbd> Tarih koçunu aç / kapat</li>
+          <li><kbd>Alt</kbd>+<kbd>M</kbd> Sesli komut mikrofonu</li>
+          <li><kbd>Alt</kbd>+<kbd>←</kbd> / <kbd>→</kbd> Önceki / sonraki</li>
         </ul></details>
         <p role="status" className="accessibility-settings-status">{notice}</p>
       </div>

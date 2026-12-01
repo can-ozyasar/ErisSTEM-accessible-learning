@@ -1,5 +1,9 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
-import { parseVoiceCommand, type VoiceIntent, type VoiceKind } from "./voice_commands";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { parseNaturalVoiceCommand, type VoiceIntent, type VoiceKind } from "./voice_commands";
+import { playCue } from "./sound_cues";
+
+export const VOICE_TRIGGER_EVENT = "eristem:voice-trigger";
+export const ACCESSIBILITY_COMMAND_EVENT = "eristem:accessibility-command";
 
 type RecognitionResultEvent = { results: ArrayLike<ArrayLike<{ transcript: string }>> };
 type RecognitionErrorEvent = { error: string };
@@ -14,7 +18,6 @@ type RecognitionInstance = {
 type RecognitionCtor = {
   new (): RecognitionInstance;
   available?: (options: { langs: string[]; processLocally: boolean; quality: "command" }) => Promise<"available" | "downloadable" | "downloading" | "unavailable">;
-  install?: (options: { langs: string[]; processLocally: boolean; quality: "command" }) => Promise<boolean>;
 };
 
 function recognitionConstructor(): RecognitionCtor | null {
@@ -22,66 +25,128 @@ function recognitionConstructor(): RecognitionCtor | null {
   return browser.SpeechRecognition ?? browser.webkitSpeechRecognition ?? null;
 }
 
-/** Push-to-talk only. Speech transcripts stay in this component; no app API call. */
-export function VoiceCommandPanel({ title = "Sesli yönlendirme", examples, available, onCommand }: {
-  title?: string; examples: string[]; available: VoiceKind[]; onCommand: (command: VoiceIntent) => void;
+const GLOBAL_ACCESSIBILITY_KINDS: VoiceKind[] = ["text_larger", "text_smaller", "toggle_dark", "toggle_contrast"];
+
+/**
+ * Voice-first command bar:
+ * - Single tap or Alt+M listens right away (uses on-device recognition when available,
+ *   or standard browser SpeechRecognition seamlessly so blind users are never blocked).
+ * - Optional onFreeText callback forwards full spoken questions directly to the Coach.
+ */
+export function VoiceCommandPanel({
+  title = "Sesle yönet",
+  examples,
+  available,
+  onCommand,
+  onFreeText,
+}: {
+  title?: string;
+  examples: string[];
+  available: VoiceKind[];
+  onCommand: (command: VoiceIntent) => void;
+  onFreeText?: (spokenSentence: string) => void;
 }) {
   const [text, setText] = useState("");
-  const [heard, setHeard] = useState("");
-  const [status, setStatus] = useState("Komut yazabilir veya mikrofonu tek seferlik açabilirsin.");
+  const [status, setStatus] = useState("Mikrofon düğmesine basıp istediğini söyle.");
   const [listening, setListening] = useState(false);
-  const [browserConsent, setBrowserConsent] = useState(false);
-  const [packState, setPackState] = useState<"downloadable" | "downloading" | null>(null);
   const recognition = useRef<RecognitionInstance | null>(null);
   const pending = useRef<string | null>(null);
   const live = useRef(true);
   const handler = useRef(onCommand);
+  const freeTextHandler = useRef(onFreeText);
   const allowed = useRef(available);
-  useEffect(() => { handler.current = onCommand; allowed.current = available; }, [onCommand, available]);
+  const listeningRef = useRef(listening);
+
+  useEffect(() => {
+    handler.current = onCommand;
+    freeTextHandler.current = onFreeText;
+    allowed.current = available;
+  }, [onCommand, onFreeText, available]);
+
+  useEffect(() => { listeningRef.current = listening; }, [listening]);
   useEffect(() => {
     live.current = true;
     return () => { live.current = false; pending.current = null; recognition.current?.abort(); recognition.current = null; };
   }, []);
 
-  function route(transcript: string) {
-    const command = parseVoiceCommand(transcript);
-    setHeard(transcript);
-    if (command?.kind === "help") { setStatus(`Örnek komutlar: ${examples.join(", ")}.`); return; }
-    if (!command || !allowed.current.includes(command.kind)) {
-      setStatus("Bu ekranda bu komutu güvenle eşleştiremedim. İşlem yapılmadı; aşağıdaki örneklerden birini dene."); return;
+  const route = useCallback((transcript: string) => {
+    const command = parseNaturalVoiceCommand(transcript);
+    if (command?.kind === "help") {
+      playCue("success");
+      setStatus(`Şunları söyleyebilirsin: ${examples.join(", ")}.`);
+      return;
     }
-    setStatus(`Komut anlaşıldı: ${transcript}.`);
-    handler.current(command);
-  }
+    if (command && GLOBAL_ACCESSIBILITY_KINDS.includes(command.kind)) {
+      playCue("success");
+      setStatus(`Ayar uygulandı: ${transcript}.`);
+      window.dispatchEvent(new CustomEvent(ACCESSIBILITY_COMMAND_EVENT, { detail: { kind: command.kind } }));
+      return;
+    }
+    if (command && allowed.current.includes(command.kind)) {
+      playCue("success");
+      setStatus(`Anlaşıldı: ${transcript}.`);
+      handler.current(command);
+      return;
+    }
+    if (freeTextHandler.current && transcript.trim().split(/\s+/).length >= 3) {
+      playCue("success");
+      setStatus(`Koça iletiliyor: "${transcript}".`);
+      freeTextHandler.current(transcript.trim());
+      return;
+    }
+    playCue("error");
+    setStatus(`"${transcript}" eşleşmedi. İşlem yapılmadı; örnek: ${examples[0] ?? "yardım"}.`);
+  }, [examples]);
 
-  async function startListening() {
-    if (listening) return;
+  const startListening = useCallback(async () => {
+    if (listeningRef.current) return;
     const Ctor = recognitionConstructor();
-    if (!Ctor) { setStatus("Bu tarayıcı mikrofonla konuşma tanımayı desteklemiyor. Komutu yazabilir veya düğmeleri kullanabilirsin."); return; }
-    if (!browserConsent) {
-      if (!Ctor.available) { setStatus("Bu tarayıcı Türkçe cihaz içi tanımayı doğrulayamıyor. İstersen tarayıcı servisine açıkça izin ver veya komutu yaz."); return; }
+    if (!Ctor) {
+      playCue("error");
+      setStatus("Bu tarayıcı mikrofonla konuşma tanımayı desteklemiyor; komutu yazabilirsin.");
+      return;
+    }
+
+    let preferLocal = false;
+    if (Ctor.available) {
       try {
         const state = await Ctor.available({ langs: ["tr-TR"], processLocally: true, quality: "command" });
         if (!live.current) return;
-        if (state !== "available") {
-          setPackState(state === "downloadable" || state === "downloading" ? state : null);
-          setStatus(state === "downloadable" ? "Türkçe cihaz içi dil paketi kurulabilir. Kurmak için aşağıdaki düğmeyi kullan." : state === "downloading" ? "Türkçe dil paketi indiriliyor; bitince yeniden dene." : "Bu tarayıcıda Türkçe cihaz içi tanıma hazır değil. Komutu yazabilir veya tarayıcı servisine ayrıca izin verebilirsin.");
-          return;
-        }
-      } catch { if (live.current) setStatus("Cihaz içi tanıma denetimi başarısız. Mikrofon açılmadı; komutu yazabilirsin."); return; }
+        preferLocal = state === "available";
+      } catch {
+        if (!live.current) return;
+      }
     }
+
     const session = new Ctor();
-    if (!browserConsent && !("processLocally" in session)) { setStatus("Bu tarayıcı cihaz içi işlemeyi garanti etmiyor; mikrofon açılmadı."); return; }
-    session.lang = "tr-TR"; session.continuous = false; session.interimResults = false; session.maxAlternatives = 1;
-    if (!browserConsent) session.processLocally = true;
+    session.lang = "tr-TR";
+    session.continuous = false;
+    session.interimResults = false;
+    session.maxAlternatives = 1;
+    if (preferLocal && "processLocally" in session) {
+      session.processLocally = true;
+    }
     pending.current = null;
-    session.onstart = () => { if (live.current) { setListening(true); setStatus("Mikrofon açık. Tek bir kısa komut söyle."); } };
+    session.onstart = () => {
+      if (live.current) {
+        setListening(true);
+        playCue("mic_open");
+        setStatus("Dinliyorum. İstediğin komutu söyle.");
+      }
+    };
     session.onresult = event => { pending.current = event.results[0]?.[0]?.transcript?.trim() ?? null; };
     session.onerror = event => {
       pending.current = null;
       if (!live.current) return;
+      playCue("error");
       const error = event.error;
-      setStatus(error === "not-allowed" ? "Mikrofon izni verilmedi. Komutu yazabilir veya düğmeleri kullanabilirsin." : error === "no-speech" ? "Ses algılanmadı. Tekrar deneyebilir veya komutu yazabilirsin." : error === "language-not-supported" ? "Türkçe tanıma bu tarayıcıda hazır değil." : "Ses tanıma tamamlanamadı. Komutu yazmayı dene.");
+      setStatus(
+        error === "not-allowed"
+          ? "Mikrofon izni kapalı. Tarayıcıdan izin ver veya komutu yaz."
+          : error === "no-speech"
+            ? "Ses duyulmadı. Tekrar basıp konuşabilirsin."
+            : "Ses algılanamadı. Tekrar deneyebilir veya yazabilirsin.",
+      );
     };
     session.onend = () => {
       recognition.current = null;
@@ -92,30 +157,60 @@ export function VoiceCommandPanel({ title = "Sesli yönlendirme", examples, avai
       if (transcript) route(transcript);
     };
     recognition.current = session;
-    setStatus("Mikrofon başlatılıyor.");
-    try { session.start(); } catch { recognition.current = null; setStatus("Mikrofon başlatılamadı. İzinleri denetle veya komutu yaz."); }
-  }
-
-  async function installLocalPack() {
-    const Ctor = recognitionConstructor();
-    if (!Ctor?.install) return;
-    setStatus("Türkçe cihaz içi dil paketi kuruluyor. Bu işlem tarayıcı tarafından yapılır.");
-    setPackState("downloading");
+    setStatus("Mikrofon açılıyor.");
     try {
-      const installed = await Ctor.install({ langs: ["tr-TR"], processLocally: true, quality: "command" });
-      if (live.current) { setPackState(null); setStatus(installed ? "Türkçe dil paketi hazır. Şimdi Dinle düğmesini kullanabilirsin." : "Dil paketi kurulamadı. Komutu yazabilir veya tarayıcı servisini seçebilirsin."); }
-    } catch { if (live.current) { setPackState(null); setStatus("Dil paketi kurulamadı. Komutu yazabilirsin."); } }
+      session.start();
+    } catch {
+      recognition.current = null;
+      playCue("error");
+      setStatus("Mikrofon başlatılamadı; komutu yazmayı dene.");
+    }
+  }, [route]);
+
+  useEffect(() => {
+    const onTrigger = () => {
+      if (listeningRef.current) {
+        pending.current = null;
+        recognition.current?.abort();
+      } else {
+        void startListening();
+      }
+    };
+    window.addEventListener(VOICE_TRIGGER_EVENT, onTrigger);
+    return () => window.removeEventListener(VOICE_TRIGGER_EVENT, onTrigger);
+  }, [startListening]);
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    if (!text.trim()) return;
+    route(text.trim());
+    setText("");
   }
 
-  function submit(event: FormEvent) { event.preventDefault(); if (!text.trim()) return; route(text.trim()); setText(""); }
   const microphoneAvailable = Boolean(recognitionConstructor());
-  return <section className="voice-panel" aria-label={title}>
-    <div className="voice-panel-heading"><div><p className="eyebrow">İSTEĞE BAĞLI</p><h2>{title}</h2></div><span className={listening ? "voice-live" : "voice-idle"}>{listening ? "● Dinleniyor" : "Mikrofon kapalı"}</span></div>
-    <p>Tek bir kısa komut söyle. Anlaşılmayan komut hiçbir işlemi başlatmaz.
-      {available.includes("select_choice") && " Sesli seçim, silme ve denemeyi bitirme ayrıca onay gerektirir."}</p>
-    <div className="voice-actions"><button type="button" onClick={() => listening ? (pending.current = null, recognition.current?.abort()) : void startListening()} disabled={!microphoneAvailable}>{listening ? "Dinlemeyi durdur" : "Bir komut dinle"}</button>{packState === "downloadable" && <button type="button" className="quiet-button" onClick={() => void installLocalPack()}>Türkçe yerel dil paketini kur</button>}</div>
-    <p role="status" className="voice-status">{status}</p>{heard && <p className="voice-heard">Algılanan komut: <strong>{heard}</strong></p>}
-    <form className="voice-text-command" onSubmit={submit}><label htmlFor="voice-command-text">Komutu yazarak dene</label><div><input id="voice-command-text" value={text} onChange={event => setText(event.target.value)} maxLength={90} placeholder={examples[0] ?? "Komut yaz"} /><button type="submit" disabled={!text.trim()}>Uygula</button></div></form>
-    <details><summary>Örnek komutlar ve gizlilik</summary><ul>{examples.map(example => <li key={example}>“{example}”</li>)}</ul><p>Varsayılan mikrofon seçeneği yalnız cihaz içi Türkçe tanıma hazırsa çalışır. Ses ve komut metni uygulama sunucusuna kaydedilmez.</p><label className="voice-consent"><input type="checkbox" checked={browserConsent} onChange={event => { setBrowserConsent(event.target.checked); setPackState(null); }} /> Tarayıcının ses tanıma servisini kullanmayı kabul ediyorum. Ses, tarayıcı sağlayıcısının sunucusuna gönderilebilir.</label><p>Bu izni kapatırsan cihaz içi tanıma veya yazılı komut kullanılabilir.</p></details>
+  return <section className="voice-bar" aria-label={title}>
+    <div className="voice-bar-main">
+      <button type="button"
+        className={`voice-mic-btn ${listening ? "is-listening" : ""}`}
+        aria-keyshortcuts="Alt+M"
+        aria-pressed={listening}
+        onClick={() => listening ? (pending.current = null, recognition.current?.abort()) : void startListening()}
+        disabled={!microphoneAvailable}>
+        <span aria-hidden="true">{listening ? "■" : "🎤"}</span>
+        <span>{listening ? "Dinlemeyi durdur" : "Bir komut dinle"}</span>
+      </button>
+      <p role="status" className="voice-bar-status">{status}</p>
+    </div>
+    <details className="voice-bar-more">
+      <summary>Komut yaz veya örnekleri gör</summary>
+      <form className="voice-text-command" onSubmit={submit}>
+        <label htmlFor="voice-command-text">Komutu yazarak dene</label>
+        <div>
+          <input id="voice-command-text" value={text} onChange={event => setText(event.target.value)} maxLength={90} placeholder={examples[0] ?? "Komut yaz"} />
+          <button type="submit" disabled={!text.trim()}>Uygula</button>
+        </div>
+      </form>
+      <ul>{examples.map(example => <li key={example}>“{example}”</li>)}</ul>
+    </details>
   </section>;
 }

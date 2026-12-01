@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import secrets
+import time
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
@@ -118,6 +119,20 @@ class KaggleLlmBridgeStore:
             if include_result and record.payload.get("status") == "succeeded":
                 response["text"] = record.payload["text"]
             return response
+
+    def wait_for_result(self, job_id: str, timeout_seconds: float = 55) -> dict | None:
+        """Keep one browser request open while an already-warm GPU responds.
+
+        This avoids making the learner's browser poll a saved job every few
+        seconds.  A timeout still permits the normal asynchronous fallback.
+        """
+        deadline = time.monotonic() + timeout_seconds
+        while time.monotonic() < deadline:
+            result = self.get(job_id, include_result=True)
+            if result["status"] == "succeeded":
+                return result
+            time.sleep(0.25)
+        return None
 
     def delete(self, job_id: str) -> None:
         with self.sessions() as session:

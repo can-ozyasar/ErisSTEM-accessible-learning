@@ -1,11 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { fetchAudio } from "./audio_cache";
+import { readSpeechPreferences, SPEECH_PREFERENCES_EVENT, type SpeechPreferences } from "./speech_preferences";
 
 const API = import.meta.env.VITE_API_URL ?? "/api";
 const STORAGE_KEY = "eristem-explore-speech";
 /** Emitted only for content units which have their own source-bound narration. */
 export const EXPLORE_READ_EVENT = "eristem:explore-read";
 export const EXPLORE_ANNOUNCE_EVENT = "eristem:explore-announce";
+export const GUIDE_SPEAK_EVENT = "eristem:guide-speak";
+export const GUIDE_STOP_EVENT = "eristem:guide-stop";
+export const EXPLORE_TOGGLE_EVENT = "eristem:explore-toggle";
+
 const TARGETS = "button, a, input, select, textarea, summary, [role='button'], [role='link'], [role='radio'], [role='checkbox'], [tabindex='0'], h1, h2, h3, h4, p, li, img, figcaption, label, legend, td, th";
 
 function clean(value: string | null | undefined): string {
@@ -28,9 +33,6 @@ function nameOf(element: HTMLElement): string {
 }
 
 function descriptionOf(element: HTMLElement): string {
-  // A long lesson paragraph must not be pushed through the short UI-TTS endpoint.
-  // Source-aware readers mark it with a concise orientation label and play their
-  // reviewed, complete narration after activation.
   const summary = clean(element.dataset.exploreSummary);
   const name = summary || nameOf(element);
   if (!name) return "";
@@ -63,20 +65,26 @@ function descriptionOf(element: HTMLElement): string {
 
 function targetOf(value: EventTarget | null): HTMLElement | null {
   const start = value instanceof HTMLElement ? value : null;
-  if (!start || start.closest("[aria-hidden='true'], [inert], .explore-control")) return null;
+  if (!start || start.closest("[aria-hidden='true'], [inert], .explore-control, .voice-cane-dock")) return null;
   const interactive = start.closest<HTMLElement>("button, a, input, select, textarea, summary, [role='button'], [role='link'], [role='radio'], [role='checkbox'], [tabindex='0']");
   const target = interactive ?? start.closest<HTMLElement>(TARGETS);
   if (!target || target.matches(":disabled") && !nameOf(target)) return null;
   return target;
 }
 
-/** UI exploration is deliberately separate from reading-plan playback and voice commands. */
+export function isExploreAudioEnabled(): boolean {
+  try { return localStorage.getItem(STORAGE_KEY) !== "off"; } catch { return true; }
+}
+
+/**
+ * Silent, non-intrusive Piper TTS audio guide & touch/focus explorer.
+ * Unlocks automatically on the user's first tap or keypress — no prominent floating
+ * "Sesi başlat" pill cluttering every page.
+ */
 export function ExploreSpeech({ routeKey }: { routeKey: string }) {
-  const [enabled, setEnabled] = useState(() => {
-    try { return localStorage.getItem(STORAGE_KEY) !== "off"; } catch { return true; }
-  });
+  const [enabled, setEnabled] = useState(isExploreAudioEnabled);
   const [unlocked, setUnlocked] = useState(false);
-  const [status, setStatus] = useState("Sesli keşif için bir kez Başlat düğmesine dokunun.");
+  const [status, setStatus] = useState("");
   const timer = useRef<number | null>(null);
   const serial = useRef(0);
   const current = useRef<HTMLElement | null>(null);
@@ -85,24 +93,77 @@ export function ExploreSpeech({ routeKey }: { routeKey: string }) {
   const controller = useRef<AbortController | null>(null);
   const touchSelected = useRef<HTMLElement | null>(null);
   const enabledRef = useRef(enabled);
-  const speakRef = useRef<((value: string) => void) | null>(null);
+  const unlockedRef = useRef(unlocked);
+  const preferencesRef = useRef<SpeechPreferences>(readSpeechPreferences());
+  const speakRef = useRef<((value: string, force?: boolean) => void) | null>(null);
+
   useEffect(() => { enabledRef.current = enabled; }, [enabled]);
+  useEffect(() => { unlockedRef.current = unlocked; }, [unlocked]);
+
+  useEffect(() => {
+    const update = (event: Event) => {
+      preferencesRef.current = (event as CustomEvent<SpeechPreferences>).detail ?? readSpeechPreferences();
+    };
+    window.addEventListener(SPEECH_PREFERENCES_EVENT, update);
+    return () => window.removeEventListener(SPEECH_PREFERENCES_EVENT, update);
+  }, []);
+
   useEffect(() => () => { void context.current?.close(); }, []);
 
-  const start = useCallback((initialAnnouncement = "") => {
+  const ensureUnlocked = useCallback(async (): Promise<AudioContext | null> => {
     try {
-      const audio = new AudioContext();
-      context.current = audio;
-      void audio.resume().then(() => {
-        enabledRef.current = true;
-        setEnabled(true); setUnlocked(true);
-        const message = initialAnnouncement || "Sesli keşif açık. Tab ile öğelere geç, Enter ile aç. Kaydırmalı menülerde sağ ve sol ok tuşlarını kullanabilirsin.";
-        setStatus(message);
-        speakRef.current?.(message);
-        try { localStorage.setItem(STORAGE_KEY, "on"); } catch { /* private mode */ }
-      }).catch(() => { void audio.close(); setStatus("Ses başlatılamadı. Tarayıcının ses izinlerini kontrol edin."); });
-    } catch { setStatus("Bu tarayıcı yerel ses çıkışını desteklemiyor."); }
+      if (!context.current || context.current.state === "closed") {
+        context.current = new AudioContext();
+      }
+      if (context.current.state === "suspended") {
+        await context.current.resume();
+      }
+      if (!unlockedRef.current) {
+        unlockedRef.current = true;
+        setUnlocked(true);
+      }
+      return context.current;
+    } catch {
+      return null;
+    }
   }, []);
+
+  // Unlock AudioContext silently on the very first user gesture anywhere.
+  useEffect(() => {
+    if (unlocked) return;
+    const unlockOnGesture = () => { void ensureUnlocked(); };
+    document.addEventListener("pointerdown", unlockOnGesture, { capture: true, once: true });
+    document.addEventListener("keydown", unlockOnGesture, { capture: true, once: true });
+    return () => {
+      document.removeEventListener("pointerdown", unlockOnGesture, true);
+      document.removeEventListener("keydown", unlockOnGesture, true);
+    };
+  }, [ensureUnlocked, unlocked]);
+
+  // Listen for toggle from AccessibilitySettings
+  useEffect(() => {
+    const onToggle = (event: Event) => {
+      const next = (event as CustomEvent<{ enabled?: boolean }>).detail?.enabled;
+      if (typeof next !== "boolean") return;
+      enabledRef.current = next;
+      setEnabled(next);
+      try { localStorage.setItem(STORAGE_KEY, next ? "on" : "off"); } catch { /* private mode */ }
+      if (!next) {
+        serial.current++;
+        controller.current?.abort();
+        try { source.current?.stop(); } catch { /* already stopped */ }
+        source.current = null;
+        setStatus("Ekranı keşfetme sesi kapatıldı.");
+      } else {
+        void ensureUnlocked().then(() => {
+          setStatus("Ekranı keşfetme sesi açıldı.");
+          speakRef.current?.("Sesli rehber açık.", true);
+        });
+      }
+    };
+    window.addEventListener(EXPLORE_TOGGLE_EVENT, onToggle);
+    return () => window.removeEventListener(EXPLORE_TOGGLE_EVENT, onToggle);
+  }, [ensureUnlocked]);
 
   useEffect(() => {
     const stop = () => {
@@ -113,8 +174,12 @@ export function ExploreSpeech({ routeKey }: { routeKey: string }) {
       try { source.current?.stop(); } catch { /* already stopped */ }
       source.current = null;
     };
-    const say = async (value: string) => {
-      if (!enabledRef.current || !context.current || !value) return;
+
+    const say = async (value: string, force = false) => {
+      if (!value) return;
+      if (!force && (!enabledRef.current || !unlockedRef.current)) return;
+      const ctx = await ensureUnlocked();
+      if (!ctx) return;
       stop();
       const token = serial.current;
       const request = new AbortController(); controller.current = request;
@@ -123,35 +188,49 @@ export function ExploreSpeech({ routeKey }: { routeKey: string }) {
           method: "POST", headers: { "Content-Type": "application/json", "X-Role": "student" },
           body: JSON.stringify({ text: value }),
         });
-        if (token !== serial.current || !enabledRef.current) return;
-        const buffer = await context.current.decodeAudioData(data.slice(0));
-        if (token !== serial.current || !enabledRef.current) return;
-        const next = context.current.createBufferSource();
-        next.buffer = buffer; next.connect(context.current.destination);
+        if (token !== serial.current) return;
+        if (!force && !enabledRef.current) return;
+        const buffer = await ctx.decodeAudioData(data.slice(0));
+        if (token !== serial.current) return;
+        const next = ctx.createBufferSource();
+        next.buffer = buffer; next.connect(ctx.destination);
         source.current = next;
         next.start();
         setStatus(value);
       } catch {
-        if (!request.signal.aborted && token === serial.current) setStatus("Ses başlatılamadı. Cihazın sesini kontrol edin veya ekran okuyucunuzu kullanın.");
+        if (!request.signal.aborted && token === serial.current) setStatus(value);
       }
     };
-    speakRef.current = value => { void say(value); };
+
+    speakRef.current = (value, force = false) => { void say(value, force); };
+
     const announce = (target: HTMLElement | null, delay: number) => {
-      if (!unlocked || !enabledRef.current || !target || target === current.current) return;
+      if (!preferencesRef.current.interfaceNavigation || !unlockedRef.current || !enabledRef.current || !target || target === current.current) return;
       current.current = target;
       if (timer.current !== null) window.clearTimeout(timer.current);
       const value = descriptionOf(target);
       if (value) timer.current = window.setTimeout(() => void say(value), delay);
     };
+
     const over = (event: PointerEvent) => { if (event.pointerType === "mouse" || event.pointerType === "pen") announce(targetOf(event.target), 230); };
     const focus = (event: FocusEvent) => announce(targetOf(event.target), 30);
+
     const announceMessage = (event: Event) => {
       const value = (event as CustomEvent<{ text?: string }>).detail?.text;
-      if (value && unlocked && enabledRef.current) {
+      if (value && preferencesRef.current.pageAnnouncements && unlockedRef.current && enabledRef.current) {
         current.current = null;
         void say(value);
       }
     };
+
+    const guideSpeak = (event: Event) => {
+      const value = (event as CustomEvent<{ text?: string }>).detail?.text;
+      if (value) {
+        current.current = null;
+        void say(value, true);
+      }
+    };
+
     const touch = (event: TouchEvent) => {
       const point = event.touches[0];
       if (!point) return;
@@ -163,38 +242,39 @@ export function ExploreSpeech({ routeKey }: { routeKey: string }) {
       }
       announce(target, 0);
     };
+
     const leave = (event: PointerEvent) => {
       if (event.pointerType === "mouse" && current.current && !(event.relatedTarget instanceof Node && current.current.contains(event.relatedTarget))) current.current = null;
     };
+
     const click = (event: MouseEvent) => {
-      if ((event.target as HTMLElement)?.closest(".explore-control")) { stop(); return; }
       const target = targetOf(event.target);
-      if (!unlocked || !enabledRef.current) return;
+      if (!unlockedRef.current || !enabledRef.current) return;
       const readId = target?.dataset.exploreReadId;
-      // A marked lesson unit is different from an ordinary UI button: its first
-      // activation reads the complete, source-bound unit rather than truncating
-      // its text to the interface-speech request limit.
-      if (target && readId) {
+      if (target && readId && preferencesRef.current.selectedContent) {
         event.preventDefault(); event.stopPropagation();
         stop();
         window.dispatchEvent(new CustomEvent(EXPLORE_READ_EVENT, { detail: { id: readId } }));
         setStatus("Seçili bölümün tamamı seslendiriliyor.");
-        return;
       }
     };
+
     document.addEventListener("pointerover", over);
     document.addEventListener("focusin", focus);
     window.addEventListener(EXPLORE_ANNOUNCE_EVENT, announceMessage);
+    window.addEventListener(GUIDE_SPEAK_EVENT, guideSpeak);
+    window.addEventListener(GUIDE_STOP_EVENT, stop);
     document.addEventListener("touchstart", touch, { passive: true });
     document.addEventListener("touchmove", touch, { passive: true });
     document.addEventListener("pointerout", leave);
     document.addEventListener("click", click, true);
-    const heading = document.querySelector<HTMLElement>("main h1, main [role='heading'][aria-level='1']");
-    if (unlocked && enabledRef.current && heading) timer.current = window.setTimeout(() => void say(`${nameOf(heading)}, ekran açıldı`), 450);
+
     return () => {
       document.removeEventListener("pointerover", over);
       document.removeEventListener("focusin", focus);
       window.removeEventListener(EXPLORE_ANNOUNCE_EVENT, announceMessage);
+      window.removeEventListener(GUIDE_SPEAK_EVENT, guideSpeak);
+      window.removeEventListener(GUIDE_STOP_EVENT, stop);
       document.removeEventListener("touchstart", touch);
       document.removeEventListener("touchmove", touch);
       document.removeEventListener("pointerout", leave);
@@ -204,22 +284,7 @@ export function ExploreSpeech({ routeKey }: { routeKey: string }) {
       speakRef.current = null;
       stop(); current.current = null;
     };
-  }, [routeKey, unlocked, start]);
+  }, [ensureUnlocked, routeKey]);
 
-  const toggle = () => {
-    const next = !enabled;
-    enabledRef.current = next;
-    setEnabled(next);
-    try { localStorage.setItem(STORAGE_KEY, next ? "on" : "off"); } catch { /* private mode */ }
-    if (!next) {
-      serial.current++; controller.current?.abort();
-      try { source.current?.stop(); } catch { /* already stopped */ }
-      source.current = null;
-      setStatus("Ekranı keşfetme sesi kapalı.");
-    } else setStatus("Ekranı keşfetme sesi açık.");
-  };
-  return <aside className="explore-control" aria-label="Ekranı keşfetme sesi">
-    <button type="button" aria-label={!unlocked ? "Sesli keşfi başlat" : enabled ? "Keşif sesini kapat" : "Keşif sesini aç"} aria-pressed={unlocked && enabled} onClick={unlocked ? toggle : () => start()}><span aria-hidden="true">{unlocked && !enabled ? "🔇" : "🔊"}</span><span>{!unlocked ? "Sesi başlat" : enabled ? "Ses açık" : "Ses kapalı"}</span></button>
-    <span className="sr-only" role="status">{status}</span>
-  </aside>;
+  return <span className="sr-only" role="status">{status}</span>;
 }

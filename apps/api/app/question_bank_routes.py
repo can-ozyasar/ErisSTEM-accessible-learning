@@ -47,6 +47,8 @@ from .knowledge_architecture import (
 )
 from .learning_operations import LearningOperationsStore, LearningRecord
 from .local_tts import LocalTtsUnavailable, synthesize_history_text
+from .kaggle_llm_bridge import KaggleLlmBridgeStore, KaggleLlmJobCreate
+from .kaggle_tts_bridge import KaggleTtsStore, TtsJobCreate
 from .pipeline.tutor_qlora_readiness import assess as assess_tutor_readiness
 from .question_bank_extract import extract_book
 from .question_bank_structure import Question, navigation_units, question_audio_segments
@@ -904,6 +906,13 @@ def question_bank_router(store: LearningOperationsStore):
         if prior and prior.get("turn_count", 0) >= 12:
             raise HTTPException(409, "Bu soru için konuşma sınırına ulaştın")
         previous_stage = prior.get("stage") if prior else None
+        prior_history = (prior or {}).get("conversation", [])
+        if not isinstance(prior_history, list):
+            prior_history = []
+        conversation = [{"role": item.get("role"), "content": item.get("content")}
+                        for item in prior_history[-6:] if isinstance(item, dict)
+                        and item.get("role") in {"Öğrenci", "Koç"}
+                        and isinstance(item.get("content"), str) and item["content"].strip()]
         repeat_attempts = ((prior or {}).get("repeat_attempts", 0) + 1
                            if turn.selected_choice and (prior or {}).get("last_choice") == turn.selected_choice else 0)
         evidence = sources[0] if sources else None
@@ -916,6 +925,7 @@ def question_bank_router(store: LearningOperationsStore):
                                      evidence=evidence["text"][:900] if evidence else "",
                                      error_type=infer_error_type(" ".join(part.text for part in question.parts), selected.text if selected else None),
                                      repeat_attempts=repeat_attempts,
+                                     conversation=conversation,
                                      evidence_by_role={role: " ".join(item.get("evidence_quote", item["text"])
                                                                           for item in sources if item.get("evidence_role", "primary") == role)
                                                        for role in {item.get("evidence_role", "primary") for item in sources}})
@@ -923,10 +933,13 @@ def question_bank_router(store: LearningOperationsStore):
                       turn.selected_choice, question.answer_label if question.answer_source_checked else None,
                       answer_choice_text if question.answer_source_checked else None)
         reply.timings_ms.update({"retrieval": retrieval_ms, "request_total": int((time.monotonic() - started) * 1000)})
+        next_conversation = [*conversation, {"role": "Öğrenci", "content": turn.message[:500]},
+                             {"role": "Koç", "content": reply.student_prompt[:600]}][-6:]
         store.save(f"tutor:{session_id}", "tutor", index["source_checksum"][:16],
                    {"question_id": question_id, "source_checksum": index["source_checksum"],
                     "stage": reply.stage, "turn_count": (prior or {}).get("turn_count", 0) + 1,
-                    "last_choice": turn.selected_choice, "repeat_attempts": repeat_attempts},
+                    "last_choice": turn.selected_choice, "repeat_attempts": repeat_attempts,
+                    "conversation": next_conversation},
                    (prior or {}).get("revision", 0))
         return {"session_id": session_id, **reply.model_dump(),
                 "evidence_cards": [{"role": item.get("evidence_role", "primary"), "source_id": item["id"],
@@ -934,6 +947,96 @@ def question_bank_router(store: LearningOperationsStore):
                 "sources": [{"id": item["id"], "page": item["page"], "section": item["section_title"],
                              "section_id": item["section_id"], "bbox": item["bbox"],
                              "excerpt": item["text"][:420]} for item in sources]}
+
+    # Kaggle is our remote GPU, not a general-purpose third-party answer API.
+    # The deterministic coach builds a source-bound, answer-key-isolated prompt
+    # first; only that bounded prompt is sent to the private notebook worker.
+    def kaggle_prompt(reply: dict, learner_message: str) -> str:
+        evidence = "\n".join(card["text"] for card in reply.get("evidence_cards", [])[:4])
+        return ("Sen ErişSTEM'in Türkçe tarih koçusun. Öğrenciye doğru şıkkı, cevap harfini "
+                "veya doğrudan çözümü söyleme. Yalnız aşağıdaki onaylı kaynak notlarına dayan. "
+                "En fazla iki kısa cümlede, öğrencinin kendi düşünmesini sağlayan tek bir soru sor. "
+                "Kaynakta yeterli bilgi yoksa bunu açıkça söyle.\n\n"
+                f"Öğrencinin sözü: {learner_message[:500]}\n"
+                f"Yerel güvenli koç yönlendirmesi: {reply['student_prompt']}\n"
+                f"Onaylı kaynak notları:\n{evidence[:1800]}")
+
+    def safe_remote_text(value: str, fallback: str) -> str:
+        text = re.sub(r"\s+", " ", value).strip()
+        # A remote generation that exposes a multiple-choice answer is never
+        # released; the reviewed deterministic prompt remains available.
+        if (not 8 <= len(text) <= 700 or re.search(r"(?:doğru\s*(?:şık|cevap)|cevap\s*(?:[a-e]|:)|şık\s*[a-e])", text, re.I)):
+            return fallback
+        return text
+
+    @router.post("/student/questions/{question_id}/tutor/kaggle", status_code=202)
+    def start_kaggle_tutor(question_id: str, turn: TutorTurn, _: Role = student):
+        reply = tutor_data(question_id, turn)
+        llm = KaggleLlmBridgeStore(store.sessions)
+        job = llm.create(KaggleLlmJobCreate(prompt=kaggle_prompt(reply, turn.message), max_tokens=80,
+                                             external_processing_confirmed=True))
+        store.save(f"student-kaggle-tutor:{job['id']}", "student_kaggle_tutor", "question-bank",
+                   {"question_id": question_id, "reply": reply}, 0)
+        return {"job_id": job["id"], "status": job["status"]}
+
+    @router.post("/student/questions/{question_id}/tutor/kaggle/live")
+    def ask_kaggle_tutor_live(question_id: str, turn: TutorTurn, _: Role = student):
+        """Single browser request for a warm Kaggle worker; fall back to job status if needed."""
+        reply = tutor_data(question_id, turn)
+        llm = KaggleLlmBridgeStore(store.sessions)
+        job = llm.create(KaggleLlmJobCreate(prompt=kaggle_prompt(reply, turn.message), max_tokens=80,
+                                             external_processing_confirmed=True))
+        store.save(f"student-kaggle-tutor:{job['id']}", "student_kaggle_tutor", "question-bank",
+                   {"question_id": question_id, "reply": reply}, 0)
+        completed = llm.wait_for_result(job["id"])
+        if completed is None:
+            return {"job_id": job["id"], "status": "pending"}
+        remote = safe_remote_text(str(completed.get("text", "")), str(reply["student_prompt"]))
+        reply["student_prompt"] = remote
+        reply["short_spoken_text"] = remote
+        reply["kaggle_model"] = completed.get("model")
+        return {"job_id": job["id"], "status": "succeeded", "reply": reply}
+
+    @router.get("/student/questions/{question_id}/tutor/kaggle/{job_id}")
+    def get_kaggle_tutor(question_id: str, job_id: str, _: Role = student):
+        pending = store.get(f"student-kaggle-tutor:{job_id}")
+        if not pending or pending.get("question_id") != question_id:
+            raise HTTPException(404, "Koçluk isteği bulunamadı")
+        job = KaggleLlmBridgeStore(store.sessions).get(job_id, include_result=True)
+        if job["status"] != "succeeded":
+            return {"status": job["status"], "error_code": job.get("error_code")}
+        reply = dict(pending["reply"])
+        remote = safe_remote_text(str(job.get("text", "")), str(reply["student_prompt"]))
+        reply["student_prompt"] = remote
+        reply["short_spoken_text"] = remote
+        reply["kaggle_model"] = job.get("model")
+        return {"status": "succeeded", "reply": reply}
+
+    @router.post("/student/questions/{question_id}/tutor/kaggle/{job_id}/audio", status_code=202)
+    def start_kaggle_tutor_audio(question_id: str, job_id: str, _: Role = student):
+        pending = store.get(f"student-kaggle-tutor:{job_id}")
+        if not pending or pending.get("question_id") != question_id:
+            raise HTTPException(404, "Koçluk isteği bulunamadı")
+        job = KaggleLlmBridgeStore(store.sessions).get(job_id, include_result=True)
+        if job["status"] != "succeeded":
+            raise HTTPException(409, "Koçluk yanıtı henüz hazır değil")
+        fallback = str(pending["reply"]["student_prompt"])
+        text = safe_remote_text(str(job.get("text", "")), fallback)
+        voice = os.getenv("KAGGLE_TTS_VOICE_VERSION", "eristem-tts-v5-grouped-quality")
+        audio = KaggleTtsStore(store.sessions).create(TtsJobCreate(text=text, voice_version=voice,
+                                                                     external_processing_confirmed=True))
+        return {"job_id": audio["id"], "status": audio["status"]}
+
+    @router.get("/student/questions/{question_id}/tutor/kaggle/audio/{audio_id}")
+    def get_kaggle_tutor_audio(question_id: str, audio_id: str, _: Role = student):
+        record = KaggleTtsStore(store.sessions).get(audio_id)
+        if record.payload.get("status") != "succeeded":
+            return {"status": record.payload.get("status")}
+        name = record.payload.get("audio_file")
+        if not isinstance(name, str):
+            raise HTTPException(503, "Kaggle TTS sesi hazır değil")
+        return Response((KaggleTtsStore(store.sessions).root() / name).read_bytes(), media_type="audio/wav",
+                        headers={"Cache-Control": "no-store"})
 
     @router.post("/student/questions/{question_id}/tutor")
     def tutor(question_id: str, turn: TutorTurn, _: Role = student):

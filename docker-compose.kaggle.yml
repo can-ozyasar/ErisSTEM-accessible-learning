@@ -5,6 +5,24 @@
 # Never publish this port on 0.0.0.0 and do not add the API or database to a
 # public network.
 services:
+  # Keep the short-lived Quick Tunnel under Compose supervision.  Starting it
+  # as a child of a terminal command made it disappear when that shell closed,
+  # while the Kaggle workers continued to look at a dead URL.
+  kaggle-tunnel:
+    image: cloudflare/cloudflared:2026.11.2
+    restart: unless-stopped
+    # The private state directory is owned by the local pilot user.  Running
+    # with the image's unprivileged default UID prevents cloudflared from
+    # recording the freshly issued Quick Tunnel URL there.
+    user: "${LOCAL_UID:-1000}:${LOCAL_GID:-1000}"
+    network_mode: host
+    command:
+      ["--logfile", "/state/cloudflared-current.log", "tunnel", "--no-autoupdate", "--protocol", "http2", "--url", "http://127.0.0.1:8787"]
+    volumes:
+      - ./data/private/kaggle-bridge:/state
+    depends_on:
+      kaggle-bridge:
+        condition: service_started
   kaggle-bridge:
     image: nginx:1.27-alpine
     restart: unless-stopped

@@ -22,6 +22,9 @@ def test_tts_bridge_requires_opt_in_and_validates_worker_wav(monkeypatch, tmp_pa
         result = {"lease_token": lease["lease_token"], "wav_base64": base64.b64encode(_wav()).decode(), "model": "test/tts", "synthesis_ms": 10}
         assert client.post(f"/v1/kaggle-tts/worker/jobs/{job_id}/result", headers={"X-Kaggle-Tts-Worker-Token": "token"}, json=result).status_code == 204
         assert client.get(f"/v1/teacher/kaggle-tts/jobs/{job_id}", headers={"X-Role": "teacher"}).json()["audio_available"] is True
+        recent = client.get("/v1/teacher/kaggle-tts/jobs", headers={"X-Role": "teacher"})
+        assert recent.status_code == 200 and recent.json()[0]["id"] == job_id
+        assert "text" not in recent.json()[0]
         audio = client.get(f"/v1/teacher/kaggle-tts/jobs/{job_id}/audio", headers={"X-Role": "teacher"})
         assert audio.status_code == 200 and audio.content[:4] == b"RIFF"
 

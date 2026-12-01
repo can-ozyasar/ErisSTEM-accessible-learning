@@ -20,6 +20,8 @@ import { WritingSpace } from "./WritingSpace";
 import { ExploreSpeech } from "./ExploreSpeech";
 import { AccessibilitySettings } from "./AccessibilitySettings";
 import { EntryPortal, PortalNav, TeacherHome } from "./EntryPortal";
+import { VoiceCaneProvider } from "./VoiceCane";
+import { KaggleTtsPlayback } from "./KaggleTtsPlayback";
 
 type Block = { id: string; kind: "heading" | "paragraph" | "formula-display"; text?: string; latex?: string; mathml?: string; status: string; revision: number; source: { page: number; bbox: number[]; source_checksum: string; extraction_step: string }; validation: { confidence: number; reasons: string[] } };
 type Document = { id: string; title: string; license_notice: string; published_revision: number; blocks: Block[] };
@@ -286,7 +288,7 @@ function StudentApp() {
     : route.view === "exam" ? <ExamPractice api={API} onBack={back} />
     : route.view === "writing" ? <WritingSpace writing={writing} onWriting={setWriting} status={writingStatus} onStatus={setWritingStatus} onBack={back} />
     : <StudentLibrary onNavigate={view => navigate(view)} />;
-  return <><ExploreSpeech routeKey={`${route.view}:${route.documentId}`} />{screen}</>;
+  return <VoiceCaneProvider onNavigateGlobal={target => navigate(target)}>{screen}<ExploreSpeech routeKey={`${route.view}:${route.documentId}`} /></VoiceCaneProvider>;
 }
 
 function TeacherReview() {
@@ -438,7 +440,7 @@ function ReviewerPublish() {
 }
 
 const mode = new URLSearchParams(window.location.search).get("mode");
-const isTeacherRoute = ["teacher", "learning-review", "pilot", "learning-release", "question-bank-review", "rag-review", "architecture-map", "tutor-dataset-review", "yks-scope-review", "teacher-editor", "table-review", "benchmark", "reviewer"].includes(mode ?? "");
-const screen = mode === "learning-review" ? <LearningManagement api={API} panel="review" /> : mode === "pilot" ? <LearningManagement api={API} panel="pilot" /> : mode === "learning-release" ? <LearningManagement api={API} panel="release" /> : mode === "question-bank-review" ? <QuestionBankReview api={API} /> : mode === "rag-review" ? <HistoryRagReview api={API} /> : mode === "architecture-map" ? <ArchitectureMap api={API} /> : mode === "tutor-dataset-review" ? <TutorDatasetReview api={API} /> : mode === "yks-scope-review" ? <YksScopeReview api={API} /> : mode === "teacher-editor" ? <TeacherReview /> : mode === "teacher" ? <TeacherHome /> : mode === "table-review" ? <TableReviewWorkspace /> : mode === "benchmark" ? <GoldAnnotationReview /> : mode === "reviewer" ? <ReviewerPublish /> : mode === "student" ? <StudentApp /> : <EntryPortal />;
-createRoot(document.getElementById("root")!).render(<><AccessibilitySettings />{isTeacherRoute && <><ExploreSpeech routeKey={`teacher:${mode}`} /><PortalNav mode={mode ?? ""} /></>}{screen}</>);
+const isTeacherRoute = ["teacher", "learning-review", "pilot", "learning-release", "question-bank-review", "rag-review", "architecture-map", "tutor-dataset-review", "yks-scope-review", "teacher-editor", "table-review", "benchmark", "reviewer", "kaggle-tts-test"].includes(mode ?? "");
+const screen = mode === "learning-review" ? <LearningManagement api={API} panel="review" /> : mode === "pilot" ? <LearningManagement api={API} panel="pilot" /> : mode === "learning-release" ? <LearningManagement api={API} panel="release" /> : mode === "question-bank-review" ? <QuestionBankReview api={API} /> : mode === "rag-review" ? <HistoryRagReview api={API} /> : mode === "architecture-map" ? <ArchitectureMap api={API} /> : mode === "tutor-dataset-review" ? <TutorDatasetReview api={API} /> : mode === "yks-scope-review" ? <YksScopeReview api={API} /> : mode === "teacher-editor" ? <TeacherReview /> : mode === "teacher" ? <TeacherHome /> : mode === "table-review" ? <TableReviewWorkspace /> : mode === "benchmark" ? <GoldAnnotationReview /> : mode === "reviewer" ? <ReviewerPublish /> : mode === "kaggle-tts-test" ? <KaggleTtsPlayback api={API} /> : mode === "student" ? <StudentApp /> : <EntryPortal />;
+createRoot(document.getElementById("root")!).render(<>{isTeacherRoute && <PortalNav mode={mode ?? ""} />}{screen}{isTeacherRoute && <ExploreSpeech routeKey={`teacher:${mode}`} />}<AccessibilitySettings /></>);
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js");

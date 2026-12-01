@@ -108,6 +108,16 @@ class KaggleTtsStore:
             session.expunge(record)
             return record
 
+    def list(self, limit: int = 20) -> list[dict]:
+        """Return recent job metadata only; submitted text stays private."""
+        with self.sessions() as session:
+            rows = list(session.scalars(select(LearningRecord).where(
+                LearningRecord.kind == KIND, LearningRecord.module_id == MODULE_ID
+            )))
+            rows.sort(key=lambda row: str(row.payload.get("created_at", "")), reverse=True)
+            rows = rows[:limit]
+            return [self.public(row) for row in rows]
+
     def delete(self, job_id: str) -> None:
         record = self.get(job_id)
         filename = record.payload.get("audio_file")
@@ -153,6 +163,8 @@ def kaggle_tts_router(sessions) -> APIRouter:
     store = KaggleTtsStore(sessions); router = APIRouter(prefix="/v1", tags=["kaggle-tts"]); teacher = Depends(require_roles(Role.TEACHER, Role.ADMIN))
     @router.post("/teacher/kaggle-tts/jobs", status_code=201)
     def create(item: TtsJobCreate, _: Role = teacher): return store.create(item)
+    @router.get("/teacher/kaggle-tts/jobs")
+    def list_jobs(_: Role = teacher): return store.list()
     @router.get("/teacher/kaggle-tts/jobs/{job_id}")
     def get(job_id: str, _: Role = teacher): return store.public(store.get(job_id))
     @router.get("/teacher/kaggle-tts/jobs/{job_id}/audio")

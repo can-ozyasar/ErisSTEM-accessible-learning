@@ -1408,7 +1408,8 @@ html[data-contrast="high"] .voice-cane-popover {
   background: var(--paper);
   box-shadow: 0 10px 28px rgb(0 0 0 / 20%);
 }
-.voice-cane-mic {
+.voice-cane-mic,
+.voice-cane-guide-btn {
   display: inline-flex;
   align-items: center;
   gap: .45rem;
@@ -1417,6 +1418,11 @@ html[data-contrast="high"] .voice-cane-popover {
   border-radius: 999px !important;
   font-size: .96rem;
   white-space: nowrap;
+}
+.voice-cane-guide-btn {
+  background: var(--surface-alt) !important;
+  border-color: var(--line) !important;
+  color: var(--deep) !important;
 }
 .voice-cane-mic.is-listening {
   background: var(--danger-ink) !important;
@@ -1461,9 +1467,20 @@ html[data-contrast="high"] .voice-cane-popover {
   font-weight: 650;
   font-size: .92rem;
 }
+.voice-cane-actions {
+  display: grid;
+  gap: .35rem;
+}
+.voice-cane-actions .source-note { margin: 0; }
+.voice-cane-action-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .35rem;
+}
+.voice-cane-action-list button { min-height: 40px; }
 @media (max-width: 420px) {
   .voice-cane-dock { max-width: calc(58vw - .5rem); }
-  .voice-cane-mic { font-size: clamp(13px, .85rem, 16px); padding: .4rem .65rem !important; white-space: nowrap; }
+  .voice-cane-mic, .voice-cane-guide-btn { font-size: clamp(13px, .85rem, 16px); padding: .4rem .65rem !important; white-space: nowrap; }
   .voice-cane-drawer-btn { min-width: 44px; min-height: 44px !important; }
   .accessibility-settings { max-width: calc(42vw - .5rem); }
   .accessibility-settings summary { min-height: 48px; font-size: clamp(13px, .85rem, 16px); padding: .4rem .7rem; }

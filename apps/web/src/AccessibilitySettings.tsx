@@ -107,6 +107,7 @@ export function AccessibilitySettings() {
           <li><kbd>Alt</kbd>+<kbd>S</kbd> Tüm şıkları sırayla oku</li>
           <li><kbd>Alt</kbd>+<kbd>1</kbd>…<kbd>5</kbd> A–E şıkkını seç</li>
           <li><kbd>Alt</kbd>+<kbd>K</kbd> Tarih koçunu aç / kapat</li>
+          <li><kbd>Alt</kbd>+<kbd>Y</kbd> Bulunduğun sayfanın ilerleme asistanını aç</li>
           <li><kbd>Alt</kbd>+<kbd>M</kbd> Sesli komut mikrofonu</li>
           <li><kbd>Alt</kbd>+<kbd>←</kbd> / <kbd>→</kbd> Önceki / sonraki</li>
         </ul></details>

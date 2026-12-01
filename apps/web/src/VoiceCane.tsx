@@ -13,6 +13,9 @@ import { ACCESSIBILITY_COMMAND_EVENT, VOICE_TRIGGER_EVENT } from "./VoiceCommand
 import { parseNaturalVoiceCommand, type VoiceIntent, type VoiceKind } from "./voice_commands";
 import { playCue } from "./sound_cues";
 
+/** Opens the keyboard-operable progress assistant without requiring a microphone. */
+export const VOICE_GUIDE_TRIGGER_EVENT = "eristem:voice-guide-trigger";
+
 export type VoiceCaneScreenConfig = {
   screenId: string;
   arrivalMessage: string;
@@ -86,6 +89,7 @@ export function VoiceCaneProvider({
   const configRef = useRef<VoiceCaneScreenConfig | null>(null);
   const globalNavRef = useRef(onNavigateGlobal);
   const recognition = useRef<RecognitionInstance | null>(null);
+  const commandInput = useRef<HTMLInputElement | null>(null);
   const pending = useRef<string | null>(null);
   const live = useRef(true);
   const listeningRef = useRef(listening);
@@ -244,7 +248,16 @@ export function VoiceCaneProvider({
     }
   }, [route]);
 
-  // Support Alt+M shortcut globally from every screen
+  const openProgressAssistant = useCallback(() => {
+    setDrawerOpen(true);
+    const active = configRef.current;
+    const location = active?.whereAmI() ?? "ErişSTEM öğrenci uygulamasındasın.";
+    const actions = active?.whatCanIDo() ?? "Neredeyim veya yardım diyebilirsin.";
+    speakGuide(`${location} Bu sayfada şunları yapabilirsin: ${actions} Bir komut söylemek için Alt artı M tuşlarına basabilir veya açılan komut alanına yazabilirsin.`);
+    window.setTimeout(() => commandInput.current?.focus(), 0);
+  }, [speakGuide]);
+
+  // Alt+Y opens a spoken, keyboard-operable menu. Alt+M then starts listening.
   useEffect(() => {
     const onTrigger = () => {
       if (listeningRef.current) {
@@ -259,14 +272,20 @@ export function VoiceCaneProvider({
         event.preventDefault();
         onTrigger();
       }
+      if (event.altKey && !event.ctrlKey && !event.metaKey && event.key.toLowerCase() === "y") {
+        event.preventDefault();
+        openProgressAssistant();
+      }
     };
     window.addEventListener(VOICE_TRIGGER_EVENT, onTrigger);
+    window.addEventListener(VOICE_GUIDE_TRIGGER_EVENT, openProgressAssistant);
     window.addEventListener("keydown", onGlobalKey);
     return () => {
       window.removeEventListener(VOICE_TRIGGER_EVENT, onTrigger);
+      window.removeEventListener(VOICE_GUIDE_TRIGGER_EVENT, openProgressAssistant);
       window.removeEventListener("keydown", onGlobalKey);
     };
-  }, [startListening]);
+  }, [openProgressAssistant, startListening]);
 
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -284,7 +303,7 @@ export function VoiceCaneProvider({
         {drawerOpen && (
           <div className="voice-cane-popover">
             <div className="voice-cane-popover-top">
-              <strong>Sesli Rehber</strong>
+              <strong id="voice-cane-title">İlerleme Asistanı</strong>
               <button
                 type="button"
                 className="quiet-button"
@@ -295,10 +314,11 @@ export function VoiceCaneProvider({
             </div>
             <p role="status" className="voice-cane-status">{status}</p>
             <form className="voice-text-command" onSubmit={submit}>
-              <label htmlFor="voice-cane-input">Komut yazarak dene</label>
+              <label htmlFor="voice-cane-input">İşlemi yaz ve Enter'a bas</label>
               <div>
                 <input
                   id="voice-cane-input"
+                  ref={commandInput}
                   value={text}
                   onChange={event => setText(event.target.value)}
                   maxLength={90}
@@ -308,7 +328,15 @@ export function VoiceCaneProvider({
               </div>
             </form>
             {config?.examples.length ? (
-              <p className="source-note">Örnekler: {config.examples.slice(0, 4).join(" · ")}</p>
+              <div className="voice-cane-actions" aria-labelledby="voice-cane-title">
+                <p className="source-note">Bu sayfadaki işlemler</p>
+                <div className="voice-cane-action-list">
+                  {config.examples.slice(0, 5).map(example => (
+                    <button key={example} type="button" className="quiet-button" onClick={() => route(example)}>{example}</button>
+                  ))}
+                  <button type="button" className="quiet-button" onClick={() => route("neredeyim")}>neredeyim</button>
+                </div>
+              </div>
             ) : null}
           </div>
         )}
@@ -324,6 +352,16 @@ export function VoiceCaneProvider({
           >
             <span aria-hidden="true">{listening ? "■" : "🎤"}</span>
             <span>{listening ? "Dinliyorum" : "Sesli Rehber"}</span>
+          </button>
+          <button
+            type="button"
+            className="voice-cane-guide-btn"
+            aria-keyshortcuts="Alt+Y"
+            aria-label="İlerleme asistanını aç; Alt artı Y"
+            onClick={openProgressAssistant}
+          >
+            <span aria-hidden="true">☰</span>
+            <span>İlerleme</span>
           </button>
           <button
             type="button"

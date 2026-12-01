@@ -8,13 +8,23 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react";
-import { EXPLORE_ANNOUNCE_EVENT, GUIDE_SPEAK_EVENT, GUIDE_STOP_EVENT } from "./ExploreSpeech";
+import { EXPLORE_ANNOUNCE_EVENT, GUIDE_SPEAK_EVENT, GUIDE_SPEAK_FINISHED_EVENT, GUIDE_STOP_EVENT } from "./ExploreSpeech";
 import { ACCESSIBILITY_COMMAND_EVENT, VOICE_TRIGGER_EVENT } from "./VoiceCommandPanel";
 import { parseNaturalVoiceCommand, type VoiceIntent, type VoiceKind } from "./voice_commands";
 import { playCue } from "./sound_cues";
 
 /** Opens the keyboard-operable progress assistant without requiring a microphone. */
 export const VOICE_GUIDE_TRIGGER_EVENT = "eristem:voice-guide-trigger";
+export const VOICE_ASSISTANT_TOGGLE_EVENT = "eristem:voice-assistant-toggle";
+export const VOICE_ASSISTANT_ENABLED_KEY = "eristem:voice-assistant-enabled";
+
+function readAssistantEnabled(): boolean {
+  try { return localStorage.getItem(VOICE_ASSISTANT_ENABLED_KEY) !== "off"; } catch { return true; }
+}
+
+function saveAssistantEnabled(enabled: boolean) {
+  try { localStorage.setItem(VOICE_ASSISTANT_ENABLED_KEY, enabled ? "on" : "off"); } catch { /* storage may be unavailable */ }
+}
 
 export type VoiceCaneScreenConfig = {
   screenId: string;
@@ -82,6 +92,7 @@ export function VoiceCaneProvider({
   const [config, setConfig] = useState<VoiceCaneScreenConfig | null>(null);
   const [listening, setListening] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [assistantEnabled, setAssistantEnabled] = useState(readAssistantEnabled);
   const [text, setText] = useState("");
   const [status, setStatus] = useState("Sesli rehber hazır.");
   const lastSpokenRef = useRef("ErişSTEM'e hoş geldin. Sesli rehber hazır.");
@@ -93,9 +104,11 @@ export function VoiceCaneProvider({
   const pending = useRef<string | null>(null);
   const live = useRef(true);
   const listeningRef = useRef(listening);
+  const assistantEnabledRef = useRef(assistantEnabled);
 
   useEffect(() => { globalNavRef.current = onNavigateGlobal; }, [onNavigateGlobal]);
   useEffect(() => { listeningRef.current = listening; }, [listening]);
+  useEffect(() => { assistantEnabledRef.current = assistantEnabled; }, [assistantEnabled]);
   useEffect(() => {
     live.current = true;
     return () => { live.current = false; pending.current = null; recognition.current?.abort(); recognition.current = null; };
@@ -127,6 +140,24 @@ export function VoiceCaneProvider({
   const route = useCallback((transcript: string) => {
     const active = configRef.current;
     const command = parseNaturalVoiceCommand(transcript);
+
+    if (command?.kind === "disable_assistant") {
+      saveAssistantEnabled(false);
+      setAssistantEnabled(false);
+      setDrawerOpen(false);
+      pending.current = null;
+      recognition.current?.abort();
+      playCue("success");
+      speakGuide("Sesli ilerleme asistanı kapatıldı. Yeniden açmak için Alt artı Y tuşlarına basabilirsin.");
+      return;
+    }
+    if (command?.kind === "enable_assistant") {
+      saveAssistantEnabled(true);
+      setAssistantEnabled(true);
+      playCue("success");
+      speakGuide("Sesli ilerleme asistanı açık.");
+      return;
+    }
 
     if (command?.kind === "where_am_i") {
       playCue("success");
@@ -183,7 +214,7 @@ export function VoiceCaneProvider({
   }, [speakGuide]);
 
   const startListening = useCallback(async () => {
-    if (listeningRef.current) return;
+    if (listeningRef.current || !assistantEnabledRef.current) return;
     // Always stop app TTS before opening mic so mic doesn't capture app speech.
     guideStop();
     const Ctor = recognitionConstructor();
@@ -249,13 +280,46 @@ export function VoiceCaneProvider({
   }, [route]);
 
   const openProgressAssistant = useCallback(() => {
+    // Alt+Y is also the recovery path after the learner has explicitly disabled it.
+    if (!assistantEnabledRef.current) {
+      saveAssistantEnabled(true);
+      setAssistantEnabled(true);
+    }
     setDrawerOpen(true);
     const active = configRef.current;
     const location = active?.whereAmI() ?? "ErişSTEM öğrenci uygulamasındasın.";
     const actions = active?.whatCanIDo() ?? "Neredeyim veya yardım diyebilirsin.";
-    speakGuide(`${location} Bu sayfada şunları yapabilirsin: ${actions} Bir komut söylemek için Alt artı M tuşlarına basabilir veya açılan komut alanına yazabilirsin.`);
-    window.setTimeout(() => commandInput.current?.focus(), 0);
+    const text = `${location} Bu sayfada şunları yapabilirsin: ${actions} Konuşman bittiğinde seni dinleyeceğim.`;
+    lastSpokenRef.current = text;
+    setStatus(text);
+    // The paired completion event starts recognition only after Piper finishes.
+    // This prevents the browser from treating the app's own narration as a command.
+    window.dispatchEvent(new CustomEvent(GUIDE_SPEAK_EVENT, { detail: { text, listenAfter: true } }));
   }, [speakGuide]);
+
+  useEffect(() => {
+    const listenAfterGuide = () => { if (assistantEnabledRef.current) void startListening(); };
+    window.addEventListener(GUIDE_SPEAK_FINISHED_EVENT, listenAfterGuide);
+    return () => window.removeEventListener(GUIDE_SPEAK_FINISHED_EVENT, listenAfterGuide);
+  }, [startListening]);
+
+  useEffect(() => {
+    const toggle = (event: Event) => {
+      const enabled = (event as CustomEvent<{ enabled?: boolean }>).detail?.enabled;
+      if (typeof enabled !== "boolean") return;
+      saveAssistantEnabled(enabled);
+      setAssistantEnabled(enabled);
+      if (!enabled) {
+        setDrawerOpen(false);
+        pending.current = null;
+        recognition.current?.abort();
+        guideStop();
+        setStatus("Sesli ilerleme asistanı kapatıldı.");
+      }
+    };
+    window.addEventListener(VOICE_ASSISTANT_TOGGLE_EVENT, toggle);
+    return () => window.removeEventListener(VOICE_ASSISTANT_TOGGLE_EVENT, toggle);
+  }, []);
 
   // Alt+Y opens a spoken, keyboard-operable menu. Alt+M then starts listening.
   useEffect(() => {
@@ -314,7 +378,7 @@ export function VoiceCaneProvider({
             </div>
             <p role="status" className="voice-cane-status">{status}</p>
             <form className="voice-text-command" onSubmit={submit}>
-              <label htmlFor="voice-cane-input">İşlemi yaz ve Enter'a bas</label>
+              <label htmlFor="voice-cane-input">İşlemi yazarak da iletebilirsin</label>
               <div>
                 <input
                   id="voice-cane-input"
@@ -347,21 +411,21 @@ export function VoiceCaneProvider({
             aria-keyshortcuts="Alt+M"
             aria-pressed={listening}
             aria-label={listening ? "Dinlemeyi durdur" : "Sesli rehberle konuş"}
-            disabled={!micAvailable}
+            disabled={!micAvailable || !assistantEnabled}
             onClick={() => listening ? (pending.current = null, recognition.current?.abort()) : void startListening()}
           >
             <span aria-hidden="true">{listening ? "■" : "🎤"}</span>
-            <span>{listening ? "Dinliyorum" : "Sesli Rehber"}</span>
+            <span>{listening ? "Dinliyorum" : "Konuşarak yönet"}</span>
           </button>
           <button
             type="button"
             className="voice-cane-guide-btn"
             aria-keyshortcuts="Alt+Y"
-            aria-label="İlerleme asistanını aç; Alt artı Y"
+            aria-label={assistantEnabled ? "İlerleme asistanını aç; Alt artı Y" : "Sesli ilerleme asistanını yeniden aç; Alt artı Y"}
             onClick={openProgressAssistant}
           >
             <span aria-hidden="true">☰</span>
-            <span>İlerleme</span>
+            <span>{assistantEnabled ? "İlerleme" : "Asistanı aç"}</span>
           </button>
           <button
             type="button"

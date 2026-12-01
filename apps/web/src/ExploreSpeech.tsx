@@ -9,6 +9,8 @@ export const EXPLORE_READ_EVENT = "eristem:explore-read";
 export const EXPLORE_ANNOUNCE_EVENT = "eristem:explore-announce";
 export const GUIDE_SPEAK_EVENT = "eristem:guide-speak";
 export const GUIDE_STOP_EVENT = "eristem:guide-stop";
+/** Signals that a guide phrase has finished, so the microphone never hears it. */
+export const GUIDE_SPEAK_FINISHED_EVENT = "eristem:guide-speak-finished";
 export const EXPLORE_TOGGLE_EVENT = "eristem:explore-toggle";
 
 const TARGETS = "button, a, input, select, textarea, summary, [role='button'], [role='link'], [role='radio'], [role='checkbox'], [tabindex='0'], h1, h2, h3, h4, p, li, img, figcaption, label, legend, td, th";
@@ -175,7 +177,7 @@ export function ExploreSpeech({ routeKey }: { routeKey: string }) {
       source.current = null;
     };
 
-    const say = async (value: string, force = false) => {
+    const say = async (value: string, force = false, onFinished?: () => void) => {
       if (!value) return;
       if (!force && (!enabledRef.current || !unlockedRef.current)) return;
       const ctx = await ensureUnlocked();
@@ -195,10 +197,14 @@ export function ExploreSpeech({ routeKey }: { routeKey: string }) {
         const next = ctx.createBufferSource();
         next.buffer = buffer; next.connect(ctx.destination);
         source.current = next;
+        next.onended = () => { if (token === serial.current) onFinished?.(); };
         next.start();
         setStatus(value);
       } catch {
-        if (!request.signal.aborted && token === serial.current) setStatus(value);
+        if (!request.signal.aborted && token === serial.current) {
+          setStatus(value);
+          onFinished?.();
+        }
       }
     };
 
@@ -224,10 +230,13 @@ export function ExploreSpeech({ routeKey }: { routeKey: string }) {
     };
 
     const guideSpeak = (event: Event) => {
-      const value = (event as CustomEvent<{ text?: string }>).detail?.text;
+      const detail = (event as CustomEvent<{ text?: string; listenAfter?: boolean }>).detail;
+      const value = detail?.text;
       if (value) {
         current.current = null;
-        void say(value, true);
+        void say(value, true, detail.listenAfter
+          ? () => window.dispatchEvent(new CustomEvent(GUIDE_SPEAK_FINISHED_EVENT))
+          : undefined);
       }
     };
 

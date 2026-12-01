@@ -3,6 +3,7 @@ import { readSpeechPreferences, saveSpeechPreferences, type SpeechPreferences } 
 import { isSoundCuesEnabled, setSoundCuesEnabled } from "./sound_cues";
 import { EXPLORE_TOGGLE_EVENT, isExploreAudioEnabled } from "./ExploreSpeech";
 import { ACCESSIBILITY_COMMAND_EVENT } from "./VoiceCommandPanel";
+import { VOICE_ASSISTANT_ENABLED_KEY, VOICE_ASSISTANT_TOGGLE_EVENT } from "./VoiceCane";
 
 const KEY = "eristem-accessibility-preferences";
 type TextSize = "standard" | "large" | "larger" | "largest";
@@ -22,11 +23,16 @@ function savedPreferences(): Preferences {
   } catch { return defaults; }
 }
 
+function isVoiceAssistantEnabled(): boolean {
+  try { return localStorage.getItem(VOICE_ASSISTANT_ENABLED_KEY) !== "off"; } catch { return true; }
+}
+
 export function AccessibilitySettings() {
   const [preferences, setPreferences] = useState(savedPreferences);
   const [speechPreferences, setSpeechPreferences] = useState<SpeechPreferences>(readSpeechPreferences);
   const [exploreEnabled, setExploreEnabled] = useState<boolean>(isExploreAudioEnabled);
   const [soundCues, setSoundCues] = useState<boolean>(isSoundCuesEnabled);
+  const [voiceAssistant, setVoiceAssistant] = useState<boolean>(isVoiceAssistantEnabled);
   const [notice, setNotice] = useState("");
 
   useLayoutEffect(() => {
@@ -80,6 +86,11 @@ export function AccessibilitySettings() {
     window.dispatchEvent(new CustomEvent(EXPLORE_TOGGLE_EVENT, { detail: { enabled } }));
     setNotice(enabled ? "Otomatik sesli rehber açıldı." : "Otomatik sesli rehber kapatıldı.");
   };
+  const toggleVoiceAssistant = (enabled: boolean) => {
+    setVoiceAssistant(enabled);
+    window.dispatchEvent(new CustomEvent(VOICE_ASSISTANT_TOGGLE_EVENT, { detail: { enabled } }));
+    setNotice(enabled ? "Sesli ilerleme asistanı açıldı." : "Sesli ilerleme asistanı kapatıldı. Yeniden açmak için Alt+Y kullanabilirsiniz.");
+  };
 
   return <aside className="accessibility-settings" aria-label="Erişilebilirlik tercihleri">
     <details><summary aria-label="Erişilebilirlik ayarları">Ayarlar</summary>
@@ -94,6 +105,7 @@ export function AccessibilitySettings() {
         <label className="accessibility-check"><input type="checkbox" checked={preferences.darkMode} onChange={event => change({ ...preferences, darkMode: event.target.checked }, event.target.checked ? "Karanlık mod açıldı." : "Aydınlık moda dönüldü.")} /> Karanlık mod</label>
         <label className="accessibility-check"><input type="checkbox" checked={preferences.reduceMotion} onChange={event => change({ ...preferences, reduceMotion: event.target.checked }, event.target.checked ? "Hareket azaltıldı." : "Hareket ayarı normale döndü.")} /> Hareketi azalt</label>
         <label className="accessibility-check"><input type="checkbox" checked={soundCues} onChange={event => toggleSoundCues(event.target.checked)} /> Sesli bildirim tonları</label>
+          <label className="accessibility-check"><input type="checkbox" checked={voiceAssistant} onChange={event => toggleVoiceAssistant(event.target.checked)} /> Sesli ilerleme asistanı</label>
         <fieldset className="speech-preferences">
           <legend>Sesli rehber ayarları</legend>
           <label className="accessibility-check"><input type="checkbox" checked={exploreEnabled} onChange={event => toggleExplore(event.target.checked)} /> Otomatik sesli rehber (ekran ve odak okuma)</label>
@@ -109,6 +121,7 @@ export function AccessibilitySettings() {
           <li><kbd>Alt</kbd>+<kbd>K</kbd> Tarih koçunu aç / kapat</li>
           <li><kbd>Alt</kbd>+<kbd>Y</kbd> Bulunduğun sayfanın ilerleme asistanını aç</li>
           <li><kbd>Alt</kbd>+<kbd>M</kbd> Sesli komut mikrofonu</li>
+          <li>"Asistanı kapat" veya "asistanı aç" diyerek sesli rehberi yönet</li>
           <li><kbd>Alt</kbd>+<kbd>←</kbd> / <kbd>→</kbd> Önceki / sonraki</li>
         </ul></details>
         <p role="status" className="accessibility-settings-status">{notice}</p>

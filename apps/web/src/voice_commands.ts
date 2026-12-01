@@ -9,7 +9,8 @@ export type VoiceIntent =
       | "next_unit" | "previous_unit" | "read_selected" | "show_choices" | "stop_audio"
       | "focus_writing" | "read_written" | "help" | "confirm" | "clear_answer"
       | "flag_question" | "read_time" | "finish_exam"
-      | "text_larger" | "text_smaller" | "toggle_dark" | "toggle_contrast";
+      | "text_larger" | "text_smaller" | "toggle_dark" | "toggle_contrast"
+      | "enable_assistant" | "disable_assistant";
   }
   | { kind: "go_page" | "go_question" | "select_region"; number: number }
   | { kind: "read_choice" | "select_choice"; label: "A" | "B" | "C" | "D" | "E" };
@@ -120,6 +121,8 @@ export function parseNaturalVoiceCommand(transcript: string): VoiceIntent | null
   // Voice cane orientation & entry
   if (/neredeyim|hangi (?:sayfadayım|ekrandayım|alanda?yım)|kaçıncı sorudayım|durum ne|seçili şık ne|cevabım ne/.test(text)) return { kind: "where_am_i" };
   if (/tekrar söyle|ne dedin|anlamadım tekrar/.test(text)) return { kind: "repeat_last" };
+  if (/sesli (?:ilerleme )?asistan(?:ı|i)? (?:kapat|duraklat)|asistanı kapat|rehberi kapat/.test(text)) return { kind: "disable_assistant" };
+  if (/sesli (?:ilerleme )?asistan(?:ı|i)? (?:aç|başlat)|asistanı aç|rehberi aç/.test(text)) return { kind: "enable_assistant" };
   if (/^(?:öğrenci|öğrenci alanı|öğrenci olarak devam et|öğrenci alanını aç|devam et|giriş yap)$/.test(text)) return { kind: "enter_student" };
 
   // Global navigation

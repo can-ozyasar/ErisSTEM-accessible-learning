@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="tr">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>ErişSTEM hazırlanıyor</title>
+    <style>
+      body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #f4f8fb; color: #102b43; font: 20px/1.55 system-ui, sans-serif; }
+      main { width: min(44rem, calc(100% - 3rem)); padding: 2rem; border: 2px solid #1b5e7b; border-radius: 1rem; background: #fff; box-shadow: 0 12px 30px #102b4326; }
+      h1 { margin-top: 0; } button { min-height: 48px; padding: .7rem 1rem; font: inherit; font-weight: 700; color: #fff; background: #075985; border: 2px solid #063f60; border-radius: .5rem; } button:focus-visible { outline: 4px solid #f59e0b; outline-offset: 3px; } [hidden] { display: none; }
+    </style>
+  </head>
+  <body>
+    <main aria-labelledby="title">
+      <h1 id="title" tabindex="-1">ErişSTEM hazırlanıyor</h1>
+      <p id="status" role="status" aria-live="polite">Yerel öğrenme hizmetleri başlatılıyor.</p>
+      <p><button id="choose-project" type="button">ErişSTEM klasörünü seç</button> <button id="retry" type="button" hidden>Yeniden dene</button></p>
+    </main>
+    <script>
+      const status = document.getElementById("status");
+      const retry = document.getElementById("retry");
+      const chooseProject = document.getElementById("choose-project");
+      window.eristemDesktop.onStatus(({ message, retry: canRetry }) => { status.textContent = message; retry.hidden = !canRetry; if (canRetry) retry.focus(); });
+      retry.addEventListener("click", () => { retry.hidden = true; status.textContent = "Yeniden deneniyor."; window.eristemDesktop.retry(); });
+      chooseProject.addEventListener("click", () => window.eristemDesktop.chooseProject());
+    </script>
+  </body>
+</html>

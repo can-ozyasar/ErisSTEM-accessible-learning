@@ -1,0 +1,35 @@
+{
+  "name": "eristem-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "ErişSTEM local-pilot desktop shell",
+  "author": "ErişSTEM pilot",
+  "homepage": "https://github.com/can-ozyasar/ErisSTEM-accessible-learning",
+  "main": "main.cjs",
+  "scripts": {
+    "dev": "electron .",
+    "start": "electron .",
+    "package:linux": "electron-builder --linux deb",
+    "check": "node --check main.cjs && node --check preload.cjs"
+  },
+  "devDependencies": {
+    "electron": "39.2.7",
+    "electron-builder": "26.8.1"
+  },
+  "build": {
+    "appId": "tr.edu.eristem.pilot",
+    "productName": "ErişSTEM",
+    "asar": true,
+    "files": [
+      "main.cjs",
+      "preload.cjs",
+      "ui/**/*",
+      "package.json"
+    ],
+    "linux": {
+      "target": ["deb"],
+      "category": "Education",
+      "maintainer": "ErişSTEM pilot"
+    }
+  }
+}

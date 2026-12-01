@@ -9,8 +9,14 @@ deterministik bir niyet kümesine ayrıştırır. Her ekran yalnız kendi izin v
 niyetleri çalıştırır. Anlaşılmayan veya o ekranda geçersiz komut hiçbir işlem
 yapmaz. Sesle cevap gönderme, onay verme, kayıt silme veya içerik yayımlama yoktur.
 
-Mikrofon sürekli açık değildir: kullanıcı tek komutluk dinlemeyi başlatır,
-tarayıcının izin denetimi geçerlidir. Varsayılan yalnız cihaz içi `tr-TR`
+Mikrofon sürekli açık değildir: kullanıcı tek komutluk dinlemeyi başlatır.
+`Alt+Y` ile açılan ilerleme asistanı önce mevcut sayfayı ve güvenli işlemleri
+seslendirir, seslendirme tamamlanınca tek komut için dinlemeyi başlatır; böylece
+uygulamanın kendi sesi komut olarak algılanmaz. Kullanıcı "asistanı kapat"
+diyebilir veya erişilebilirlik ayarından bu davranışı kapatabilir. Sürekli
+dinleyen uyandırma sözcüğü bu sözleşmenin parçası değildir.
+
+Tarayıcının izin denetimi geçerlidir. Varsayılan yalnız cihaz içi `tr-TR`
 tanımadır; destek ve dil paketi `SpeechRecognition.available()` ile kontrol edilir.
 Dil paketi varsa kullanıcı ayrıca kurabilir. Tarayıcı bu garantiyi veremiyorsa
 mikrofon otomatik olarak uzak tanımaya geçmez. Tarayıcı sağlayıcısının tanıması

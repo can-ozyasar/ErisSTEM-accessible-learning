@@ -15,9 +15,17 @@ SOURCE_A_OBJECT = re.compile(r"\bKaynak\s+A['’]yı\b")
 SOURCE_BARE_LABEL = re.compile(r"\bKaynak\s+([A-ZÇĞİÖŞÜ])\b(?!['’])")
 BEFORE_COMMON_ERA = re.compile(r"\bMÖ\b")
 ERA_YEAR = re.compile(r"\b(MÖ|MS)\s+(\d{1,4})(?:['’](dan|den|tan|ten|da|de|ta|te))?(?![\w'’]|\.\d)")
-YEAR_WITH_SUFFIX = re.compile(r"(?<![\w.\-/])(\d{4})['’](dan|den|tan|ten|da|de|ta|te)(?![\w'’])")
-YEAR_BEFORE_UNIT = re.compile(r"(?<![\w.\-/])(\d{3,4})(?![\w.\-/])(?=\s+yıl(?:ı|ın|ın[ad]|ında|ından|larına)?\b)")
+YEAR_RANGE = re.compile(r"(?<![\w.\-/])(1\d{3}|20[0-2]\d)\s*[-–]\s*(1\d{3}|20[0-2]\d)(?![\w'’])")
+YEAR_WITH_SUFFIX = re.compile(r"(?<![\w.\-/])(\d{3,4})['’](dan|den|tan|ten|da|de|ta|te|l[ıiuü])(?![\w'’])")
+YEAR_BEFORE_UNIT = re.compile(r"(?<![\w.\-/])(\d{3,4})(?![\w.\-/])(?=\s+(?:yıl(?:ı|ın|ın[ad]|ında|ından|larına)?|seçimler(?:i|inde|ine)?|Haziran(?:ı['’]n?[dt]?a?)?|Mayıs(?:ı['’]n?[dt]?a?)?|Ocak|Şubat|Mart|Nisan|Temmuz|Ağustos|Eylül|Ekim|Kasım|Aralık|Kavimler|İstanbul|Dandanakan|Karlofça|Niğbolu|Ankara|Kösedağ)\b|\))")
+DAY_RANGE_MONTH = re.compile(r"\b(\d{1,2})\s*[-–]\s*(\d{1,2})\s+(Ocak|Şubat|Mart|Nisan|Mayıs|Haziran|Temmuz|Ağustos|Eylül|Ekim|Kasım|Aralık)\b")
+DAY_MONTH = re.compile(r"(?<![\w.\-/])(\d{1,2})\s+(Ocak|Şubat|Mart|Nisan|Mayıs|Haziran|Temmuz|Ağustos|Eylül|Ekim|Kasım|Aralık)\b")
+ORDINAL_ARMY_OR_UNIT = re.compile(r"\b(\d{1,2})\.\s+(Kolordu|Ordu)\b")
+NAMED_DURATION_OR_WAR = re.compile(r"\b(\d{1,2})\s+(?:ila\s+(\d{1,2})\s+(gün)\b|(Yıl\s+Savaşları|Harbi)\b)")
 ROMAN_CENTURY = re.compile(r"\b([IVXLCDM]+)\.\s*(yüzyıl(?:[a-zçğıöşü]+)?)\b")
+ROMAN_HISTORICAL_PREFIX = re.compile(
+    r"\b([IVXLCDM]+)\.\s+(?=(?:Dünya|İnönü|Meşrutiyet|Balkan|Kosova|Mehmet|Murat|Murad|Selim|Kök|Göktürk|Ordu|TBMM|Alaaddin|Kılıçarslan|Romanos)\b)"
+)
 MUSEUM_NAME = "Metropolitan Art Museum"
 SPOKEN_MUSEUM_NAME = "Metropoliten Art Müziyum"
 CENTURY_ORDINALS = {
@@ -96,13 +104,41 @@ def _spoken_century(match: re.Match[str]) -> str:
     return f"{ordinal} {match.group(2)}"
 
 
+def _spoken_roman_prefix(match: re.Match[str]) -> str:
+    roman = match.group(1).upper()
+    value = _roman_value(roman)
+    ordinal = CENTURY_ORDINALS.get(value)
+    if ordinal is None or roman != _canonical_roman(value):
+        return match.group(0)
+    return f"{ordinal} "
+
+
+def _spoken_ordinal_unit(match: re.Match[str]) -> str:
+    value = int(match.group(1))
+    ordinal = CENTURY_ORDINALS.get(value)
+    return f"{ordinal} {match.group(2)}" if ordinal else match.group(0)
+
+
+def _spoken_named_span(match: re.Match[str]) -> str:
+    first = _year_words(int(match.group(1)))
+    if match.group(2):
+        return f"{first} ila {_year_words(int(match.group(2)))} {match.group(3)}"
+    return f"{first} {match.group(4)}"
+
+
 def history_spoken_text(text: str) -> str:
     """Create Turkish TTS text separately from the unmodified source display."""
     text = SOURCE_A_OBJECT.sub("A kaynağını", text)
     text = SOURCE_BARE_LABEL.sub(_spoken_source_label, text)
     text = ERA_YEAR.sub(_spoken_era_year, text)
+    text = YEAR_RANGE.sub(lambda match: f"{_year_words(int(match.group(1)))} ile {_year_words(int(match.group(2)))}", text)
+    text = DAY_RANGE_MONTH.sub(lambda match: f"{_year_words(int(match.group(1)))} {_year_words(int(match.group(2)))} {match.group(3)}", text)
+    text = DAY_MONTH.sub(lambda match: f"{_year_words(int(match.group(1)))} {match.group(2)}", text)
+    text = ORDINAL_ARMY_OR_UNIT.sub(_spoken_ordinal_unit, text)
+    text = NAMED_DURATION_OR_WAR.sub(_spoken_named_span, text)
     text = YEAR_WITH_SUFFIX.sub(_spoken_suffixed_year, text)
     text = YEAR_BEFORE_UNIT.sub(lambda match: _year_words(int(match.group(1))), text)
     text = BEFORE_COMMON_ERA.sub("Milattan önce", text)
     text = ROMAN_CENTURY.sub(_spoken_century, text)
+    text = ROMAN_HISTORICAL_PREFIX.sub(_spoken_roman_prefix, text)
     return text.replace(MUSEUM_NAME, SPOKEN_MUSEUM_NAME)

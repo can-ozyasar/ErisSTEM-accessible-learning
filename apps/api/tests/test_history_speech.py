@@ -57,3 +57,12 @@ def test_unambiguous_years_without_an_era_are_rendered_once():
     expected = "bin dokuz yüz yirmi üçte ve bin dört yüz elli üç yılında; iki bin yirmi dörtten sonra."
     assert history_spoken_text(source) == expected
     assert history_spoken_text(expected) == expected
+
+
+def test_deneme_dates_ranges_and_roman_prefixes_are_verbalized():
+    source = "1914-1918 I. Dünya Savaşı, 15. Kolordu, 11 Nisan 1921 Haziranı'nda 1946 seçimleri."
+    spoken = history_spoken_text(source)
+    assert not any(ch.isdigit() for ch in spoken)
+    assert "birinci Dünya" in spoken
+    assert "on beşinci Kolordu" in spoken
+    assert history_spoken_text(spoken) == spoken

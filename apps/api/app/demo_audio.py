@@ -38,7 +38,17 @@ def _resolve_at(root: Path, kind: str, item_id: str, text: str, source: Path | N
                 return None
             expected_source = manifest["source_sha256"][kind]
             stat = source.stat()
-            if _source_digest(source, stat.st_size, stat.st_mtime_ns) != expected_source:
+            actual_source = _source_digest(source, stat.st_size, stat.st_mtime_ns)
+            if isinstance(expected_source, str):
+                if actual_source != expected_source:
+                    return None
+            elif isinstance(expected_source, list):
+                if actual_source not in set(expected_source):
+                    return None
+            elif isinstance(expected_source, dict):
+                if actual_source not in set(expected_source.values()):
+                    return None
+            else:
                 return None
         entries = manifest["items"]
         matches = [row for row in entries if row.get("kind") == kind and row.get("id") == item_id]
@@ -60,7 +70,7 @@ def resolve_demo_audio(kind: str, item_id: str, text: str, source: Path | None =
     """Resolve only exact text and, for book content, the matching source PDF."""
     if kind not in {"history", "question", "interface"}:
         return None
-    for variable in ("LOCAL_TTS_DEMO_ROOT", "LOCAL_TTS_DEMO_EXTRA_ROOT"):
+    for variable in ("LOCAL_TTS_DEMO_ROOT", "LOCAL_TTS_DEMO_EXTRA_ROOT", "LOCAL_TTS_AYT_DENEME_ROOT"):
         configured = os.getenv(variable, "").strip()
         if configured:
             audio = _resolve_at(Path(configured).resolve(), kind, item_id, text, source)

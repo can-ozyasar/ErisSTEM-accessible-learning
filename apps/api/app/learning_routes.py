@@ -98,8 +98,8 @@ def learning_router(store: LearningOperationsStore, exams: ExamStore):
 
     @router.get("/v1/student/exams/sessions/{exam_id}/questions/{question_id}/audio/{unit}")
     def exam_question_audio(exam_id: str, question_id: str, unit: str, _: Role = student):
-        exams.get(exam_id)  # Reject stale or nonexistent sessions before resolving content.
-        tasks = exams.tasks()
+        record = exams.get(exam_id)  # Reject stale or nonexistent sessions before resolving content.
+        tasks = exams._tasks_for_pack(record.get("pack_id"))
         match = next(((index, item) for index, item in enumerate(tasks) if item["id"] == question_id), None)
         if match is None:
             raise HTTPException(404, "Soru bulunamadı")
@@ -114,9 +114,9 @@ def learning_router(store: LearningOperationsStore, exams: ExamStore):
         else:
             raise HTTPException(404, "Ses birimi bulunamadı")
         text = _normalized(text)
-        source = os.getenv("AYT_HISTORY_EXAM_PACK", "").strip()
+        source_path = exams.pack_file_path(record.get("pack_id"))
         audio_id = f"{question_id}:{unit.lower()}"
-        prerecorded = resolve_demo_audio("question", audio_id, text, Path(source)) if source else None
+        prerecorded = resolve_demo_audio("question", audio_id, text, source_path) if source_path else None
         if prerecorded is not None:
             return Response(content=prerecorded, media_type="audio/wav", headers={"Cache-Control": "no-store", "X-Audio-Source": "fine-tuned-v5"})
         try:

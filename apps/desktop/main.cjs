@@ -11,11 +11,106 @@ const HEALTH_URL = "http://127.0.0.1:5173/api/openapi.json";
 const BOOT_TIMEOUT_MS = 190_000;
 let windowRef = null;
 let starting = null;
+let speechProc = null;
+let speechReady = false;
+let speechBuffer = "";
+let speechState = { wakeEnabled: false, stage: "idle", available: false };
+
+function speechAssets() {
+  const pythonBin = path.join(__dirname, ".venv", "bin", "python");
+  const scriptPath = path.join(__dirname, "speech", "wake_engine.py");
+  const modelDir = path.join(__dirname, "models", "vosk-model-small-tr-0.3");
+  const available = fs.existsSync(pythonBin) && fs.existsSync(scriptPath) && fs.existsSync(modelDir);
+  return { pythonBin, scriptPath, modelDir, available };
+}
+
+function sendSpeechEvent(payload) {
+  if (windowRef && !windowRef.isDestroyed()) {
+    windowRef.webContents.send("speech:event", payload);
+  }
+}
+
+function stopSpeechProcess() {
+  if (!speechProc) return;
+  try {
+    speechProc.stdin.write(JSON.stringify({ action: "quit" }) + "\n");
+  } catch { /* ignore */ }
+  try { speechProc.kill("SIGTERM"); } catch { /* ignore */ }
+  speechProc = null;
+  speechReady = false;
+  speechBuffer = "";
+  speechState = { ...speechState, wakeEnabled: false, stage: "idle" };
+}
+
+function ensureSpeechProcess() {
+  const assets = speechAssets();
+  speechState.available = assets.available;
+  if (!assets.available) {
+    throw new Error("Yerel Türkçe ses modeli henüz hazır değil.");
+  }
+  if (speechProc && !speechProc.killed) return speechProc;
+
+  speechReady = false;
+  speechBuffer = "";
+  const child = spawn(assets.pythonBin, [assets.scriptPath], {
+    cwd: __dirname,
+    env: { ...process.env, ERISTEM_STT_MODEL_DIR: assets.modelDir, PYTHONUNBUFFERED: "1" },
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  speechProc = child;
+
+  child.stdout.on("data", chunk => {
+    speechBuffer += chunk.toString("utf8");
+    let newlineIndex;
+    while ((newlineIndex = speechBuffer.indexOf("\n")) >= 0) {
+      const line = speechBuffer.slice(0, newlineIndex).trim();
+      speechBuffer = speechBuffer.slice(newlineIndex + 1);
+      if (!line) continue;
+      try {
+        const msg = JSON.parse(line);
+        if (msg.type === "ready") speechReady = true;
+        if (msg.type === "state") {
+          speechState = {
+            ...speechState,
+            wakeEnabled: Boolean(msg.wakeEnabled),
+            stage: typeof msg.stage === "string" ? msg.stage : "idle",
+          };
+        }
+        sendSpeechEvent(msg);
+      } catch { /* ignore malformed line */ }
+    }
+  });
+
+  child.stderr.on("data", chunk => {
+    const text = chunk.toString("utf8").trim();
+    if (text) sendSpeechEvent({ type: "log", message: text });
+  });
+
+  child.on("exit", () => {
+    if (speechProc === child) {
+      speechProc = null;
+      speechReady = false;
+      speechState = { ...speechState, wakeEnabled: false, stage: "idle" };
+      sendSpeechEvent({ type: "state", wakeEnabled: false, stage: "idle" });
+    }
+  });
+
+  return child;
+}
+
+function sendSpeechAction(actionObj) {
+  const child = ensureSpeechProcess();
+  if (child.stdin.writable) {
+    child.stdin.write(JSON.stringify(actionObj) + "\n");
+  }
+}
+
+function isTrustedWebFrame(event) {
+  const url = event?.senderFrame?.url || event?.sender?.getURL?.() || "";
+  return url.startsWith("http://127.0.0.1:5173/");
+}
 
 function projectRoot() {
-  // A packaged desktop application must never search the whole disk or execute
-  // a user-supplied command. Its only configurable value is a project folder
-  // containing ErişSTEM's checked-in launcher.
   const configPath = path.join(app.getPath("userData"), "pilot.json");
   let savedRoot = "";
   try { savedRoot = JSON.parse(fs.readFileSync(configPath, "utf8")).projectRoot || ""; } catch { /* first start */ }
@@ -88,6 +183,7 @@ async function startAndOpen() {
   try {
     await startPilot();
     sendStatus("ErişSTEM hazır.");
+    await windowRef?.webContents.session.clearCache();
     await windowRef?.loadURL(APP_URL);
   } catch (error) {
     sendStatus(error instanceof Error ? error.message : "Masaüstü uygulaması başlatılamadı.", true);
@@ -122,7 +218,7 @@ function configurePermissions() {
   const trustedOrigin = url => url.startsWith("http://127.0.0.1:5173/");
   const allowsAudioOnly = details => Array.isArray(details.mediaTypes)
     && details.mediaTypes.includes("audio") && !details.mediaTypes.includes("video");
-  session.defaultSession.setPermissionCheckHandler((_webContents, permission, requestingOrigin, details) =>
+  session.defaultSession.setPermissionCheckHandler((_webContents, permission, requestingOrigin) =>
     permission === "media" && trustedOrigin(requestingOrigin));
   session.defaultSession.setPermissionRequestHandler((webContents, permission, callback, details) =>
     callback(permission === "media" && trustedOrigin(webContents.getURL()) && allowsAudioOnly(details)));
@@ -148,7 +244,47 @@ app.whenReady().then(() => {
     await startAndOpen();
     return true;
   });
+
+  ipcMain.handle("speech:status", event => {
+    if (!isTrustedWebFrame(event)) return { available: false, wakeEnabled: false, stage: "idle", ready: false };
+    const assets = speechAssets();
+    return { ...speechState, available: assets.available, ready: speechReady };
+  });
+  ipcMain.handle("speech:start-wake", event => {
+    if (!isTrustedWebFrame(event)) return { ok: false, error: "yetkisiz" };
+    try {
+      sendSpeechAction({ action: "start_wake" });
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : "Ses motoru başlatılamadı." };
+    }
+  });
+  ipcMain.handle("speech:stop-wake", event => {
+    if (!isTrustedWebFrame(event)) return { ok: false };
+    if (speechProc) sendSpeechAction({ action: "stop_wake" });
+    return { ok: true };
+  });
+  ipcMain.handle("speech:listen-once", event => {
+    if (!isTrustedWebFrame(event)) return { ok: false, error: "yetkisiz" };
+    try {
+      sendSpeechAction({ action: "listen_once" });
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : "Ses motoru başlatılamadı." };
+    }
+  });
+  ipcMain.handle("speech:set-muted", (event, muted) => {
+    if (!isTrustedWebFrame(event)) return { ok: false };
+    if (speechProc) sendSpeechAction({ action: "set_muted", muted: Boolean(muted) });
+    return { ok: true };
+  });
+
   createWindow();
   app.on("activate", () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 });
-app.on("window-all-closed", () => { if (process.platform !== "darwin") app.quit(); });
+
+app.on("before-quit", () => { stopSpeechProcess(); });
+app.on("window-all-closed", () => {
+  stopSpeechProcess();
+  if (process.platform !== "darwin") app.quit();
+});

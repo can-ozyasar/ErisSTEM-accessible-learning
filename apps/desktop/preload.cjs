@@ -2,8 +2,7 @@
 
 const { contextBridge, ipcRenderer } = require("electron");
 
-// The loading view gets one narrow capability only. The learner-facing React
-// application does not receive Node, filesystem, Docker or process access.
+// Narrow bridge only: no Node, filesystem, Docker or arbitrary shell access.
 contextBridge.exposeInMainWorld("eristemDesktop", {
   retry: () => ipcRenderer.invoke("pilot:retry"),
   chooseProject: () => ipcRenderer.invoke("pilot:choose-project"),
@@ -11,5 +10,17 @@ contextBridge.exposeInMainWorld("eristemDesktop", {
     const listener = (_event, status) => callback(status);
     ipcRenderer.on("pilot:status", listener);
     return () => ipcRenderer.removeListener("pilot:status", listener);
+  },
+  speech: {
+    status: () => ipcRenderer.invoke("speech:status"),
+    startWake: () => ipcRenderer.invoke("speech:start-wake"),
+    stopWake: () => ipcRenderer.invoke("speech:stop-wake"),
+    listenOnce: () => ipcRenderer.invoke("speech:listen-once"),
+    setMuted: muted => ipcRenderer.invoke("speech:set-muted", Boolean(muted)),
+    onEvent: callback => {
+      const listener = (_event, payload) => callback(payload);
+      ipcRenderer.on("speech:event", listener);
+      return () => ipcRenderer.removeListener("speech:event", listener);
+    },
   },
 });

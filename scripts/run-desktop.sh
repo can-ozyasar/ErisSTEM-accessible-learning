@@ -16,5 +16,6 @@ if [[ ! -x "$desktop/node_modules/.bin/electron" ]]; then
   exit 1
 fi
 
+unset ELECTRON_RUN_AS_NODE
 export ERISTEM_PROJECT_ROOT="$root"
 exec "$desktop/node_modules/.bin/electron" "$desktop"

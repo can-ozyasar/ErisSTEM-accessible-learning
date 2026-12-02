@@ -8,10 +8,14 @@ const testDirectory = mkdtempSync(join(tmpdir(), "eristem-learning-e2e-"));
 const executablePath = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE ??
   (existsSync("/usr/bin/google-chrome") ? "/usr/bin/google-chrome" : undefined);
 const privatePilotPack = process.env.E2E_PRIVATE_PILOT_PACK;
-const privatePilotEnv = privatePilotPack ? {
-  AYT_HISTORY_EXAM_PACK: privatePilotPack,
-  AYT_HISTORY_SOURCE_ROOT: process.env.E2E_PRIVATE_PILOT_SOURCE_ROOT ?? join(process.cwd(), "../../data/meb"),
-} : {};
+const privateDenemeCatalog = process.env.E2E_PRIVATE_DENEME_CATALOG;
+const privatePilotEnv = {
+  ...(privatePilotPack ? { AYT_HISTORY_EXAM_PACK: privatePilotPack } : {}),
+  ...(privateDenemeCatalog ? { AYT_HISTORY_EXAM_CATALOG: privateDenemeCatalog } : {}),
+  ...((privatePilotPack || privateDenemeCatalog)
+    ? { AYT_HISTORY_SOURCE_ROOT: process.env.E2E_PRIVATE_PILOT_SOURCE_ROOT ?? join(process.cwd(), "../../data/meb") }
+    : {}),
+};
 
 export default defineConfig({
   testDir: "./e2e", timeout: 30_000, fullyParallel: false, workers: 1,

@@ -4,7 +4,7 @@ const DESTINATIONS = [
   {
     view: "exam" as const,
     title: "AYT Tarih denemesi",
-    description: "81 soruyu sesle veya tek dokunuşla çöz.",
+    description: "Denemeler, çıkmış sorular ve tarama testlerini sesle çöz.",
     primary: true,
   },
   {

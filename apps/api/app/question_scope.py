@@ -21,7 +21,7 @@ _VISUAL_REFERENCE = re.compile(
 )
 _VISUAL_LOCATIVE = re.compile(
     r"\b(?:haritadaki|tablodaki|çizelgedeki|görseldeki|resimdeki|fotoğraftaki|grafikteki|diyagramdaki|şemadaki|şekildeki)\b"
-    r"|\b(?:haritada|tabloda|çizelgede|görselde|resimde|fotoğrafta|grafikte|diyagramda|şemada)\b"
+    r"|\b(?:haritada|haritasında|tabloda|tablosunda|çizelgede|çizelgesinde|görselde|resimde|fotoğrafta|grafikte|grafiğinde|diyagramda|diyagramında|şemada|şemasında|kavram\s+haritasında)\b"
     r"|\b(?:haritaya|tabloya|çizelgeye|görsele|resme|fotoğrafa|grafiğe|diyagrama|şemaya|şekle)\s+göre\b",
     re.IGNORECASE,
 )

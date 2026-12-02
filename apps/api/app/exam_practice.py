@@ -134,11 +134,11 @@ class AytHistoryQuestion(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     id: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]{3,79}$")
-    authorship: Literal["original", "licensed_local_pilot", "ai_source_reviewed_local_pilot"]
+    authorship: Literal["original", "licensed_local_pilot", "ai_source_reviewed_local_pilot", "sourced_deneme_local_pilot"]
     # An AI review is useful triage, but it is not sufficient evidence for a
     # student-facing answer key.  Keeping this as a literal makes it
     # impossible to accidentally publish an AI-only candidate pack.
-    review_method: Literal["human_pdf_crop_review", "license_bound_pdf_crop_review", "ai_source_consensus_pdf_review"]
+    review_method: Literal["human_pdf_crop_review", "license_bound_pdf_crop_review", "ai_source_consensus_pdf_review", "source_pdf_answer_key_verified"]
     review_artifact_checksum: str = Field(pattern=r"^[0-9a-f]{64}$")
     topic: str = Field(min_length=2, max_length=160)
     outcome: str = Field(min_length=2, max_length=240)
@@ -148,22 +148,41 @@ class AytHistoryQuestion(BaseModel):
     choices: list[str] = Field(min_length=5, max_length=5)
     correct_label: Literal["A", "B", "C", "D", "E"]
     explanation: str = Field(min_length=12, max_length=1200)
-    evidence: list[EvidenceReference] = Field(min_length=1, max_length=3)
+    evidence: list[EvidenceReference] = Field(default_factory=list, max_length=3)
     # AI consensus on a larger set does not establish coverage of the final
     # truncated bundle. An independent, bundle-specific gate is required.
     final_bundle_verified: bool = False
     visual_dependency: Literal[False] = False
     visual_description_reviewed: Literal[False] = False
     status: Literal["approved"] = "approved"
+    source_pdf_name: str | None = Field(default=None, max_length=160)
+    source_pdf_checksum: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    source_page: int | None = Field(default=None, ge=1)
+    source_question_number: int | None = Field(default=None, ge=1)
+    exam_year: int | None = Field(default=None, ge=2018, le=2026)
 
     @model_validator(mode="after")
     def safe_for_audio_exam(self):
-        if self.authorship == "original" and self.review_method != "human_pdf_crop_review":
-            raise ValueError("özgün soru insan PDF kırpımı incelemesiyle onaylanmalı")
-        if self.authorship == "licensed_local_pilot" and self.review_method != "license_bound_pdf_crop_review":
-            raise ValueError("izinli yerel soru lisans-kayıt bağlı PDF incelemesiyle onaylanmalı")
-        if self.authorship == "ai_source_reviewed_local_pilot" and self.review_method != "ai_source_consensus_pdf_review":
-            raise ValueError("AI kaynak-doğrulamalı soru AI kaynak uzlaşması incelemesi taşımalı")
+        if self.authorship == "original":
+            if self.review_method != "human_pdf_crop_review":
+                raise ValueError("özgün soru insan PDF kırpımı incelemesiyle onaylanmalı")
+            if not self.evidence:
+                raise ValueError("özgün soru için en az bir MEB kanıtı gerekli")
+        if self.authorship == "licensed_local_pilot":
+            if self.review_method != "license_bound_pdf_crop_review":
+                raise ValueError("izinli yerel soru lisans-kayıt bağlı PDF incelemesiyle onaylanmalı")
+            if not self.evidence:
+                raise ValueError("izinli yerel soru için en az bir MEB kanıtı gerekli")
+        if self.authorship == "ai_source_reviewed_local_pilot":
+            if self.review_method != "ai_source_consensus_pdf_review":
+                raise ValueError("AI kaynak-doğrulamalı soru AI kaynak uzlaşması incelemesi taşımalı")
+            if not self.evidence:
+                raise ValueError("AI kaynak-doğrulamalı soru için en az bir MEB kanıtı gerekli")
+        if self.authorship == "sourced_deneme_local_pilot":
+            if self.review_method != "source_pdf_answer_key_verified":
+                raise ValueError("deneme/tarama sorusu kaynak PDF cevap anahtarı doğrulaması taşımalı")
+            if not self.evidence and self.final_bundle_verified:
+                raise ValueError("kanıtsız deneme sorusu doğrulanmış kanıt demeti bildiremez")
         if len({item.strip() for item in self.choices}) != 5 or any(not item.strip() for item in self.choices):
             raise ValueError("Beş benzersiz ve boş olmayan şık gerekli")
         if self.question.lstrip().casefold().startswith("kaynağa göre"):
@@ -182,34 +201,44 @@ class AytHistoryExamPack(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
     schema_name: Literal["ayt-history-exam-pack-v1"] = Field(alias="schema")
     pack_id: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]{3,79}$")
-    content_mode: Literal["original_120", "licensed_local_pilot", "ai_source_reviewed_local_pilot"] = "original_120"
+    content_mode: Literal["original_120", "licensed_local_pilot", "ai_source_reviewed_local_pilot", "sourced_deneme_local_pilot"] = "original_120"
     licensed_question_source_checksum: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     license_record_checksum: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    question_source_name: str | None = Field(default=None, max_length=160)
+    answer_key_checksum: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    category_id: str | None = Field(default=None, max_length=80)
+    pack_title: str | None = Field(default=None, max_length=160)
+    pack_subtitle: str | None = Field(default=None, max_length=240)
     student_publication_allowed: Literal[False] = False
-    sources: list[VerifiedMebSource] = Field(min_length=1, max_length=20)
-    questions: list[AytHistoryQuestion] = Field(min_length=1, max_length=147)
+    sources: list[VerifiedMebSource] = Field(default_factory=list, max_length=20)
+    questions: list[AytHistoryQuestion] = Field(min_length=1, max_length=200)
 
     @model_validator(mode="after")
     def exactly_one_frozen_split_per_question(self):
         if len({item.id for item in self.questions}) != len(self.questions):
             raise ValueError("Deneme paketinde benzersiz soru kimlikleri gerekli")
         if self.content_mode == "original_120":
-            if len(self.questions) != 120 or any(item.authorship != "original" for item in self.questions):
+            if not self.sources or len(self.questions) != 120 or any(item.authorship != "original" for item in self.questions):
                 raise ValueError("özgün paket 120 özgün soru içermeli")
             expected = {"development": 72, "retrieval_test": 24, "system_acceptance": 24}
             actual = {name: sum(item.split == name for item in self.questions) for name in expected}
             if actual != expected:
                 raise ValueError("Paket bölümleri 72 geliştirme, 24 retrieval testi ve 24 sistem kabulü olmalı")
         elif self.content_mode == "licensed_local_pilot":
-            if (not self.licensed_question_source_checksum or not self.license_record_checksum
+            if (not self.sources or not self.licensed_question_source_checksum or not self.license_record_checksum
                     or any(item.authorship != "licensed_local_pilot" or item.split != "pilot" for item in self.questions)):
                 raise ValueError("izinli yerel pilot için lisans zinciri ve yalnız pilot soruları gerekli")
-        else:
+        elif self.content_mode == "ai_source_reviewed_local_pilot":
             allowed = {"licensed_local_pilot", "ai_source_reviewed_local_pilot"}
-            if (not self.licensed_question_source_checksum or not self.license_record_checksum
+            if (not self.sources or not self.licensed_question_source_checksum or not self.license_record_checksum
                     or any(item.authorship not in allowed or item.split != "pilot" for item in self.questions)
                     or not any(item.authorship == "ai_source_reviewed_local_pilot" for item in self.questions)):
                 raise ValueError("AI kaynak-doğrulamalı pilot için lisans zinciri, yalnız pilot soruları ve en az bir AI denetimli soru gerekli")
+        else:
+            allowed = {"licensed_local_pilot", "ai_source_reviewed_local_pilot", "sourced_deneme_local_pilot"}
+            if (not self.licensed_question_source_checksum or not self.answer_key_checksum
+                    or any(item.authorship not in allowed or item.split != "pilot" for item in self.questions)):
+                raise ValueError("Kaynaklı deneme paketi için kaynak PDF, cevap anahtarı checksum'ı ve pilot soruları gerekli")
         sources = {item.id: item for item in self.sources}
         if len(sources) != len(self.sources):
             raise ValueError("Kaynak kataloğunda benzersiz kaynak kimlikleri gerekli")
@@ -218,6 +247,54 @@ class AytHistoryExamPack(BaseModel):
                 source = sources.get(evidence.source_id)
                 if source is None or source.kind != evidence.source_kind or source.source_checksum != evidence.source_checksum:
                     raise ValueError("Her kanıt paketin doğrulanmış MEB kaynak kataloğuyla eşleşmeli")
+        return self
+
+
+class DenemeCategory(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]{1,79}$")
+    title: str = Field(min_length=2, max_length=120)
+    description: str = Field(min_length=2, max_length=240)
+
+
+class DenemeCatalogEntry(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    pack_id: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]{3,79}$")
+    category_id: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]{1,79}$")
+    title: str = Field(min_length=2, max_length=160)
+    subtitle: str = Field(min_length=2, max_length=240)
+    relative_path: str = Field(min_length=5, max_length=240)
+    question_count: int = Field(ge=1, le=200)
+    verified_evidence_count: int = Field(ge=0, le=200)
+    pack_checksum: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+    @model_validator(mode="after")
+    def safe_relative_path(self):
+        path = Path(self.relative_path)
+        if path.is_absolute() or ".." in path.parts or path.suffix.lower() != ".json":
+            raise ValueError("Deneme paketi yolu katalog klasörü içinde göreli JSON dosyası olmalı")
+        return self
+
+
+class DenemeCatalog(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    schema_name: Literal["ayt-history-deneme-catalog-v1"] = Field(alias="schema")
+    default_pack_id: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]{3,79}$")
+    categories: list[DenemeCategory] = Field(min_length=1, max_length=20)
+    packs: list[DenemeCatalogEntry] = Field(min_length=1, max_length=300)
+
+    @model_validator(mode="after")
+    def valid_catalog(self):
+        category_ids = {item.id for item in self.categories}
+        if len(category_ids) != len(self.categories):
+            raise ValueError("Katalog kategorileri benzersiz olmalı")
+        pack_ids = {item.pack_id for item in self.packs}
+        if len(pack_ids) != len(self.packs):
+            raise ValueError("Katalog paket kimlikleri benzersiz olmalı")
+        if self.default_pack_id not in pack_ids:
+            raise ValueError("Varsayılan deneme paketi katalogda yer almalı")
+        if any(item.category_id not in category_ids for item in self.packs):
+            raise ValueError("Her paket tanımlı bir kategoriye bağlı olmalı")
         return self
 
 
@@ -250,6 +327,82 @@ def verify_pack_sources(pack: AytHistoryExamPack, source_root: Path) -> None:
                         raise ValueError("Kanıt konumu kaynak PDF sayfası dışında")
 
 
+def _validate_and_extract_pack(pack_path: str, source_root: Path, expected_checksum: str | None = None) -> tuple[AytHistoryExamPack, tuple[dict, ...]]:
+    path = Path(pack_path)
+    raw = path.read_bytes()
+    if expected_checksum is not None and hashlib.sha256(raw).hexdigest() != expected_checksum:
+        raise ValueError("Deneme paketi checksum değeri uyuşmuyor")
+    payload = json.loads(raw.decode("utf-8"))
+    pack = AytHistoryExamPack.model_validate(payload)
+    verify_pack_sources(pack, source_root)
+    tasks = tuple({"id": item.id, "question": item.question, "spoken_question": item.spoken_question,
+                   "choices": item.choices, "correct": "ABCDE".index(item.correct_label),
+                   "explanation": item.explanation, "topic": item.topic,
+                   "evidence": ([evidence.model_dump() for evidence in item.evidence]
+                                if item.authorship != "ai_source_reviewed_local_pilot" or item.final_bundle_verified
+                                else [])}
+                  for item in pack.questions)
+    return pack, tasks
+
+
+@lru_cache(maxsize=64)
+def _cached_catalog_pack(catalog_path: str, pack_id: str, source_root: str) -> tuple[str, str | None, str, tuple[dict, ...]]:
+    catalog_file = Path(catalog_path).resolve()
+    catalog = DenemeCatalog.model_validate_json(catalog_file.read_bytes())
+    entry = next((item for item in catalog.packs if item.pack_id == pack_id), None)
+    if entry is None:
+        raise KeyError(pack_id)
+    pack_file = (catalog_file.parent / entry.relative_path).resolve()
+    if not pack_file.is_relative_to(catalog_file.parent) or not pack_file.is_file():
+        raise ValueError("Katalog paketi dosya yolu geçersiz")
+    pack, tasks = _validate_and_extract_pack(str(pack_file), Path(source_root), entry.pack_checksum)
+    if pack.pack_id != entry.pack_id or len(tasks) != entry.question_count:
+        raise ValueError("Katalog girişi paket içeriğiyle uyuşmuyor")
+    return entry.pack_id, pack.content_mode, entry.title, tasks
+
+
+def _load_catalog(catalog_path: str = "") -> tuple[DenemeCatalog, Path] | None:
+    configured = catalog_path or os.getenv("AYT_HISTORY_EXAM_CATALOG", "").strip()
+    if not configured:
+        return None
+    try:
+        catalog_file = Path(configured).resolve()
+        catalog = DenemeCatalog.model_validate_json(catalog_file.read_bytes())
+        return catalog, catalog_file
+    except (OSError, ValueError) as error:
+        raise HTTPException(503, "AYT Tarih deneme kataloğu geçerli veya hazır değil") from error
+
+
+def resolve_pack_tasks(pack_id: str | None = None) -> tuple[str | None, str | None, str | None, tuple[dict, ...]]:
+    """Resolve tasks for either a catalog pack_id or the legacy single-pack/synthetic runtime."""
+    loaded = _load_catalog()
+    if loaded is not None:
+        catalog, catalog_file = loaded
+        target_id = pack_id or catalog.default_pack_id
+        source_root = os.getenv("AYT_HISTORY_SOURCE_ROOT", "data/meb")
+        try:
+            resolved_id, mode, title, tasks = _cached_catalog_pack(str(catalog_file), target_id, source_root)
+            return resolved_id, mode, title, tasks
+        except KeyError as error:
+            raise HTTPException(404, "Deneme paketi bulunamadı") from error
+        except (OSError, json.JSONDecodeError, ValueError) as error:
+            raise HTTPException(503, "AYT Tarih deneme paketi geçerli veya hazır değil") from error
+
+    tasks = active_tasks()
+    mode = active_pack_mode()
+    if pack_id is not None:
+        configured = os.getenv("AYT_HISTORY_EXAM_PACK", "").strip()
+        active_id = None
+        if configured:
+            try:
+                active_id = AytHistoryExamPack.model_validate_json(Path(configured).read_bytes()).pack_id
+            except (OSError, ValueError):
+                active_id = None
+        if pack_id != active_id:
+            raise HTTPException(404, "Deneme paketi bulunamadı")
+    return None, mode, None, tasks
+
+
 @lru_cache(maxsize=2)
 def active_tasks(pack_path: str = "") -> tuple[dict, ...]:
     """Use the synthetic rehearsal only until a complete reviewed pack is mounted.
@@ -261,18 +414,10 @@ def active_tasks(pack_path: str = "") -> tuple[dict, ...]:
     if not configured:
         return TASKS
     try:
-        payload = json.loads(Path(configured).read_text(encoding="utf-8"))
-        pack = AytHistoryExamPack.model_validate(payload)
-        verify_pack_sources(pack, Path(os.getenv("AYT_HISTORY_SOURCE_ROOT", "data/meb")))
+        _, tasks = _validate_and_extract_pack(configured, Path(os.getenv("AYT_HISTORY_SOURCE_ROOT", "data/meb")))
     except (OSError, json.JSONDecodeError, ValueError) as error:
         raise HTTPException(503, "AYT Tarih deneme paketi geçerli veya hazır değil") from error
-    return tuple({"id": item.id, "question": item.question, "spoken_question": item.spoken_question,
-                  "choices": item.choices, "correct": "ABCDE".index(item.correct_label),
-                  "explanation": item.explanation, "topic": item.topic,
-                  "evidence": ([evidence.model_dump() for evidence in item.evidence]
-                               if item.authorship != "ai_source_reviewed_local_pilot" or item.final_bundle_verified
-                               else [])}
-                 for item in pack.questions)
+    return tasks
 
 
 @lru_cache(maxsize=2)
@@ -314,6 +459,7 @@ class ExamCreate(StrictInput):
     arrangement_confirmed: Literal[True]
     mode: Literal["short", "full"] = "short"
     short_minutes: int = Field(default=5, ge=1, le=60)
+    pack_id: str | None = None
 
 
 class ExamAnswer(StrictInput):
@@ -343,13 +489,67 @@ class ExamStore:
     def bank_checksum(self) -> str:
         return _task_checksum(self.tasks())
 
+    def _tasks_for_pack(self, pack_id: str | None) -> tuple[dict, ...]:
+        if pack_id is None:
+            return self.tasks()
+        _, _, _, tasks = resolve_pack_tasks(pack_id)
+        return tasks
+
+    def pack_file_path(self, pack_id: str | None) -> Path | None:
+        """Return the active pack file path for checksum-bound V5 audio resolution."""
+        if pack_id is not None:
+            loaded = _load_catalog()
+            if loaded is not None:
+                catalog, catalog_file = loaded
+                entry = next((item for item in catalog.packs if item.pack_id == pack_id), None)
+                if entry is not None:
+                    pack_file = (catalog_file.parent / entry.relative_path).resolve()
+                    if pack_file.is_relative_to(catalog_file.parent) and pack_file.is_file():
+                        return pack_file
+        configured = os.getenv("AYT_HISTORY_EXAM_PACK", "").strip()
+        return Path(configured) if configured else None
+
+    def _pack_checksum(self, pack_id: str | None) -> str:
+        if pack_id is None:
+            return self.bank_checksum()
+        return _task_checksum(self._tasks_for_pack(pack_id))
+
     def availability(self) -> dict:
         """Expose package size and mode for the exam start screen, never answer data."""
+        loaded = _load_catalog()
+        if loaded is not None:
+            catalog, _ = loaded
+            resolved_id, mode, title, tasks = resolve_pack_tasks(catalog.default_pack_id)
+            question_count = len(tasks)
+            return {
+                "title": title or "AYT Tarih Denemeleri",
+                "content_mode": mode,
+                "question_count": question_count,
+                "session_question_count": question_count,
+                "catalog_enabled": True,
+                "default_pack_id": resolved_id,
+                "total_pack_count": len(catalog.packs),
+                "total_question_count": sum(item.question_count for item in catalog.packs),
+                "categories": [item.model_dump() for item in catalog.categories],
+                "packs": [
+                    {
+                        "pack_id": item.pack_id,
+                        "category_id": item.category_id,
+                        "title": item.title,
+                        "subtitle": item.subtitle,
+                        "question_count": item.question_count,
+                        "verified_evidence_count": item.verified_evidence_count,
+                    }
+                    for item in catalog.packs
+                ],
+            }
+
         mode = active_pack_mode()
         titles = {
             "original_120": "Özgün AYT Tarih denemesi",
             "licensed_local_pilot": "AYT Tarih yerel pilot paketi",
             "ai_source_reviewed_local_pilot": "AYT Tarih yerel aday paketi",
+            "sourced_deneme_local_pilot": "AYT Tarih deneme paketi",
             None: "Kısa sentetik gezinme provası",
         }
         question_count = len(self.tasks())
@@ -368,24 +568,45 @@ class ExamStore:
         slot = next((item for item in profile.slots if item.id == request.slot_id), None)
         if slot is None:
             raise HTTPException(422, "Bu profile ait oturum seçin")
+        if _load_catalog() is not None or request.pack_id is not None:
+            resolved_pack_id, _, pack_title, tasks = resolve_pack_tasks(request.pack_id)
+            checksum = _task_checksum(tasks)
+        else:
+            resolved_pack_id, pack_title = None, None
+            tasks = self.tasks()
+            checksum = self.bank_checksum()
         minutes = request.short_minutes if request.mode == "short" else slot.base_minutes + slot.extra_minutes
         started = self.now()
-        record = self.records.save(str(uuid4()), "exam", "exam-procedure",
-                                   {"profile": profile.model_dump(), "slot": slot.model_dump(),
-                                    "mode": request.mode, "duration_minutes": minutes,
-                                    "started_at": started, "deadline": started + minutes * 60,
-                                    "bank_checksum": self.bank_checksum(), "state": "active",
-                                    "answers": {}, "flags": {}, "results": None,
-                                    "coach_turns": {}}, 0)
+        payload = {
+            "profile": profile.model_dump(), "slot": slot.model_dump(),
+            "mode": request.mode, "duration_minutes": minutes,
+            "started_at": started, "deadline": started + minutes * 60,
+            "bank_checksum": checksum, "state": "active",
+            "answers": {}, "flags": {}, "results": None,
+            "coach_turns": {},
+        }
+        if resolved_pack_id is not None:
+            payload["pack_id"] = resolved_pack_id
+        if pack_title is not None:
+            payload["pack_title"] = pack_title
+        record = self.records.save(str(uuid4()), "exam", "exam-procedure", payload, 0)
         return self.public(record)
 
     def get(self, exam_id: str):
         record = self.records.get(exam_id)
         if record is None or "bank_checksum" not in record:
             raise HTTPException(404, "Prova bulunamadı")
-        if record["bank_checksum"] != self.bank_checksum() and (
+        pack_id = record.get("pack_id")
+        try:
+            tasks = self._tasks_for_pack(pack_id)
+        except HTTPException as error:
+            if error.status_code == 404:
+                raise HTTPException(409, "Soru bankası değişmiş; yeni prova başlatın") from error
+            raise
+        if record["bank_checksum"] != self._pack_checksum(pack_id) and (
             record["state"] != "finished"
-            or record["bank_checksum"] != legacy_ai_task_checksum(self.tasks())
+            or pack_id is not None
+            or record["bank_checksum"] != legacy_ai_task_checksum(tasks)
         ):
             raise HTTPException(409, "Soru bankası değişmiş; yeni prova başlatın")
         if record["state"] == "active" and self.now() >= record["deadline"]:
@@ -393,9 +614,18 @@ class ExamStore:
         return record
 
     def public(self, record: dict):
-        tasks = self.tasks()
-        pack_mode = active_pack_mode()
+        pack_id = record.get("pack_id")
+        if pack_id is not None:
+            _, pack_mode, pack_title, tasks = resolve_pack_tasks(pack_id)
+        else:
+            tasks = self.tasks()
+            pack_mode = active_pack_mode()
+            pack_title = None
         notice = (
+            f"{pack_title or 'Kaynaklı AYT Tarih denemesi'}: PDF kaynaklarına ve cevap anahtarına bağlı yerel çalışma paketi. "
+            "Doğrulanmış MEB kanıtı bulunan sorularda kaynaklı koçluk açılır; kanıtsız sorularda koçluk güvenli biçimde kapalıdır. "
+            "Aktif sınavda cevap anahtarı ve çözüm gösterilmez."
+            if pack_mode == "sourced_deneme_local_pilot" else
             "81 soruluk yerel AYT Tarih pilotu; bazı soruların kaynak değerlendirmesi yapay zekâ ile yapılmıştır. "
             "Kaynak demeti doğrulanmamış sorularda koçluk açılmaz. Aktif sınavda cevap ve çözüm gösterilmez."
             if pack_mode == "ai_source_reviewed_local_pilot" else
@@ -412,21 +642,23 @@ class ExamStore:
         public_results = None if results is None else []
         for result in results or []:
             task = next((item for item in tasks if item["id"] == result["question_id"]), None)
+            has_evidence = bool(task and task.get("evidence"))
             revealed = bool(result["correct"] or
-                            (task and task.get("evidence") and
+                            (has_evidence and
                              record.get("coach_turns", {}).get(result["question_id"], 0) >= 2))
+            reveal_answer_key_only = (not revealed and pack_mode == "sourced_deneme_local_pilot" and not has_evidence)
             public_results.append({"question_id": result["question_id"],
                                    "answered": result["answered"], "correct": result["correct"],
-                                   "correct_answer": result["correct_answer"] if revealed else None,
+                                   "correct_answer": result["correct_answer"] if (revealed or reveal_answer_key_only) else None,
                                    "explanation": result["explanation"] if revealed else None,
                                    "coach_turns": record.get("coach_turns", {}).get(result["question_id"], 0),
                                    "coach_text": record.get("coach_messages", {}).get(result["question_id"]),
-                                   "source_available": bool(task and task.get("evidence"))})
+                                   "source_available": has_evidence})
         # The incorrect selection is retained only for the post-exam coach.
         # Never include that server-side working state in public exam payloads.
         visible_record = {key: value for key, value in record.items() if key != "coach_selections"}
         return {**visible_record, "results": public_results,
-                "questions": [{"id": task["id"], "question": task.get("spoken_question", task["question"]),
+                "questions": [{"id": task["id"], "question": task["question"],
                                "choices": [{"id": f"option-{i+1}", "text": text} for i, text in enumerate(task["choices"])]}
                               for task in tasks],
                 "server_now": self.now(),
@@ -436,7 +668,7 @@ class ExamStore:
         record = self.get(exam_id)
         if record["state"] != "active":
             raise HTTPException(409, "Prova bitmiş; yanıt değiştirilemez")
-        task = next((item for item in self.tasks() if item["id"] == request.question_id), None)
+        task = next((item for item in self._tasks_for_pack(record.get("pack_id")) if item["id"] == request.question_id), None)
         if task is None:
             raise HTTPException(404, "Soru bulunamadı")
         if request.answer is not None and request.answer not in {f"option-{i+1}" for i in range(len(task["choices"]))}:
@@ -448,7 +680,7 @@ class ExamStore:
     def finish_record(self, record: dict, reason: str):
         results = []
         coach_selections = {}
-        for task in self.tasks():
+        for task in self._tasks_for_pack(record.get("pack_id")):
             answer = record["answers"].get(task["id"])
             expected = f"option-{task['correct']+1}"
             if answer is not None and answer != expected:
@@ -476,7 +708,7 @@ class ExamStore:
             raise HTTPException(409, "Koçluk yalnız deneme tamamlandıktan sonra açılır")
         if request.revision != record["revision"]:
             raise HTTPException(409, "Prova değişmiş; kaydı yeniden yükleyin")
-        task = next((item for item in self.tasks() if item["id"] == question_id), None)
+        task = next((item for item in self._tasks_for_pack(record.get("pack_id")) if item["id"] == question_id), None)
         result = next((item for item in record.get("results") or [] if item["question_id"] == question_id), None)
         if task is None or result is None:
             raise HTTPException(404, "Soru bulunamadı")
@@ -588,7 +820,11 @@ class ExamStore:
                     removed += 1
                 elif record["state"] == "active" and self.now() >= record["deadline"]:
                     # Source revisions may have changed since the session was started.
-                    if record["bank_checksum"] == self.bank_checksum():
+                    try:
+                        current_checksum = self._pack_checksum(record.get("pack_id"))
+                    except HTTPException:
+                        current_checksum = None
+                    if current_checksum and record["bank_checksum"] == current_checksum:
                         self.finish_record(record, "time_expired")
                     else:
                         self.records.save(record["id"], "exam", "exam-procedure",

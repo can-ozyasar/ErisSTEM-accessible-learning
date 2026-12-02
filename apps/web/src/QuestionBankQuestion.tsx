@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { EXPLORE_READ_EVENT } from "./ExploreSpeech";
+import { emitContentPlayback, EXPLORE_READ_EVENT } from "./ExploreSpeech";
 import { fetchAudio } from "./audio_cache";
 import { QuestionTutor, TUTOR_HINT_EVENT } from "./QuestionTutor";
 import { useVoiceCaneScreen } from "./VoiceCane";
@@ -29,6 +29,12 @@ export function QuestionBankQuestion({ question, units, segments, api, onBack, o
   const player = useRef<HTMLAudioElement | null>(null);
   const url = useRef<string | null>(null);
   const serial = useRef(0);
+  const playbackActive = useRef(false);
+  const setPlayback = useCallback((active: boolean) => {
+    if (playbackActive.current === active) return;
+    playbackActive.current = active;
+    emitContentPlayback(active);
+  }, []);
 
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => heading.current?.focus());
@@ -44,15 +50,16 @@ export function QuestionBankQuestion({ question, units, segments, api, onBack, o
     player.current = null;
     if (url.current) URL.revokeObjectURL(url.current);
     url.current = null;
+    setPlayback(false);
     setIsPlaying(false);
     setAudioStatus("");
-  }, []);
+  }, [setPlayback]);
 
   useEffect(() => {
     if (question.status === "approved" && segments.length) {
       void fetchAudio(cacheKey(segments[0].id), audioUrl(segments[0].id), { headers: { "X-Role": "student" } }).catch(() => undefined);
     }
-    return () => { serial.current += 1; player.current?.pause(); if (url.current) URL.revokeObjectURL(url.current); };
+    return () => { serial.current += 1; player.current?.pause(); if (url.current) URL.revokeObjectURL(url.current); setPlayback(false); };
   // One approved question is mounted per component; prefetch its first short segment.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [question.id, question.status]);
@@ -60,6 +67,7 @@ export function QuestionBankQuestion({ question, units, segments, api, onBack, o
   const playSegmentSequence = useCallback(async (items: { id: string }[], labelPrefix: string) => {
     if (!items.length) { setAudioStatus("Okunacak bölüm bulunamadı."); return; }
     stop();
+    setPlayback(true);
     const request = serial.current;
     setAudioStatus("Ses hazırlanıyor.");
     try {
@@ -84,17 +92,20 @@ export function QuestionBankQuestion({ question, units, segments, api, onBack, o
         if (request !== serial.current) return;
         setIsPlaying(false);
       }
+      setPlayback(false);
       setAudioStatus("Okuma tamamlandı.");
     } catch {
       if (request === serial.current) {
+        setPlayback(false);
         setIsPlaying(false);
         setAudioStatus("Yerel ses kullanılamıyor; metin ekran okuyucuya açıktır.");
       }
     }
-  }, [audioUrl, cacheKey, stop]);
+  }, [audioUrl, cacheKey, setPlayback, stop]);
 
   const play = useCallback(async (unitId: string) => {
     stop();
+    setPlayback(true);
     const request = serial.current;
     setAudioStatus("Ses hazırlanıyor.");
     try {
@@ -103,11 +114,12 @@ export function QuestionBankQuestion({ question, units, segments, api, onBack, o
       const nextUrl = URL.createObjectURL(new Blob([data.slice(0)], { type: "audio/wav" }));
       url.current = nextUrl;
       const next = new Audio(nextUrl); player.current = next;
-      next.onended = () => { if (request === serial.current) { setIsPlaying(false); setAudioStatus("Okuma tamamlandı."); } };
+      next.onended = () => { if (request === serial.current) { setPlayback(false); setIsPlaying(false); setAudioStatus("Okuma tamamlandı."); } };
+      next.onerror = () => { if (request === serial.current) { setPlayback(false); setIsPlaying(false); setAudioStatus("Yerel ses kullanılamıyor; metin ekran okuyucuya açıktır."); } };
       await next.play();
       if (request === serial.current) { setIsPlaying(true); setAudioStatus("Seçili bölüm okunuyor."); }
-    } catch { if (request === serial.current) setAudioStatus("Yerel ses kullanılamıyor; metin ekran okuyucuya açıktır."); }
-  }, [audioUrl, cacheKey, stop]);
+    } catch { if (request === serial.current) { setPlayback(false); setAudioStatus("Yerel ses kullanılamıyor; metin ekran okuyucuya açıktır."); } }
+  }, [audioUrl, cacheKey, setPlayback, stop]);
 
   const playQuestion = useCallback(async () => {
     await playSegmentSequence(segments, "Soru okunuyor");
@@ -119,10 +131,10 @@ export function QuestionBankQuestion({ question, units, segments, api, onBack, o
     await playSegmentSequence(choiceSegments, "Şıklar okunuyor");
   }, [playSegmentSequence, question.choices, question.id]);
 
-  const openCoach = useCallback((withHint = false, customPrompt?: string) => {
+  const openCoach = useCallback((withHint = false, customPrompt?: string, speakReply = false) => {
     setHelpOpen(true);
     if (withHint || customPrompt) {
-      window.setTimeout(() => window.dispatchEvent(new CustomEvent(TUTOR_HINT_EVENT, { detail: { questionId: question.id, prompt: customPrompt } })), 0);
+      window.setTimeout(() => window.dispatchEvent(new CustomEvent(TUTOR_HINT_EVENT, { detail: { questionId: question.id, prompt: customPrompt, speakReply } })), 0);
     }
     window.requestAnimationFrame(() => tutorHeading.current?.focus());
   }, [question.id]);
@@ -176,14 +188,14 @@ export function QuestionBankQuestion({ question, units, segments, api, onBack, o
       else if (command.kind === "show_choices") { void playChoices(); }
       else if (command.kind === "read_choice") void play(`${question.id}-choice-${command.label}`);
       else if (command.kind === "select_choice") selectChoiceByLabel(command.label);
-      else if (command.kind === "open_coach") openCoach(false);
-      else if (command.kind === "ask_hint") openCoach(true);
+      else if (command.kind === "open_coach") openCoach(true, undefined, true);
+      else if (command.kind === "ask_hint") openCoach(true, undefined, true);
       else if (command.kind === "stop_audio") stop();
       else if (command.kind === "next_question") { stop(); onNext?.(); }
       else if (command.kind === "previous_question") { stop(); onPrevious?.(); }
       else if (command.kind === "back") { stop(); onBack?.(); }
     },
-    onFreeText: spokenQuestion => openCoach(false, spokenQuestion),
+    onFreeText: spokenQuestion => openCoach(false, spokenQuestion, true),
   });
 
   if (question.status !== "approved") return <p role="status">Bu soru henüz kaynak denetiminden geçmedi.</p>;

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { cachedAudioSource, fetchAudio } from "./audio_cache";
+import { emitContentPlayback } from "./ExploreSpeech";
 
 const API = import.meta.env.VITE_API_URL ?? "/api";
 const MAX_CHUNK = 500;
@@ -26,6 +27,12 @@ export function useLearningSpeech(rate: number) {
   const audio = useRef<HTMLAudioElement | null>(null);
   const url = useRef<string | null>(null);
   const request = useRef<AbortController | null>(null);
+  const playbackActive = useRef(false);
+  const setPlayback = useCallback((active: boolean) => {
+    if (playbackActive.current === active) return;
+    playbackActive.current = active;
+    emitContentPlayback(active);
+  }, []);
   const cancel = useCallback(() => {
     generation.current += 1;
     request.current?.abort();
@@ -34,17 +41,19 @@ export function useLearningSpeech(rate: number) {
     audio.current = null;
     if (url.current) URL.revokeObjectURL(url.current);
     url.current = null;
-  }, []);
+    setPlayback(false);
+  }, [setPlayback]);
   const stop = useCallback(() => { cancel(); setStatus(""); }, [cancel]);
   useEffect(() => () => cancel(), [cancel]);
   const speak = useCallback((value: string) => {
     cancel();
     const parts = chunks(value);
     if (!parts.length) { setStatus("Bu metin güvenli seslendirme sınırını aşıyor. Metni ekran okuyucunuzla inceleyebilirsiniz."); return; }
+    setPlayback(true);
     const current = generation.current;
     const playPart = async (index: number): Promise<void> => {
       if (current !== generation.current || index >= parts.length) {
-        if (current === generation.current) setStatus("Seslendirme tamamlandı.");
+        if (current === generation.current) { setPlayback(false); setStatus("Seslendirme tamamlandı."); }
         return;
       }
       const controller = new AbortController();
@@ -67,23 +76,27 @@ export function useLearningSpeech(rate: number) {
           if (audio.current === nextAudio) audio.current = null;
           void playPart(index + 1);
         };
-        nextAudio.onerror = () => { if (current === generation.current) setStatus("Ses oynatılamadı. Metni ekran okuyucunuzla inceleyebilirsiniz."); };
+        nextAudio.onerror = () => { if (current === generation.current) { setPlayback(false); setStatus("Ses oynatılamadı. Metni ekran okuyucunuzla inceleyebilirsiniz."); } };
+        setPlayback(true);
         setStatus("Yerel Türkçe sesle okunuyor.");
         await nextAudio.play();
       } catch {
-        if (current === generation.current && !controller.signal.aborted)
+        if (current === generation.current && !controller.signal.aborted) {
+          setPlayback(false);
           setStatus("Yerel ses hizmetine erişilemedi. Metni ekran okuyucunuzla inceleyebilirsiniz.");
+        }
       }
     };
     void playPart(0);
-  }, [cancel, rate]);
+  }, [cancel, rate, setPlayback]);
   const speakUnits = useCallback((items: SpeechAsset[]) => {
     cancel();
     if (!items.length) { setStatus("Okunacak ses birimi bulunamadı."); return; }
+    setPlayback(true);
     const current = generation.current;
     const playUnit = (index: number) => {
       if (current !== generation.current) return;
-      if (index >= items.length) { setStatus("Seslendirme tamamlandı."); return; }
+      if (index >= items.length) { setPlayback(false); setStatus("Seslendirme tamamlandı."); return; }
       const item = items[index];
       const controller = new AbortController();
       request.current = controller;
@@ -103,22 +116,25 @@ export function useLearningSpeech(rate: number) {
         nextAudio.onended = () => { release(); playUnit(index + 1); };
         nextAudio.onerror = () => {
           release();
-          if (current === generation.current) setStatus("Ses oynatılamadı. Metni ekran okuyucunuzla inceleyebilirsiniz.");
+          if (current === generation.current) { setPlayback(false); setStatus("Ses oynatılamadı. Metni ekran okuyucunuzla inceleyebilirsiniz."); }
         };
+        setPlayback(true);
         setStatus(source === "fine-tuned-v5" ? "Fine-tune edilmiş Türkçe sesle okunuyor."
           : source === "piper" ? "Yerel Piper Türkçe sesiyle okunuyor."
             : "Yerel Türkçe sesle okunuyor.");
         void nextAudio.play().catch(() => {
           release();
-          if (current === generation.current) setStatus("Ses oynatılamadı. Metni ekran okuyucunuzla inceleyebilirsiniz.");
+          if (current === generation.current) { setPlayback(false); setStatus("Ses oynatılamadı. Metni ekran okuyucunuzla inceleyebilirsiniz."); }
         });
       }).catch(() => {
-        if (current === generation.current && !controller.signal.aborted)
+        if (current === generation.current && !controller.signal.aborted) {
+          setPlayback(false);
           setStatus("Yerel ses hizmetine erişilemedi. Metni ekran okuyucunuzla inceleyebilirsiniz.");
+        }
       });
     };
     playUnit(0);
-  }, [cancel, rate]);
+  }, [cancel, rate, setPlayback]);
   const speakUnit = useCallback((urlPath: string, cacheKey: string) => {
     speakUnits([{ urlPath, cacheKey }]);
   }, [speakUnits]);

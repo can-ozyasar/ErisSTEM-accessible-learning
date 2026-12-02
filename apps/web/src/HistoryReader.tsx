@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { EXPLORE_READ_EVENT } from "./ExploreSpeech";
+import { emitContentPlayback, EXPLORE_READ_EVENT } from "./ExploreSpeech";
 import { fetchAudio } from "./audio_cache";
 import { useVoiceCaneScreen } from "./VoiceCane";
 
@@ -26,6 +26,12 @@ export function HistoryReader({ onBack }: { onBack: () => void }) {
   const audio = useRef<HTMLAudioElement | null>(null);
   const currentUrl = useRef<string | null>(null);
   const selection = useRef(0);
+  const playbackActive = useRef(false);
+  const setPlayback = useCallback((active: boolean) => {
+    if (playbackActive.current === active) return;
+    playbackActive.current = active;
+    emitContentPlayback(active);
+  }, []);
   useEffect(() => {
     void fetch(`${API}/v1/history/book`).then(r => { if (!r.ok) throw Error(); return r.json() as Promise<Book>; })
       .then(setBook).catch(() => setStatus("Tarih kitabı sunucuda bulunamadı."));
@@ -38,7 +44,7 @@ export function HistoryReader({ onBack }: { onBack: () => void }) {
       .catch(() => { if (!controller.signal.aborted) setStatus("Sayfa yüklenemedi."); });
     return () => controller.abort();
   }, [pageNumber]);
-  useEffect(() => () => { selection.current++; audio.current?.pause(); if (currentUrl.current) URL.revokeObjectURL(currentUrl.current); }, []);
+  useEffect(() => () => { selection.current++; audio.current?.pause(); if (currentUrl.current) URL.revokeObjectURL(currentUrl.current); setPlayback(false); }, [setPlayback]);
   const selected = page?.regions.find(region => region.id === selectedId) ?? null;
 
   const clearAudio = useCallback(() => {
@@ -46,7 +52,8 @@ export function HistoryReader({ onBack }: { onBack: () => void }) {
     audio.current?.pause(); audio.current = null;
     if (currentUrl.current) URL.revokeObjectURL(currentUrl.current);
     currentUrl.current = null; setAudioUrl(null);
-  }, []);
+    setPlayback(false);
+  }, [setPlayback]);
 
   const choose = useCallback((region: Region) => {
     clearAudio();
@@ -61,6 +68,7 @@ export function HistoryReader({ onBack }: { onBack: () => void }) {
     audio.current?.pause();
     if (currentUrl.current) URL.revokeObjectURL(currentUrl.current);
     currentUrl.current = null; setAudioUrl(null);
+    setPlayback(true);
     setStatus("Yerel Türkçe ses hazırlanıyor.");
     try {
       const data = await fetchAudio(`history:${pageNumber}:${region.id}:${region.spoken_text}`,
@@ -69,10 +77,11 @@ export function HistoryReader({ onBack }: { onBack: () => void }) {
       if (serial !== selection.current) { URL.revokeObjectURL(url); return; }
       currentUrl.current = url; setAudioUrl(url);
       const player = new Audio(url); audio.current = player;
-      player.onended = () => { if (serial === selection.current) setStatus("Bölüm okundu."); };
+      player.onended = () => { if (serial === selection.current) { setPlayback(false); setStatus("Bölüm okundu."); } };
+      player.onerror = () => { if (serial === selection.current) { setPlayback(false); setStatus("Yerel ses kullanılamadı. Metin ekran okuyucuyla erişilebilir."); } };
       await player.play(); if (serial === selection.current) setStatus("Seçili bölüm okunuyor.");
-    } catch { if (serial === selection.current) setStatus("Yerel ses kullanılamadı. Metin ekran okuyucuyla erişilebilir."); }
-  }, [pageNumber, selected]);
+    } catch { if (serial === selection.current) { setPlayback(false); setStatus("Yerel ses kullanılamadı. Metin ekran okuyucuyla erişilebilir."); } }
+  }, [pageNumber, selected, setPlayback]);
 
   useEffect(() => {
     const readMarkedRegion = (event: Event) => {

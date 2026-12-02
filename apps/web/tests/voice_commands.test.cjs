@@ -9,7 +9,7 @@ const source = fs.readFileSync(path.join(__dirname, "../src/voice_commands.ts"),
 const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
 const context = { exports: {} };
 vm.runInNewContext(compiled, context);
-const { parseVoiceCommand, parseTurkishNumber } = context.exports;
+const { parseVoiceCommand, parseNaturalVoiceCommand, parseTurkishNumber, stripWakeWordsFromTranscript } = context.exports;
 
 test("Turkish page numbers and exact navigation intents", () => {
   assert.equal(parseTurkishNumber("kırk iki"), 42);
@@ -87,4 +87,18 @@ test("100 labeled Turkish text variants meet intent and safe-abstention gates", 
   console.log(`Voice text benchmark: ${correct}/100 intent outcomes; ${falseActions}/20 rejected phrases caused an action.`);
   assert.equal(correct, 100);
   assert.equal(falseActions, 0);
+});
+
+test("natural Turkish assistant intents understand coaching, small talk, wake prefixes and pack selection", () => {
+  assert.deepEqual({ ...stripWakeWordsFromTranscript("Hey Eriş soruyu oku") }, { hadWake: true, remainder: "soruyu oku" });
+  assert.deepEqual({ ...parseNaturalVoiceCommand("koçla çözelim") }, { kind: "open_coach" });
+  assert.deepEqual({ ...parseNaturalVoiceCommand("koç ve çözelim") }, { kind: "open_coach" });
+  assert.deepEqual({ ...parseNaturalVoiceCommand("Hey Eriş koçla çözelim") }, { kind: "open_coach" });
+  assert.deepEqual({ ...parseNaturalVoiceCommand("merhaba") }, { kind: "small_talk", topic: "greeting" });
+  assert.deepEqual({ ...parseNaturalVoiceCommand("doğru cevabı oku") }, { kind: "explain_answer" });
+  assert.deepEqual({ ...parseNaturalVoiceCommand("sonraki yanlış") }, { kind: "next_wrong" });
+  assert.deepEqual({ ...parseNaturalVoiceCommand("sonuçları oku") }, { kind: "read_summary" });
+  assert.deepEqual({ ...parseNaturalVoiceCommand("8. denemeyi seç") }, { kind: "select_pack", query: "8 denemeyi seç", number: 8 });
+  assert.equal(parseNaturalVoiceCommand("cevabı gönder"), null);
+  assert.equal(parseNaturalVoiceCommand("denemeyi bitir ve onayla"), null);
 });

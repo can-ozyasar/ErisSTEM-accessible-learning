@@ -133,7 +133,7 @@ export function QuestionTutor({
     }
   }, [api, questionId, speakLocally, stopLocalSpeech]);
 
-  const ask = useCallback(async (value: string, submitAnswer = false) => {
+  const ask = useCallback(async (value: string, submitAnswer = false, speakReply = false) => {
     if (pending || entries.length >= 12) return;
     setPending(true); setNotice("Tarih koçu yanıt hazırlıyor.");
     const turn = { message: value, session_id: sessionId, selected_choice: selectedChoice || null, submit_answer: submitAnswer };
@@ -143,7 +143,7 @@ export function QuestionTutor({
       setEntries(previous => [...previous, nextEntry]);
       setMessage(""); setNotice("Koç yanıtı hazır.");
       playCue("reply");
-      if (autoSpeak) void playReplyAudio(nextEntry);
+      if (autoSpeak || speakReply) void playReplyAudio(nextEntry);
     };
     const askLocally = async () => {
       const response = await fetch(`${api}/v1/question-bank/student/questions/${questionId}/tutor`, {
@@ -190,12 +190,13 @@ export function QuestionTutor({
 
   useEffect(() => {
     const onHint = (event: Event) => {
-      const detail = (event as CustomEvent<{ questionId?: string; prompt?: string }>).detail;
+      const detail = (event as CustomEvent<{ questionId?: string; prompt?: string; speakReply?: boolean }>).detail;
       if (detail?.questionId === questionId) {
+        const speakAfter = Boolean(detail.speakReply);
         if (detail.prompt) {
-          void askRef.current(detail.prompt);
+          void askRef.current(detail.prompt, false, speakAfter);
         } else if (canAutoHintRef.current) {
-          void askRef.current("Bu soruyu beraber nasıl çözebiliriz?");
+          void askRef.current("Bu soruyu beraber nasıl çözebiliriz?", false, speakAfter);
         }
       }
     };

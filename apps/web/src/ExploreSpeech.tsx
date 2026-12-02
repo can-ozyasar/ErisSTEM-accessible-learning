@@ -12,6 +12,11 @@ export const GUIDE_STOP_EVENT = "eristem:guide-stop";
 /** Signals that a guide phrase has finished, so the microphone never hears it. */
 export const GUIDE_SPEAK_FINISHED_EVENT = "eristem:guide-speak-finished";
 export const EXPLORE_TOGGLE_EVENT = "eristem:explore-toggle";
+export const TTS_PLAYBACK_EVENT = "eristem:tts-playback";
+
+export function emitContentPlayback(active: boolean) {
+  window.dispatchEvent(new CustomEvent(TTS_PLAYBACK_EVENT, { detail: { active, source: "content" } }));
+}
 
 const TARGETS = "button, a, input, select, textarea, summary, [role='button'], [role='link'], [role='radio'], [role='checkbox'], [tabindex='0'], h1, h2, h3, h4, p, li, img, figcaption, label, legend, td, th";
 
@@ -96,6 +101,7 @@ export function ExploreSpeech({ routeKey }: { routeKey: string }) {
   const touchSelected = useRef<HTMLElement | null>(null);
   const enabledRef = useRef(enabled);
   const unlockedRef = useRef(unlocked);
+  const contentActiveRef = useRef(false);
   const preferencesRef = useRef<SpeechPreferences>(readSpeechPreferences());
   const speakRef = useRef<((value: string, force?: boolean) => void) | null>(null);
 
@@ -168,14 +174,18 @@ export function ExploreSpeech({ routeKey }: { routeKey: string }) {
   }, [ensureUnlocked]);
 
   useEffect(() => {
-    const stop = () => {
+    const haltSpeech = (notifyPlayback: boolean) => {
       serial.current++;
       if (timer.current !== null) window.clearTimeout(timer.current);
       timer.current = null;
       controller.current?.abort(); controller.current = null;
       try { source.current?.stop(); } catch { /* already stopped */ }
       source.current = null;
+      if (notifyPlayback && !contentActiveRef.current) {
+        window.dispatchEvent(new CustomEvent(TTS_PLAYBACK_EVENT, { detail: { active: false } }));
+      }
     };
+    const stop = () => haltSpeech(true);
 
     const say = async (value: string, force = false, onFinished?: () => void) => {
       if (!value) return;
@@ -197,11 +207,18 @@ export function ExploreSpeech({ routeKey }: { routeKey: string }) {
         const next = ctx.createBufferSource();
         next.buffer = buffer; next.connect(ctx.destination);
         source.current = next;
-        next.onended = () => { if (token === serial.current) onFinished?.(); };
+        window.dispatchEvent(new CustomEvent(TTS_PLAYBACK_EVENT, { detail: { active: true } }));
+        next.onended = () => {
+          if (token === serial.current) {
+            window.dispatchEvent(new CustomEvent(TTS_PLAYBACK_EVENT, { detail: { active: false } }));
+            onFinished?.();
+          }
+        };
         next.start();
         setStatus(value);
       } catch {
         if (!request.signal.aborted && token === serial.current) {
+          window.dispatchEvent(new CustomEvent(TTS_PLAYBACK_EVENT, { detail: { active: false } }));
           setStatus(value);
           onFinished?.();
         }
@@ -211,7 +228,7 @@ export function ExploreSpeech({ routeKey }: { routeKey: string }) {
     speakRef.current = (value, force = false) => { void say(value, force); };
 
     const announce = (target: HTMLElement | null, delay: number) => {
-      if (!preferencesRef.current.interfaceNavigation || !unlockedRef.current || !enabledRef.current || !target || target === current.current) return;
+      if (contentActiveRef.current || !preferencesRef.current.interfaceNavigation || !unlockedRef.current || !enabledRef.current || !target || target === current.current) return;
       current.current = target;
       if (timer.current !== null) window.clearTimeout(timer.current);
       const value = descriptionOf(target);
@@ -222,10 +239,22 @@ export function ExploreSpeech({ routeKey }: { routeKey: string }) {
     const focus = (event: FocusEvent) => announce(targetOf(event.target), 30);
 
     const announceMessage = (event: Event) => {
+      if (contentActiveRef.current) return;
       const value = (event as CustomEvent<{ text?: string }>).detail?.text;
       if (value && preferencesRef.current.pageAnnouncements && unlockedRef.current && enabledRef.current) {
         current.current = null;
         void say(value);
+      }
+    };
+
+    const onContentPlayback = (event: Event) => {
+      const detail = (event as CustomEvent<{ active?: boolean; source?: string }>).detail;
+      if (detail?.source !== "content") return;
+      const nextActive = Boolean(detail.active);
+      contentActiveRef.current = nextActive;
+      if (nextActive) {
+        current.current = null;
+        haltSpeech(false);
       }
     };
 
@@ -273,6 +302,7 @@ export function ExploreSpeech({ routeKey }: { routeKey: string }) {
     window.addEventListener(EXPLORE_ANNOUNCE_EVENT, announceMessage);
     window.addEventListener(GUIDE_SPEAK_EVENT, guideSpeak);
     window.addEventListener(GUIDE_STOP_EVENT, stop);
+    window.addEventListener(TTS_PLAYBACK_EVENT, onContentPlayback);
     document.addEventListener("touchstart", touch, { passive: true });
     document.addEventListener("touchmove", touch, { passive: true });
     document.addEventListener("pointerout", leave);
@@ -284,6 +314,7 @@ export function ExploreSpeech({ routeKey }: { routeKey: string }) {
       window.removeEventListener(EXPLORE_ANNOUNCE_EVENT, announceMessage);
       window.removeEventListener(GUIDE_SPEAK_EVENT, guideSpeak);
       window.removeEventListener(GUIDE_STOP_EVENT, stop);
+      window.removeEventListener(TTS_PLAYBACK_EVENT, onContentPlayback);
       document.removeEventListener("touchstart", touch);
       document.removeEventListener("touchmove", touch);
       document.removeEventListener("pointerout", leave);
@@ -291,6 +322,7 @@ export function ExploreSpeech({ routeKey }: { routeKey: string }) {
       touchSelected.current?.classList.remove("explore-selected");
       touchSelected.current = null;
       speakRef.current = null;
+      contentActiveRef.current = false;
       stop(); current.current = null;
     };
   }, [ensureUnlocked, routeKey]);

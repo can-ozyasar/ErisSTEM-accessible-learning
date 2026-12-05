@@ -1,0 +1,170 @@
+"""Launch a vLLM OpenAI-compatible server with Automatic Prefix Caching for Colab L4/A100 demos."""
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import shutil
+import subprocess
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+DEFAULT_SPECULATIVE_MODELS: dict[str, str] = {
+    "eagle3": "RedHatAI/Qwen3-14B-speculator.eagle3",
+    "draft_model": "Qwen/Qwen3-0.6B",
+}
+
+
+def build_vllm_cmd(
+    *,
+    model_dir: str,
+    port: int,
+    served_model_name: str = "eristem-history-coach",
+    max_model_len: int = 2048,
+    quantization: str = "auto",
+    speculative_method: str = "none",
+    speculative_model: str = "",
+    num_speculative_tokens: int = 3,
+) -> list[str]:
+    """Build hardware-appropriate vLLM server args with APC and optional EAGLE-3 / draft decoding."""
+    cmd = [
+        sys.executable,
+        "-m",
+        "vllm.entrypoints.openai.api_server",
+        "--model",
+        model_dir,
+        "--served-model-name",
+        served_model_name,
+        "--host",
+        "0.0.0.0",
+        "--port",
+        str(port),
+        "--max-model-len",
+        str(max_model_len),
+        "--enable-prefix-caching",
+        "--gpu-memory-utilization",
+        "0.90",
+    ]
+    resolved_quant = quantization
+    if resolved_quant == "auto":
+        try:
+            import torch
+
+            if torch.cuda.is_available():
+                major, minor = torch.cuda.get_device_capability(0)
+                total_gb = torch.cuda.get_device_properties(0).total_memory / (1024**3)
+                # Ada (L4 sm_89) runs FP8 cleanly for 14B (~14.5 GB) leaving headroom for APC KV cache.
+                if (major > 8 or (major == 8 and minor >= 9)) and total_gb < 35:
+                    resolved_quant = "fp8"
+                elif total_gb < 20:
+                    resolved_quant = "bitsandbytes"
+                else:
+                    resolved_quant = "none"
+        except Exception:
+            resolved_quant = "none"
+
+    if resolved_quant == "fp8":
+        cmd.extend(["--quantization", "fp8", "--kv-cache-dtype", "fp8"])
+    elif resolved_quant not in {"none", "auto"}:
+        cmd.extend(["--quantization", resolved_quant])
+
+    if speculative_method != "none":
+        resolved_spec_model = speculative_model.strip() or DEFAULT_SPECULATIVE_MODELS.get(speculative_method, "")
+        if not resolved_spec_model:
+            raise ValueError(f"Speculative decoding için geçerli model gerekli: {speculative_method}")
+        spec_cfg = {
+            "method": speculative_method,
+            "model": resolved_spec_model,
+            "num_speculative_tokens": int(num_speculative_tokens),
+        }
+        cmd.extend(["--speculative-config", json.dumps(spec_cfg, ensure_ascii=False)])
+    return cmd
+
+
+def _wait_ready(port: int, timeout_s: int = 180) -> None:
+    deadline = time.monotonic() + timeout_s
+    url = f"http://127.0.0.1:{port}/health"
+    while time.monotonic() < deadline:
+        try:
+            with urllib.request.urlopen(url, timeout=2) as resp:
+                if resp.status == 200:
+                    return
+        except Exception:
+            time.sleep(2)
+    raise TimeoutError(f"vLLM {timeout_s} saniyede hazır olmadı")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--model-dir", required=True)
+    parser.add_argument("--served-model-name", default="eristem-history-coach")
+    parser.add_argument("--port", type=int, default=8000)
+    parser.add_argument("--max-model-len", type=int, default=2048)
+    parser.add_argument("--quantization", default="auto", choices=("auto", "none", "fp8", "awq", "bitsandbytes"))
+    parser.add_argument(
+        "--speculative-method",
+        default="none",
+        choices=("none", "eagle3", "draft_model"),
+        help="Optional speculative decoding method for lower TPOT on Colab L4/A100",
+    )
+    parser.add_argument(
+        "--speculative-model",
+        default="",
+        help="Override EAGLE-3 head or small draft model HF ID",
+    )
+    parser.add_argument("--num-speculative-tokens", type=int, default=3)
+    parser.add_argument("--tunnel", action="store_true", help="Expose temporary HTTPS URL via cloudflared")
+    args = parser.parse_args()
+
+    cmd = build_vllm_cmd(
+        model_dir=args.model_dir,
+        port=args.port,
+        served_model_name=args.served_model_name,
+        max_model_len=args.max_model_len,
+        quantization=args.quantization,
+        speculative_method=args.speculative_method,
+        speculative_model=args.speculative_model,
+        num_speculative_tokens=args.num_speculative_tokens,
+    )
+    print("Başlatılıyor:", " ".join(cmd), flush=True)
+    vllm_proc = subprocess.Popen(cmd)
+    tunnel_proc = None
+    try:
+        _wait_ready(args.port)
+        print(f"vLLM hazır: http://127.0.0.1:{args.port}/v1/chat/completions", flush=True)
+        if args.tunnel:
+            cf = shutil.which("cloudflared")
+            if not cf:
+                raise FileNotFoundError("cloudflared ikili dosyası bulunamadı")
+            tunnel_proc = subprocess.Popen(
+                [cf, "tunnel", "--url", f"http://127.0.0.1:{args.port}"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+            )
+            assert tunnel_proc.stdout is not None
+            for line in tunnel_proc.stdout:
+                match = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", line)
+                if match:
+                    public_url = match.group(0)
+                    print(
+                        "\nYerel backend .env için:\n"
+                        f"LOCAL_TUTOR_LLM_URL={public_url}/v1/chat/completions\n"
+                        "LOCAL_TUTOR_LLM_FORMAT=openai\n"
+                        f"LOCAL_TUTOR_LLM_MODEL={args.served_model_name}\n"
+                        "LOCAL_TUTOR_DIALOGUE_V2=1\n",
+                        flush=True,
+                    )
+                    break
+        vllm_proc.wait()
+    finally:
+        if tunnel_proc and tunnel_proc.poll() is None:
+            tunnel_proc.terminate()
+        if vllm_proc.poll() is None:
+            vllm_proc.terminate()
+
+
+if __name__ == "__main__":
+    main()

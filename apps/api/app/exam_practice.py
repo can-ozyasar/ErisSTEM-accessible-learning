@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .learning_operations import LearningOperationsStore, StrictInput
 from .question_scope import visual_dependency_reasons
-from .tutor_coach import CoachContext
+from .tutor_coach import CoachContext, warmup_prefix_cache
 from .tutor_coach import coach as build_coach_reply
 
 VERIFIED_AT = "2026-10-09"
@@ -476,6 +476,12 @@ class ExamCoachTurn(StrictInput):
     external_coach_consent: bool = False
 
 
+class ExamReviewRetry(StrictInput):
+    revision: int = Field(ge=1)
+    choice_id: str
+    reason: str = Field(default="", max_length=1000)
+
+
 class ExamStore:
     def __init__(self, records: LearningOperationsStore):
         self.records = records
@@ -643,7 +649,7 @@ class ExamStore:
         for result in results or []:
             task = next((item for item in tasks if item["id"] == result["question_id"]), None)
             has_evidence = bool(task and task.get("evidence"))
-            revealed = bool(result["correct"] or
+            revealed = bool(result["correct"] or record.get("answer_revealed", {}).get(result["question_id"]) or
                             (has_evidence and
                              record.get("coach_turns", {}).get(result["question_id"], 0) >= 2))
             reveal_answer_key_only = (not revealed and pack_mode == "sourced_deneme_local_pilot" and not has_evidence)
@@ -653,10 +659,14 @@ class ExamStore:
                                    "explanation": result["explanation"] if revealed else None,
                                    "coach_turns": record.get("coach_turns", {}).get(result["question_id"], 0),
                                    "coach_text": record.get("coach_messages", {}).get(result["question_id"]),
-                                   "source_available": has_evidence})
+                                   "source_available": has_evidence,
+                                   "source_opened": bool(record.get("source_opened", {}).get(result["question_id"])),
+                                   "review_attempt": record.get("review_attempts", {}).get(result["question_id"]),
+                                   "answer_visible": revealed or reveal_answer_key_only})
         # The incorrect selection is retained only for the post-exam coach.
         # Never include that server-side working state in public exam payloads.
-        visible_record = {key: value for key, value in record.items() if key != "coach_selections"}
+        private_keys = {"coach_selections", "source_opened", "review_attempts", "answer_revealed"}
+        visible_record = {key: value for key, value in record.items() if key not in private_keys}
         return {**visible_record, "results": public_results,
                 "questions": [{"id": task["id"], "question": task["question"],
                                "choices": [{"id": f"option-{i+1}", "text": text} for i, text in enumerate(task["choices"])]}
@@ -701,6 +711,83 @@ class ExamStore:
             raise HTTPException(409, "Prova değişmiş; kaydı yeniden yükleyin")
         return self.public(self.finish_record(record, "submitted"))
 
+    def _review_item(self, exam_id: str, question_id: str, revision: int):
+        record = self.get(exam_id)
+        if record["state"] != "finished":
+            raise HTTPException(409, "İnceleme yalnız deneme tamamlandıktan sonra açılır")
+        if revision != record["revision"]:
+            raise HTTPException(409, "Prova değişmiş; kaydı yeniden yükleyin")
+        task = next((item for item in self._tasks_for_pack(record.get("pack_id")) if item["id"] == question_id), None)
+        result = next((item for item in record.get("results") or [] if item["question_id"] == question_id), None)
+        if task is None or result is None:
+            raise HTTPException(404, "Soru bulunamadı")
+        return record, task, result
+
+    def source(self, exam_id: str, question_id: str, revision: int) -> dict:
+        record, task, _ = self._review_item(exam_id, question_id, revision)
+        evidence = task.get("evidence") or []
+        if not evidence:
+            raise HTTPException(409, "Bu soru için doğrulanmış kaynak kartı yok")
+        source_titles: dict[str, str] = {}
+        pack_path = self.pack_file_path(record.get("pack_id"))
+        if pack_path is not None:
+            try:
+                pack = AytHistoryExamPack.model_validate_json(pack_path.read_bytes())
+                source_titles = {source.id: source.title for source in pack.sources}
+            except (OSError, ValueError):
+                raise HTTPException(409, "Kaynak paketi değişmiş; inceleme yenilenemedi") from None
+        opened = {**record.get("source_opened", {}), question_id: True}
+        updated = self.records.save(exam_id, "exam", "exam-procedure",
+                                    {**record, "source_opened": opened}, revision)
+        # Warm up vLLM APC KV-cache silently while the student reads/listens to the source card.
+        evidence_text = "\n".join(f"{item.get('role', 'primary')}: {item['quote']}" for item in evidence)
+        warmup_prefix_cache(
+            CoachContext(
+                question_id=question_id,
+                question_text=task["question"],
+                choice_text=None,
+                section_title=task.get("topic", "AYT Tarih"),
+                source_ids=[item["source_id"] for item in evidence],
+                evidence=evidence_text,
+                error_type="genel",
+                source_card_opened=True,
+                choices=tuple(task.get("choices") or ()),
+            )
+        )
+        cards = [{"source_id": item["source_id"],
+                  "source_title": source_titles.get(item["source_id"], item["source_id"]),
+                  "page": item.get("page"),
+                  "quote": item["quote"], "role": item.get("role", "primary")}
+                 for item in evidence]
+        return {"cards": cards, "exam": self.public(updated)}
+
+    def retry(self, exam_id: str, question_id: str, request: ExamReviewRetry) -> dict:
+        record, task, result = self._review_item(exam_id, question_id, request.revision)
+        if result["correct"]:
+            raise HTTPException(409, "Doğru yanıtlanan soruda yeniden deneme gerekmez")
+        if question_id in record.get("review_attempts", {}):
+            raise HTTPException(409, "Bu soru için yeniden deneme zaten kaydedildi")
+        if question_id in record.get("answer_revealed", {}) or record.get("coach_turns", {}).get(question_id, 0) >= 2:
+            raise HTTPException(409, "Çözüm açıldıktan sonra yeniden deneme kaydedilemez")
+        options = {f"option-{i + 1}": choice for i, choice in enumerate(task["choices"])}
+        if request.choice_id not in options:
+            raise HTTPException(422, "Geçerli bir seçenek seçin")
+        attempt = {"choice_id": request.choice_id, "choice_text": options[request.choice_id],
+                   "reason": request.reason.strip(), "correct": request.choice_id == f"option-{task['correct'] + 1}"}
+        updated = self.records.save(exam_id, "exam", "exam-procedure",
+                                    {**record, "review_attempts": {**record.get("review_attempts", {}),
+                                                                    question_id: attempt}}, request.revision)
+        return self.public(updated)
+
+    def reveal(self, exam_id: str, question_id: str, revision: int) -> dict:
+        record, task, _ = self._review_item(exam_id, question_id, revision)
+        if not task.get("evidence"):
+            raise HTTPException(409, "Doğrulanmış kaynak olmadan açıklama açılamaz")
+        updated = self.records.save(exam_id, "exam", "exam-procedure",
+                                    {**record, "answer_revealed": {**record.get("answer_revealed", {}),
+                                                                    question_id: True}}, revision)
+        return self.public(updated)
+
     def coach(self, exam_id: str, question_id: str, request: ExamCoachTurn) -> dict:
         """Post-exam, source-bound deterministic coaching; unavailable during an exam."""
         record = self.get(exam_id)
@@ -729,7 +816,7 @@ class ExamStore:
             raise HTTPException(409, "Koçluk adımları sırayla açılmalı")
         if request.turn == 2 and not request.learner_response.strip():
             raise HTTPException(422, "İkinci ipucundan önce düşünceni yaz veya söyle")
-        selected = record.get("coach_selections", {}).get(question_id)
+        selected = (record.get("review_attempts", {}).get(question_id) or {}).get("choice_id") or record.get("coach_selections", {}).get(question_id)
         choice_ids = [f"option-{i + 1}" for i in range(len(task["choices"]))]
         choice_text = task["choices"][choice_ids.index(selected)] if selected in choice_ids else None
         evidence_by_role: dict[str, str] = {}
@@ -738,6 +825,9 @@ class ExamStore:
             quote = item["quote"].strip()
             evidence_by_role[role] = "\n".join(part for part in (evidence_by_role.get(role), quote) if part)
         evidence_text = "\n".join(f"{role}: {quote}" for role, quote in evidence_by_role.items())
+        learner_response = request.learner_response or (record.get("review_attempts", {}).get(question_id) or {}).get("reason", "")
+        coach_histories = dict(record.get("coach_histories", {}))
+        prior_history = list(coach_histories.get(question_id, []))
         context = CoachContext(
             question_id=question_id,
             question_text=task["question"],
@@ -747,6 +837,10 @@ class ExamStore:
             evidence=evidence_text,
             error_type="genel",
             evidence_by_role=evidence_by_role,
+            source_card_opened=bool(record.get("source_opened", {}).get(question_id)),
+            conversation=prior_history,
+            choices=tuple(task.get("choices") or ()),
+            contrast_evidence=evidence_by_role.get("contrast"),
         )
         reply = build_coach_reply(
             context,
@@ -756,7 +850,7 @@ class ExamStore:
             # ``gerekceli_aciklama`` rather than restarting at question
             # analysis.
             None if request.turn == 1 else "ogrenci_yaniti",
-            request.learner_response,
+            learner_response,
             request.turn == 2,
             None,
             "ABCDE"[task["correct"]] if request.turn == 2 else None,
@@ -766,17 +860,23 @@ class ExamStore:
         provider = "local"
         if request.turn == 1 and request.external_coach_consent:
             from .deepseek_exam_coach import hint
-            generated = hint(context, request.learner_response, task["choices"][task["correct"]])
+            generated = hint(context, learner_response, task["choices"][task["correct"]])
             if generated:
                 text = generated
                 provider = "deepseek"
         coach_selections = dict(record.get("coach_selections", {}))
         if request.turn == 2:
             coach_selections.pop(question_id, None)
+        next_history = [*prior_history]
+        if learner_response.strip():
+            next_history.append({"role": "Öğrenci", "content": learner_response.strip()})
+        next_history.append({"role": "Koç", "content": text})
+        coach_histories[question_id] = next_history[-8:]
         updated = self.records.save(exam_id, "exam", "exam-procedure",
                                     {**record, "coach_turns": {**record.get("coach_turns", {}),
                                                                question_id: request.turn},
                                      "coach_selections": coach_selections,
+                                     "coach_histories": coach_histories,
                                      "coach_messages": {**record.get("coach_messages", {}),
                                                         question_id: text}}, record["revision"])
         return {"reply": {"stage": reply.stage, "turn": request.turn,

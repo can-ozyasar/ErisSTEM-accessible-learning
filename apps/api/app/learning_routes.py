@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from .auth import Role, require_roles
 from .deepseek_exam_coach import is_configured as external_coach_configured
 from .demo_audio import resolve_demo_audio
-from .exam_practice import PROFILES, ExamAnswer, ExamCoachTurn, ExamCreate, ExamStore
+from .exam_practice import PROFILES, ExamAnswer, ExamCoachTurn, ExamCreate, ExamReviewRetry, ExamStore
 from .learning_operations import (
     PILOT_TASKS,
     ExpertReview,
@@ -136,6 +136,18 @@ def learning_router(store: LearningOperationsStore, exams: ExamStore):
     @router.post("/v1/student/exams/sessions/{exam_id}/review/{question_id}/coach")
     def coach(exam_id: str, question_id: str, request: ExamCoachTurn, _: Role = student):
         return exams.coach(exam_id, question_id, request)
+
+    @router.post("/v1/student/exams/sessions/{exam_id}/review/{question_id}/source")
+    def source(exam_id: str, question_id: str, request: RevisionRequest, _: Role = student):
+        return exams.source(exam_id, question_id, request.revision)
+
+    @router.post("/v1/student/exams/sessions/{exam_id}/review/{question_id}/retry")
+    def retry(exam_id: str, question_id: str, request: ExamReviewRetry, _: Role = student):
+        return exams.retry(exam_id, question_id, request)
+
+    @router.post("/v1/student/exams/sessions/{exam_id}/review/{question_id}/reveal")
+    def reveal(exam_id: str, question_id: str, request: RevisionRequest, _: Role = student):
+        return exams.reveal(exam_id, question_id, request.revision)
 
     @router.delete("/v1/student/exams/sessions/{exam_id}", status_code=204)
     def delete_exam(exam_id: str, revision: int, _: Role = student):

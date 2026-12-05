@@ -537,6 +537,70 @@ def test_sourced_wrong_answer_requires_two_sequential_coach_turns(setup, monkeyp
     assert client.get(f"/v1/student/exams/sessions/{started['id']}", headers=headers).json()["results"][0]["correct_answer"] == "Çember"
 
 
+def test_post_exam_source_retry_and_direct_reveal_preserve_original_score(setup, monkeypatch):
+    store, exams, client = setup
+    evidence = [{"source_id": "meb-test-001", "page": 12, "role": "primary",
+                 "quote": "Merkeze eşit uzaklıktaki noktalar çember oluşturur."}]
+    monkeypatch.setattr(exams, "tasks", lambda: ({**TASKS[0], "evidence": evidence}, *TASKS[1:]))
+    headers = {"X-Role": "student"}
+    started = exams.create(ExamCreate(profile_id="yks-reader-2026", slot_id="ayt",
+                                      arrangement_confirmed=True, short_minutes=5))
+    base = f"/v1/student/exams/sessions/{started['id']}/review/e1"
+    for action in ("source", "reveal"):
+        assert client.post(f"{base}/{action}", headers=headers,
+                           json={"revision": started["revision"]}).status_code == 409
+    assert client.post(f"{base}/retry", headers=headers, json={
+        "revision": started["revision"], "choice_id": "option-1"}).status_code == 409
+
+    answered = exams.answer(started["id"], ExamAnswer(
+        revision=started["revision"], question_id="e1", answer="option-2"))
+    finished = exams.finish(started["id"], answered["revision"])
+    first_result = finished["results"][0]
+    assert first_result["correct"] is False and first_result["correct_answer"] is None
+    opened = client.post(f"{base}/source", headers=headers,
+                         json={"revision": finished["revision"]}).json()
+    assert opened["cards"] == [{"source_id": "meb-test-001", "source_title": "meb-test-001", "page": 12, "role": "primary",
+                                "quote": evidence[0]["quote"]}]
+    assert opened["exam"]["results"][0]["source_opened"] is True
+    assert opened["exam"]["results"][0]["correct_answer"] is None
+    retried = client.post(f"{base}/retry", headers=headers, json={
+        "revision": opened["exam"]["revision"], "choice_id": "option-1",
+        "reason": "Eşit uzaklık."}).json()
+    assert retried["results"][0]["review_attempt"]["correct"] is True
+    assert retried["results"][0]["correct"] is False
+    assert retried["results"][0]["correct_answer"] is None
+    assert client.post(f"{base}/retry", headers=headers, json={
+        "revision": retried["revision"], "choice_id": "option-1"}).status_code == 409
+    revealed = client.post(f"{base}/reveal", headers=headers,
+                           json={"revision": retried["revision"]}).json()
+    assert revealed["results"][0]["correct_answer"] == "Çember"
+    assert revealed["results"][0]["explanation"]
+    assert revealed["results"][0]["correct"] is False
+    assert client.get(f"/v1/student/exams/sessions/{started['id']}", headers=headers).json()["results"][0]["answer_visible"] is True
+    assert store.get(started["id"])["results"][0]["correct"] is False
+
+    direct = exams.create(ExamCreate(profile_id="yks-reader-2026", slot_id="ayt",
+                                     arrangement_confirmed=True, short_minutes=5))
+    direct_finished = exams.finish(direct["id"], direct["revision"])
+    direct_reveal = client.post(f"/v1/student/exams/sessions/{direct['id']}/review/e1/reveal",
+                                headers=headers, json={"revision": direct_finished["revision"]}).json()
+    assert direct_reveal["results"][0]["correct_answer"] == "Çember"
+    assert direct_reveal["results"][0]["source_opened"] is False
+
+
+def test_post_exam_source_and_explanation_require_verified_evidence(setup):
+    _, exams, client = setup
+    started = exams.create(ExamCreate(profile_id="yks-reader-2026", slot_id="ayt",
+                                      arrangement_confirmed=True, short_minutes=5))
+    finished = exams.finish(started["id"], started["revision"])
+    base = f"/v1/student/exams/sessions/{started['id']}/review/e1"
+    for action in ("source", "reveal"):
+        response = client.post(f"{base}/{action}", headers={"X-Role": "student"},
+                               json={"revision": finished["revision"]})
+        assert response.status_code == 409
+    assert finished["results"][0]["correct_answer"] is None
+
+
 def json_text(data):
     import json
     return json.dumps(data)

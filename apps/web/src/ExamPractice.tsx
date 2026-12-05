@@ -18,8 +18,9 @@ type Exam = { id: string; revision: number; pack_id?: string; pack_title?: strin
   deadline: number; server_now: number; duration_minutes: number; notice: string;
   questions: { id: string; question: string; choices: { id: string; text: string }[] }[];
   answers: Record<string, string | null>; flags: Record<string, boolean>;
-  results: { question_id: string; answered: boolean; correct: boolean; correct_answer: string | null; explanation: string | null; coach_turns: number; coach_text: string | null; source_available: boolean }[] | null };
+  results: { question_id: string; answered: boolean; correct: boolean; correct_answer: string | null; explanation: string | null; coach_turns: number; coach_text: string | null; source_available: boolean; source_opened: boolean; review_attempt: { choice_id: string; choice_text: string; reason: string; correct: boolean } | null; answer_visible: boolean }[] | null };
 type CoachReply = { stage: string; turn: number; text: string; source_ids: string[]; can_reveal_explanation: boolean; provider?: "local" | "deepseek" };
+type SourceCard = { source_id: string; source_title: string; page: number | null; quote: string; role: string };
 const SESSION_KEY = "eristem:exam-session:v1";
 function readSessionId() { try { return sessionStorage.getItem(SESSION_KEY); } catch { return null; } }
 
@@ -128,6 +129,9 @@ export function ExamPractice({ api, onBack }: { api: string; onBack: () => void 
   const [pendingVoiceAction, setPendingVoiceAction] = useState<"save" | "clear" | "finish" | null>(null);
   const [coachReplies, setCoachReplies] = useState<Record<string, CoachReply>>({});
   const [coachResponse, setCoachResponse] = useState<Record<string, string>>({});
+  const [sourceCards, setSourceCards] = useState<Record<string, SourceCard[]>>({});
+  const [reviewChoices, setReviewChoices] = useState<Record<string, string>>({});
+  const [reviewReasons, setReviewReasons] = useState<Record<string, string>>({});
   const [externalCoachConsent, setExternalCoachConsent] = useState(false);
   const [externalCoachConfigured, setExternalCoachConfigured] = useState(false);
   const [availability, setAvailability] = useState<ExamAvailability | null>(null);
@@ -328,6 +332,48 @@ export function ExamPractice({ api, onBack }: { api: string; onBack: () => void 
         accept(data.exam, Date.now());
         playCue("reply");
         if (speakReply && data.reply.text) speak(data.reply.text);
+      }
+    });
+  }
+
+  async function openSource(questionId: string) {
+    if (!exam || exam.state !== "finished") return;
+    await run(async () => {
+      const response = await fetch(`${api}/v1/student/exams/sessions/${exam.id}/review/${encodeURIComponent(questionId)}/source`, {
+        method: "POST", headers: { "X-Role": "student", "Content-Type": "application/json" },
+        body: JSON.stringify({ revision: exam.revision }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail ?? "Kaynak kartı açılamadı.");
+      if (mounted.current) {
+        setSourceCards(current => ({ ...current, [questionId]: data.cards as SourceCard[] }));
+        setOpenReviewId(questionId);
+        accept(data.exam as Exam, Date.now());
+      }
+    });
+  }
+
+  async function saveReviewAttempt(questionId: string) {
+    if (!exam || exam.state !== "finished" || !reviewChoices[questionId]) return;
+    await run(async () => {
+      const data = await call(`/sessions/${exam.id}/review/${encodeURIComponent(questionId)}/retry`, "POST", {
+        revision: exam.revision, choice_id: reviewChoices[questionId], reason: reviewReasons[questionId] ?? "",
+      });
+      if (data && mounted.current) {
+        setOpenReviewId(questionId);
+        accept(data, Date.now());
+        setStatus("Yeniden denemen kaydedildi. İlk deneme puanın değişmedi.");
+      }
+    });
+  }
+
+  async function revealAnswer(questionId: string) {
+    if (!exam || exam.state !== "finished") return;
+    await run(async () => {
+      const data = await call(`/sessions/${exam.id}/review/${encodeURIComponent(questionId)}/reveal`, "POST", { revision: exam.revision });
+      if (data && mounted.current) {
+        setOpenReviewId(questionId);
+        accept(data, Date.now());
       }
     });
   }
@@ -813,6 +859,7 @@ export function ExamPractice({ api, onBack }: { api: string; onBack: () => void 
         </details>
       </> : <section className="study-card">
         <h2>Sonuçlar</h2>
+        <p>Deneme bitti. Buradaki kaynak, yeniden deneme ve koçluk ilk deneme puanını değiştirmez.</p>
         <div className="exam-results-summary" aria-label="Sonuç özeti">
           <div className="exam-stat-card"><strong>{correctCount}</strong><span>Doğru</span></div>
           <div className="exam-stat-card"><strong>{wrongCount}</strong><span>Yanlış</span></div>
@@ -826,6 +873,8 @@ export function ExamPractice({ api, onBack }: { api: string; onBack: () => void 
         {exam.results?.map((result, i) => {
           if (resultFilter === "missed" && result.correct) return null;
           const coachText = coachReplies[result.question_id]?.text ?? result.coach_text;
+          const reviewQuestion = exam.questions.find(item => item.id === result.question_id);
+          const cards = sourceCards[result.question_id];
           return <details
             className="exam-result-item"
             key={result.question_id}
@@ -840,7 +889,31 @@ export function ExamPractice({ api, onBack }: { api: string; onBack: () => void 
             }}
           >
             <summary>Soru {i + 1}: {result.correct ? "doğru" : result.answered ? "yanlış" : "boş"}</summary>
-            <div className="practice-question question-stem-group">{renderQuestionBody(exam.questions.find(item => item.id === result.question_id)?.question ?? "")}</div>
+            <div className="practice-question question-stem-group">{renderQuestionBody(reviewQuestion?.question ?? "")}</div>
+            <ol className="exam-review-choices">{reviewQuestion?.choices.map(choice => <li key={choice.id}>{choice.text}</li>)}</ol>
+            {result.source_available ? <section className="exam-review-source" aria-label={`Soru ${i + 1} kaynak kartı`}>
+              <h3>Kısa kaynak kartı</h3>
+              <button type="button" className="quiet-button" disabled={busy} onClick={() => void openSource(result.question_id)}>{cards ? "Kaynak kartını yenile" : "Kaynak kartını aç"}</button>
+              {cards?.map((card, cardIndex) => <div className="exam-source-card" key={`${card.source_id}-${cardIndex}`}>
+                <p><strong>Kaynak:</strong> {card.source_title}{card.page != null ? `, s. ${card.page}` : ""}</p>
+                <p>{card.quote}</p>
+                <button type="button" className="quiet-button" onClick={() => speak(`${card.source_title}. ${card.page != null ? `Sayfa ${card.page}. ` : ""}${card.quote}`)}>Kartı dinle</button>
+              </div>)}
+            </section> : <p>Bu soru için doğrulanmış kaynak kartı yok.</p>}
+            {!result.correct && !result.review_attempt && !result.answer_visible && <section className="exam-review-retry" aria-label={`Soru ${i + 1} yeniden deneme`}>
+              <h3>Yeniden dene</h3>
+              <p>İstersen kaynağı okuyup bir seçenek seç. Bu seçim ilk deneme puanını değiştirmez.</p>
+              <label htmlFor={`review-choice-${result.question_id}`}>Yeni seçimin</label>
+              <select id={`review-choice-${result.question_id}`} value={reviewChoices[result.question_id] ?? ""} onChange={event => setReviewChoices(current => ({ ...current, [result.question_id]: event.target.value }))}>
+                <option value="">Seçenek seç</option>
+                {reviewQuestion?.choices.map(choice => <option key={choice.id} value={choice.id}>{choice.text}</option>)}
+              </select>
+              <label htmlFor={`review-reason-${result.question_id}`}>Gerekçen (isteğe bağlı)</label>
+              <textarea id={`review-reason-${result.question_id}`} maxLength={1000} value={reviewReasons[result.question_id] ?? ""} onChange={event => setReviewReasons(current => ({ ...current, [result.question_id]: event.target.value }))} />
+              <button type="button" className="primary-action" disabled={busy || !reviewChoices[result.question_id]} onClick={() => void saveReviewAttempt(result.question_id)}>Yeniden denememi kaydet</button>
+            </section>}
+            {result.review_attempt && <p className="notice" role="status"><strong>Yeniden deneme:</strong> {result.review_attempt.choice_text} — {result.review_attempt.correct ? "doğru" : "yanlış"}. İlk deneme puanın değişmedi.{result.review_attempt.reason ? ` Gerekçen: ${result.review_attempt.reason}` : ""}</p>}
+            {!result.correct && result.source_available && !result.answer_visible && <button type="button" className="quiet-button" disabled={busy} onClick={() => void revealAnswer(result.question_id)}>Doğru yanıtı ve gerekçesini göster</button>}
             {result.correct_answer && <p className="notice"><strong>Doğru yanıt:</strong> {result.correct_answer}{result.explanation ? `. ${result.explanation}` : ""}</p>}
             {!result.correct && (result.source_available ? <section className="exam-result-coach" aria-label={`Soru ${i + 1} kaynaklı koçluk`}>
               {coachText && <>

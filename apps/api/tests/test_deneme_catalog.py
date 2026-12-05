@@ -219,9 +219,15 @@ def test_catalog_availability_and_multi_pack_sessions(tmp_path, monkeypatch):
     }).json()
     r1 = next(r for r in finished["results"] if r["question_id"] == "deneme-01-q01")
     r2 = next(r for r in finished["results"] if r["question_id"] == "deneme-01-q02")
-    # Evidence-backed question withholds correct_answer until 2 coach turns
+    # Evidence-backed question hides the answer until the student requests it.
     assert r1["source_available"] is True
     assert r1["correct_answer"] is None
+    source = client.post(
+        f"/v1/student/exams/sessions/{s_deneme['id']}/review/deneme-01-q01/source",
+        headers=headers, json={"revision": finished["revision"]},
+    ).json()
+    assert source["cards"][0]["source_title"] == "MEB Tarih Test Kitabı"
+    assert source["cards"][0]["page"] == 1
     # Unverified-coaching deneme question reveals PDF answer key option after finish, with coaching closed
     assert r2["source_available"] is False
     assert r2["correct_answer"] == "Birinci şık"
@@ -230,7 +236,7 @@ def test_catalog_availability_and_multi_pack_sessions(tmp_path, monkeypatch):
     coach_unverified = client.post(
         f"/v1/student/exams/sessions/{s_deneme['id']}/review/deneme-01-q02/coach",
         headers=headers,
-        json={"revision": finished["revision"], "turn": 1, "learner_response": ""},
+        json={"revision": source["exam"]["revision"], "turn": 1, "learner_response": ""},
     ).json()
     assert coach_unverified["reply"]["stage"] == "source_unavailable"
     assert coach_unverified["reply"]["retrieval_performed"] is False

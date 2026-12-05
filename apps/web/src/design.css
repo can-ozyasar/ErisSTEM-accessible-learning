@@ -985,6 +985,19 @@ fieldset { border: 2px solid var(--line); border-radius: 14px; }
   border-radius: 14px;
   background: var(--coach-bg);
 }
+.exam-review-choices { padding-left: 1.7rem; line-height: 1.6; }
+.exam-review-choices li { margin: .3rem 0; }
+.exam-review-source, .exam-review-retry {
+  margin-top: .85rem;
+  padding: 1rem;
+  border: 2px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface-alt);
+}
+.exam-review-source h3, .exam-review-retry h3 { margin-top: 0; }
+.exam-source-card { margin-top: .8rem; padding: .8rem; background: var(--paper); border-left: 4px solid var(--accent); }
+.exam-review-retry label { display: block; margin-top: .7rem; font-weight: 700; }
+.exam-review-retry select, .exam-review-retry textarea { display: block; width: 100%; margin: .3rem 0 .7rem; }
 
 /* History reader & Writing space */
 .history-shell { max-width: 1480px; }

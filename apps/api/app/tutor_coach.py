@@ -5,13 +5,23 @@ from __future__ import annotations
 import json
 import os
 import re
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Iterator
 from urllib.error import URLError
 from urllib.request import Request, urlopen
 
 from pydantic import BaseModel, Field
+
+from .tutor_prompting import (
+    build_self_repair_messages,
+    build_tutor_messages,
+    classify_pedagogical_situation,
+    pop_complete_sentences,
+    socra_gate_check,
+)
 
 STAGES = (
     "soru_analizi", "hatirlayani_ortaya_cikar", "kanitla_bag_kur",
@@ -81,9 +91,12 @@ class CoachContext:
     error_type: str
     repeat_attempts: int = 0
     evidence_by_role: dict[str, str] = field(default_factory=dict)
+    source_card_opened: bool = False
     # Kept only within the transient question session.  It is deliberately
     # short and contains no answer key or unreviewed source text.
     conversation: list[dict[str, str]] = field(default_factory=list)
+    choices: tuple[str, ...] | list[str] = ()
+    contrast_evidence: str | None = None
 
 
 def next_stage(previous: str | None, submit_answer: bool) -> str:
@@ -203,7 +216,9 @@ def _prompt(stage: str, context: CoachContext, learner_message: str) -> str:
     """Never include answer label, other options, source coordinates, or answer text."""
     dialogue_v2 = os.getenv("LOCAL_TUTOR_DIALOGUE_V2", "").casefold() in {"1", "true", "yes"}
     rules = (
-        "Öğrencinin mesajına doğal, kısa ve sıcak yanıt ver. Kavram sorusunda önce sade açıkla, sonra küçük bir düşünme adımı ver. "
+        "Öğrencinin kendi sözündeki karışıklığa doğrudan karşılık ver; doğal, kısa ve sıcak konuş. "
+        "Kalıp övgü, soyut yönerge ve ders kitabı dili kullanma. Öğrencinin ne yapacağını açıkça söyle. "
+        "Kavram sorusunda önce günlük Türkçeyle sade açıkla, sonra tek küçük ve cevaplanabilir düşünme adımı ver. "
         "Teşekkür mesajına kısa ve nazik karşılık ver; konuyu yeniden anlatma."
         if dialogue_v2 else "Yalnız Türkçe, sade ve tek soru cümlesi üret."
     )
@@ -217,6 +232,9 @@ def _prompt(stage: str, context: CoachContext, learner_message: str) -> str:
         rules,
         "Doğru cevabı, doğru şıkkı, cevap anahtarını, kesin çözümü veya sayısal cevabı söyleme.",
         "Kaynakta olmayan bilgi ekleme. Kaynak yetersizse bunu soru biçiminde belirt.",
+        ("Öğrenci kaynak kartını açtı; gördüğü kısa alıntıyla birlikte düşünebilirsin."
+         if context.source_card_opened else
+         "Öğrenci kaynak kartını açmadı. Kaynağı gördüğünü varsayma; gerekli bilgiyi kendi cümlenle aktar."),
         f"Aşama: {stage}",
         f"Soru: {context.question_text}",
         f"Öğrencinin seçtiği ifade: {context.choice_text or 'yok'}",
@@ -231,9 +249,11 @@ def _safe_early_question(text: str) -> bool:
     return compact.endswith("?") and compact.count("?") == 1 and not ANSWER_LABEL.search(compact)
 
 
-def _safe_dialogue_reply(text: str) -> bool:
+def _safe_dialogue_reply(text: str, *, has_evidence: bool = True) -> bool:
     compact = re.sub(r"\s+", " ", text).strip()
-    return 2 <= len(compact) <= 600 and compact[-1:] in ".!?" and not ANSWER_LABEL.search(compact)
+    if not (2 <= len(compact) <= 600 and compact[-1:] in ".!?" and not ANSWER_LABEL.search(compact)):
+        return False
+    return socra_gate_check(compact, response_mode="guided_retry", has_evidence=has_evidence).ok
 
 
 def local_llm_serving_accepted() -> bool:
@@ -286,29 +306,287 @@ def _single_question(text: str) -> str:
     return "Sorunun kökünde araman gereken bilgiyi gösteren sözcük hangisi?"
 
 
+def _is_openai_endpoint(endpoint: str) -> bool:
+    fmt = os.getenv("LOCAL_TUTOR_LLM_FORMAT", "").casefold().strip()
+    if fmt == "openai":
+        return True
+    return endpoint.rstrip("/").endswith("/chat/completions")
+
+
+def _openai_headers() -> dict[str, str]:
+    headers = {"Content-Type": "application/json"}
+    api_key = os.getenv("LOCAL_TUTOR_LLM_API_KEY", "").strip()
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    return headers
+
+
+def stream_openai_dialogue_sentences(
+    endpoint: str,
+    messages: list[dict[str, str]],
+    *,
+    model_name: str | None = None,
+    max_tokens: int = 160,
+    temperature: float = 0.25,
+    timeout: int = 12,
+) -> Iterator[tuple[str, int | None]]:
+    """Stream complete Turkish sentences from an OpenAI-compatible vLLM/Ollama endpoint."""
+    started = time.monotonic()
+    first_token_ms: int | None = None
+    payload = {
+        "model": model_name or os.getenv("LOCAL_TUTOR_LLM_MODEL", "eristem-history-coach"),
+        "messages": messages,
+        "max_tokens": max_tokens,
+        "temperature": temperature,
+        "top_p": 0.85,
+        "stream": True,
+        "chat_template_kwargs": {"enable_thinking": False},
+    }
+    req = Request(
+        endpoint,
+        data=json.dumps(payload).encode("utf-8"),
+        headers=_openai_headers(),
+        method="POST",
+    )
+    buf = ""
+    with urlopen(req, timeout=timeout) as resp:  # nosec B310 -- configured endpoint
+        for raw_line in resp:
+            line = raw_line.decode("utf-8", errors="ignore").strip()
+            if not line.startswith("data:"):
+                continue
+            data_str = line[5:].strip()
+            if data_str == "[DONE]":
+                break
+            chunk = json.loads(data_str)
+            delta = (chunk.get("choices") or [{}])[0].get("delta", {}).get("content", "")
+            if not delta:
+                continue
+            if first_token_ms is None:
+                first_token_ms = int((time.monotonic() - started) * 1000)
+            buf += delta
+            sentences, buf = pop_complete_sentences(buf, flush=False)
+            for sent in sentences:
+                yield sent, first_token_ms
+    tail, _ = pop_complete_sentences(buf, flush=True)
+    for sent in tail:
+        yield sent, first_token_ms
+
+
+def _call_openai_once(
+    endpoint: str,
+    messages: list[dict[str, str]],
+    *,
+    model_name: str | None = None,
+    max_tokens: int = 160,
+    temperature: float = 0.25,
+    timeout: int = 12,
+) -> str:
+    payload = {
+        "model": model_name or os.getenv("LOCAL_TUTOR_LLM_MODEL", "eristem-history-coach"),
+        "messages": messages,
+        "max_tokens": max_tokens,
+        "temperature": temperature,
+        "top_p": 0.85,
+        "chat_template_kwargs": {"enable_thinking": False},
+    }
+    req = Request(endpoint, data=json.dumps(payload).encode("utf-8"), headers=_openai_headers(), method="POST")
+    with urlopen(req, timeout=timeout) as response:  # nosec B310 -- configured endpoint
+        decoded = json.loads(response.read().decode("utf-8"))
+    return str(((decoded.get("choices") or [{}])[0].get("message") or {}).get("content", "") or "")
+
+
+def _context_messages(
+    context: CoachContext,
+    learner_message: str,
+    *,
+    pedagogical_move: str | None = None,
+) -> list[dict[str, str]]:
+    """Build exact ChatML history using the zero-skew prompt builder."""
+    history = [
+        {"role": ("user" if t.get("role") == "Öğrenci" else "assistant"), "content": str(t.get("content", ""))}
+        for t in context.conversation[-6:]
+        if t.get("role") in {"Öğrenci", "Koç"} and str(t.get("content", "")).strip()
+    ]
+    return build_tutor_messages(
+        question_text=context.question_text,
+        choices=context.choices,
+        evidence=context.evidence,
+        response_mode="guided_retry",
+        answer_visible=False,
+        source_opened_by_student=context.source_card_opened,
+        history=history,
+        learner_message=learner_message,
+        selected_choice_text=context.choice_text,
+        contrast_evidence=context.contrast_evidence,
+        pedagogical_move=pedagogical_move,
+    )
+
+
+def warmup_prefix_cache(context: CoachContext) -> None:
+    """Best-effort async 1-token prefill so the static question+MEB prefix is hot in vLLM KV-cache."""
+    if os.getenv("LOCAL_TUTOR_LLM_PREWARM", "").casefold() not in {"1", "true", "yes"}:
+        return
+    if not local_llm_serving_accepted():
+        return
+    endpoint = os.getenv("LOCAL_TUTOR_LLM_URL", "").strip()
+    if not endpoint or not _is_openai_endpoint(endpoint):
+        return
+    messages = _context_messages(context, "Hazırım.")
+
+    def _fire() -> None:
+        try:
+            _call_openai_once(endpoint, messages, max_tokens=1, temperature=0.0, timeout=3)
+        except Exception:
+            pass
+
+    threading.Thread(target=_fire, daemon=True).start()
+
+
+def _log_flywheel_event(
+    *,
+    question_id: str,
+    situation: str,
+    rejected_reply: str,
+    repaired_reply: str | None,
+    reasons: tuple[str, ...],
+    repaired_ok: bool,
+) -> None:
+    """Append de-identified guardrail violations/repairs for offline SimPO continuous improvement."""
+    raw_path = os.getenv("LOCAL_TUTOR_FLYWHEEL_LOG", "").strip()
+    if not raw_path:
+        return
+    try:
+        target = Path(raw_path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        entry = {
+            "question_id": question_id,
+            "situation": situation,
+            "reasons": list(reasons),
+            "rejected_reply": rejected_reply,
+            "repaired_reply": repaired_reply,
+            "repaired_ok": repaired_ok,
+            "logged_at_epoch_s": int(time.time()),
+        }
+        with target.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    except OSError:
+        pass
+
+
 def _llm_hint(stage: str, context: CoachContext, learner_message: str) -> tuple[str | None, dict[str, int]]:
     endpoint = os.getenv("LOCAL_TUTOR_LLM_URL", "").strip()
     if not endpoint:
         return None, {"llm": 0, "first_token": 0}
     dialogue_v2 = os.getenv("LOCAL_TUTOR_DIALOGUE_V2", "").casefold() in {"1", "true", "yes"}
-    payload = {"prompt": _prompt(stage, context, learner_message), "max_tokens": 160 if dialogue_v2 else 96,
-               "temperature": 0.2, "response_format": "text"}
+    bridge_enabled = os.getenv("LOCAL_TUTOR_BRIDGE_HINTS", "").casefold() in {"1", "true", "yes"}
+    situation, move_hint = classify_pedagogical_situation(learner_message, choice_text=context.choice_text)
+    max_tokens = 160 if dialogue_v2 else 96
     started = time.monotonic()
+    first_token_ms: int | None = None
+    self_repaired = 0
     try:
-        target = endpoint.rstrip("/") + "/dialogue" if dialogue_v2 and endpoint.rstrip("/").endswith("8082") else endpoint
-        request = Request(target, data=json.dumps(payload).encode("utf-8"),
-                          headers={"Content-Type": "application/json"}, method="POST")
-        with urlopen(request, timeout=8) as response:  # nosec B310 -- local operator configured endpoint
-            decoded = json.loads(response.read().decode("utf-8"))
-        text = decoded.get("text") if isinstance(decoded, dict) else None
-        is_safe = _safe_dialogue_reply(text) if dialogue_v2 else _safe_early_question(text)
+        if _is_openai_endpoint(endpoint):
+            messages = _context_messages(
+                context,
+                learner_message,
+                pedagogical_move=move_hint if bridge_enabled else None,
+            )
+            use_stream = os.getenv("LOCAL_TUTOR_LLM_STREAM", "1").casefold() in {"1", "true", "yes"}
+            if use_stream:
+                parts: list[str] = []
+                for sent, ft in stream_openai_dialogue_sentences(
+                    endpoint, messages, max_tokens=max_tokens, temperature=0.25
+                ):
+                    parts.append(sent)
+                    if first_token_ms is None:
+                        first_token_ms = ft
+                text = " ".join(parts).strip()
+            else:
+                text = _call_openai_once(endpoint, messages, max_tokens=max_tokens, temperature=0.25)
+        else:
+            messages = []
+            payload = {"prompt": _prompt(stage, context, learner_message), "max_tokens": max_tokens,
+                       "temperature": 0.2, "response_format": "text"}
+            target = endpoint.rstrip("/") + "/dialogue" if dialogue_v2 and endpoint.rstrip("/").endswith("8082") else endpoint
+            request = Request(target, data=json.dumps(payload).encode("utf-8"),
+                              headers={"Content-Type": "application/json"}, method="POST")
+            with urlopen(request, timeout=8) as response:  # nosec B310 -- local operator configured endpoint
+                decoded = json.loads(response.read().decode("utf-8"))
+            text = decoded.get("text") if isinstance(decoded, dict) else None
+            first_token_ms = decoded.get("first_token_ms") if isinstance(decoded, dict) else None
+
+        has_evidence = bool(context.source_ids and context.evidence.strip())
+
+        def _passes(candidate: str | None) -> tuple[bool, tuple[str, ...]]:
+            if not isinstance(candidate, str):
+                return False, ("non_string_output",)
+            if dialogue_v2:
+                if not _safe_dialogue_reply(candidate, has_evidence=has_evidence):
+                    gate = socra_gate_check(
+                        candidate,
+                        response_mode="guided_retry",
+                        has_evidence=has_evidence,
+                        check_groundedness=True,
+                        question_text=context.question_text,
+                        choices=context.choices,
+                        evidence_text=context.evidence,
+                    )
+                    return False, gate.reasons or ("answer_label_or_format",)
+                gate = socra_gate_check(
+                    candidate,
+                    response_mode="guided_retry",
+                    has_evidence=has_evidence,
+                    check_groundedness=True,
+                    question_text=context.question_text,
+                    choices=context.choices,
+                    evidence_text=context.evidence,
+                )
+                return gate.ok, gate.reasons
+            return _safe_early_question(candidate), (() if _safe_early_question(candidate) else ("single_question_gate",))
+
+        is_safe, reasons = _passes(text)
+        if not is_safe and _is_openai_endpoint(endpoint) and isinstance(text, str) and text.strip():
+            # 1-step constrained Self-Repair instead of immediately dropping to rigid fallback template.
+            self_repaired = 1
+            repair_msgs = build_self_repair_messages(messages, text, reasons)
+            repaired_text = _call_openai_once(
+                endpoint, repair_msgs, max_tokens=max_tokens, temperature=0.1
+            ).strip()
+            repaired_ok, repaired_reasons = _passes(repaired_text)
+            _log_flywheel_event(
+                question_id=context.question_id,
+                situation=situation,
+                rejected_reply=text,
+                repaired_reply=repaired_text,
+                reasons=reasons,
+                repaired_ok=repaired_ok,
+            )
+            if repaired_ok:
+                text = repaired_text
+                is_safe = True
+            else:
+                text = repaired_text
+                reasons = repaired_reasons
+
         if not isinstance(text, str) or not is_safe:
-            return None, {"llm": int((time.monotonic() - started) * 1000), "first_token": 0}
+            if isinstance(text, str) and text.strip() and not self_repaired:
+                _log_flywheel_event(
+                    question_id=context.question_id,
+                    situation=situation,
+                    rejected_reply=text,
+                    repaired_reply=None,
+                    reasons=reasons,
+                    repaired_ok=False,
+                )
+            return None, {"llm": int((time.monotonic() - started) * 1000), "first_token": first_token_ms or 0, "self_repaired": self_repaired}
         elapsed = int((time.monotonic() - started) * 1000)
-        first_token = decoded.get("first_token_ms") if isinstance(decoded, dict) else None
-        return text.strip()[:600], {"llm": elapsed, "first_token": first_token if isinstance(first_token, int) else 0}
+        return text.strip()[:600], {
+            "llm": elapsed,
+            "first_token": first_token_ms if isinstance(first_token_ms, int) else 0,
+            "self_repaired": self_repaired,
+        }
     except (OSError, URLError, ValueError, json.JSONDecodeError):
-        return None, {"llm": int((time.monotonic() - started) * 1000), "first_token": 0}
+        return None, {"llm": int((time.monotonic() - started) * 1000), "first_token": first_token_ms or 0, "self_repaired": self_repaired}
 
 
 def coach(context: CoachContext, previous_stage: str | None, learner_message: str,
@@ -317,10 +595,16 @@ def coach(context: CoachContext, previous_stage: str | None, learner_message: st
     stage = next_stage(previous_stage, submit_answer)
     signal = learner_signal(learner_message)
     strategy = coaching_strategy(signal, stage, context.repeat_attempts)
+    diagnosed_situation, _ = classify_pedagogical_situation(
+        learner_message,
+        choice_text=context.choice_text,
+        answer_visible=stage == "gerekceli_aciklama",
+    )
+    resolved_error_type = diagnosed_situation if context.error_type == "genel" else context.error_type
     started = time.monotonic()
     if not context.source_ids:
         text = "Bu soru için öğretmen onaylı MEB kanıtı henüz yok. Soru kökünün senden ne istediğini kendi sözlerinle anlatır mısın?"
-        return CoachReply(stage=stage, error_type=context.error_type, learner_signal=signal, strategy=strategy,
+        return CoachReply(stage=stage, error_type=resolved_error_type, learner_signal=signal, strategy=strategy,
                           student_prompt=text, short_spoken_text=_spoken_text(text),
                           abstain_reason="approved_source_unavailable",
                           timings_ms={"total": int((time.monotonic() - started) * 1000)})
@@ -344,7 +628,7 @@ def coach(context: CoachContext, previous_stage: str | None, learner_message: st
     # psychological assessment.
     if stage != "gerekceli_aciklama" and not (model_text and dialogue_v2):
         text = _acknowledge(signal) + _single_question(text)
-    return CoachReply(stage=stage, error_type=context.error_type, learner_signal=signal, strategy=strategy,
+    return CoachReply(stage=stage, error_type=resolved_error_type, learner_signal=signal, strategy=strategy,
                       student_prompt=text, short_spoken_text=_spoken_text(text),
                       source_ids=context.source_ids, can_reveal_explanation=stage == "gerekceli_aciklama",
                       timings_ms={**model_timings, "total": int((time.monotonic() - started) * 1000)})

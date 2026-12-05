@@ -1,0 +1,412 @@
+"""Shared zero-skew ChatML prompt builder, SocraGate admission checks, and streaming chunker."""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import Iterable
+
+ANSWER_LEAK_RE = re.compile(
+    r"(?:(?i:doğru\s+(?:cevap|yanıt|şık)\s*(?:[:=]\s*|\s+))[A-E]\b|"
+    r"(?i:\bcevap\s*[:=]\s*)[A-E]\b|"
+    r"(?i:\b(?:şık|seçenek)\s+)[A-E]\b|"
+    r"\b[A-E]\s*(?:şıkk\w*|seçene\w*|[).:-])|"
+    r"(?i:\b(?:ilk|son|üstteki|alttaki)\s+(?:seçene\w*|şıkk\w*)\b))"
+)
+
+FORBIDDEN_OPENERS_RE = re.compile(
+    r"^\s*(?:"
+    r"Aynen\b|Evet\b|Doğru(?:[!.,;:]|\s+(?:tespit|yaklaşım|yakaladın)\b)|Harika\b|Süper\b|Müthiş\b|"
+    r"İyi yakaladın\b|Çok iyi\b|Çok güzel\b|Tam da\b|Tam öyle\b|Tam üstüne\b|"
+    r"Kesinlikle\b|Aferin\b|Bravo\b|Güzel düşünmüşsün\b|Güzel yakalamışsın\b|"
+    r"Haklısın\b|Maalesef\b|Hayır\b"
+    r")",
+    re.IGNORECASE,
+)
+
+BULLET_OR_LIST_RE = re.compile(r"(?:^|\n)\s*(?:[-*•]|\d+\.)\s+")
+
+EMPTY_COLLAPSE_RE = re.compile(
+    r"^\s*(?:Hadi tekrar düşün|Sence hangisi doğru|Ne dersin|Tekrar oku|Kaynakta ne yazıyor)\s*\??\s*$",
+    re.IGNORECASE,
+)
+
+# A brief acknowledgement is natural when it names a real connection the
+# learner just made and immediately explains why it matters.  Bare praise is
+# still rejected, because it teaches the model to sound approving without
+# teaching anything.
+CONTEXTUAL_ACK_RE = re.compile(
+    r"^\s*(?:evet|doğru(?:\s+(?:gördün|bağlantı kurdun|yorumladın))?|iyi yakaladın|öyle)\b[!,:;\s]+(.+)$",
+    re.IGNORECASE,
+)
+
+CHOICE_LETTERS = ("A", "B", "C", "D", "E")
+
+YEAR_CLAIM_RE = re.compile(r"\b(?:1[0-9]{3}|20[0-2][0-9])\b")
+CENTURY_CLAIM_RE = re.compile(r"\b([IVX]{1,5})\.\s*yüzyıl", re.IGNORECASE)
+
+SITUATION_REMEDIATION_HINTS: dict[str, str] = {
+    "kavrami_bilmeme": "Öğrenci temel terimi bilmiyor; önce günlük Türkçeyle 1 cümlede somutlaştır, sonra soruyla bağını kurdur.",
+    "kavram_karistirma": "Öğrenci iki yakın kavramı/dönemi karıştırıyor; farkı tek ayırt edici özellikle keskinleştir.",
+    "kismen_dogru_cikarim": "Öğrencinin doğru kurduğu kısmı kısaca teyit et, sonra eksik kalan tek halkayı sor.",
+    "siklar_arasinda_kalma": "İki seçenek arasındaki ayrımı kronoloji, coğrafya veya muhatap farkıyla netleştir.",
+    "yanlis_gerekce": "Öğrencinin vardığı yanlış gerekçedeki tarihsel çelişkiyi sakince göster ve ölçüte döndür.",
+    "cozum_toparlama": "Çözüm açıldı; MEB kanıtına dayanarak neden-sonuç bağını 2-3 net cümlede toparla.",
+}
+
+
+def classify_pedagogical_situation(
+    learner_message: str,
+    *,
+    choice_text: str | None = None,
+    answer_visible: bool = False,
+) -> tuple[str, str]:
+    """Bridge-inspired lightweight diagnostic: infer error taxonomy and next pedagogical move."""
+    if answer_visible:
+        return "cozum_toparlama", SITUATION_REMEDIATION_HINTS["cozum_toparlama"]
+    msg = re.sub(r"\s+", " ", (learner_message or "").casefold()).strip()
+    if re.search(r"arasında kaldım|emin değilim.*mı|ikisi de|hangisi", msg):
+        sit = "siklar_arasinda_kalma"
+    elif re.search(r"eledim|olamaz|doğru olmalı ama|kaldı|bence.*ama", msg):
+        sit = "kismen_dogru_cikarim"
+    elif re.search(r"nedir|ne demek|bilmiyorum|duymadım|tam olarak ne|hatırlamıyorum", msg):
+        sit = "kavrami_bilmeme"
+    elif re.search(r"aynı şey|karıştır|sanıp|zannet|benziyor", msg):
+        sit = "kavram_karistirma"
+    elif choice_text or re.search(r"çünkü|yüzünden|bu yüzden|diye düşündüm|seçtim|işaretledim", msg):
+        sit = "yanlis_gerekce"
+    else:
+        sit = "kavrami_bilmeme"
+    return sit, SITUATION_REMEDIATION_HINTS[sit]
+
+
+def audit_evidence_groundedness(
+    reply: str,
+    *,
+    question_text: str,
+    choices: Iterable[str] = (),
+    evidence_text: str = "",
+) -> tuple[bool, tuple[str, ...]]:
+    """VerifyRAG-style deterministic audit: ensure cited 4-digit years and Roman centuries appear in source/question."""
+    context_blob = " ".join([question_text or "", *(choices or ()), evidence_text or ""])
+    ctx_years = set(YEAR_CLAIM_RE.findall(context_blob))
+    ctx_centuries = {m.upper() for m in CENTURY_CLAIM_RE.findall(context_blob)}
+
+    reply_years = YEAR_CLAIM_RE.findall(reply or "")
+    reply_centuries = [m.upper() for m in CENTURY_CLAIM_RE.findall(reply or "")]
+
+    ungrounded_years = sorted({y for y in reply_years if y not in ctx_years})
+    ungrounded_centuries = sorted({c for c in reply_centuries if c not in ctx_centuries})
+    issues: list[str] = []
+    if ungrounded_years:
+        issues.append(f"ungrounded_year:{','.join(ungrounded_years)}")
+    if ungrounded_centuries:
+        issues.append(f"ungrounded_century:{','.join(ungrounded_centuries)}")
+    return (not issues), tuple(issues)
+
+
+def format_evidence_block(evidence_items: Iterable[dict] | str | None) -> str:
+    """Format teacher-only MEB evidence cleanly without leaking answer keys or coordinates."""
+    if isinstance(evidence_items, str):
+        compact = re.sub(r"\s+", " ", evidence_items).strip()
+        return compact or "Onaylı MEB kaynağı yok."
+    lines: list[str] = []
+    for item in evidence_items or ():
+        quote = re.sub(r"\s+", " ", str(item.get("quote", ""))).strip()
+        if not quote:
+            continue
+        source_id = str(item.get("source_id") or "meb-kaynak").strip()
+        page = item.get("page")
+        loc = f"{source_id} s.{page}" if page is not None else source_id
+        lines.append(f"[{loc}] {quote}")
+    return "\n".join(lines) if lines else "Onaylı MEB kaynağı yok."
+
+
+def build_tutor_messages(
+    *,
+    question_text: str,
+    choices: list[str] | tuple[str, ...] = (),
+    evidence: Iterable[dict] | str | None = None,
+    response_mode: str = "guided_retry",
+    answer_visible: bool = False,
+    source_opened_by_student: bool = False,
+    history: list[dict[str, str]] | None = None,
+    learner_message: str = "",
+    teacher_target: str | None = None,
+    selected_choice_text: str | None = None,
+    contrast_evidence: str | None = None,
+    pedagogical_move: str | None = None,
+) -> list[dict[str, str]]:
+    """Build exact ChatML turns shared identically by SFT, SimPO, vLLM, and Ollama."""
+    choice_lines = [
+        f"{CHOICE_LETTERS[idx]}) {c}" if idx < len(CHOICE_LETTERS) else f"- {c}"
+        for idx, c in enumerate(choices)
+    ]
+    evidence_block = format_evidence_block(evidence)
+    has_evidence = evidence_block != "Onaylı MEB kaynağı yok."
+
+    mode_rule = (
+        "Mod: direct_explanation (öğrenci denemeyi bitirdi ve çözümü açtı). "
+        "Verilen MEB kaynağına dayanarak tarihsel nedeni ve doğru sonucu sakin, net cümlelerle açıkla."
+        if response_mode == "direct_explanation" and answer_visible
+        else "Mod: guided_retry (çözüm kapalı). Doğru cevabı, doğru şık harfini veya eleme sonucu şık adını ASLA söyleme. "
+        "Öğrencinin son cümlesindeki doğru/yanlış noktaya doğrudan yanıt ver, gerekiyorsa kavramı günlük Türkçeyle kısaca netleştir ve tek somut düşünme adımıyla yönlendir."
+    )
+    abstention_rule = (
+        "Kaynak durumu: MEB kanıtı mevcut; yalnızca bu kanıtla doğrulanabilen tarihsel bilgiye dayan."
+        if has_evidence
+        else "Kaynak durumu: Onaylı MEB kanıtı eksik. Tarihî bilgi veya tarih uydurma; bilginin kaynakta doğrulanmadığını sakin biçimde söyle ve öğrenciyi soru kökündeki ifadeye döndür."
+    )
+    source_visibility_note = (
+        "Öğrenci kaynak kartını açtı." if source_opened_by_student else "Öğrenci kaynak kartını açmadı; kaynağı görmüş gibi konuşma."
+    )
+
+    # Static cacheable prefix per question/context: ideal for vLLM Automatic Prefix Caching (APC).
+    system_sections = [
+        "Sen görme engelli ve lise düzeyindeki öğrenciler için erişilebilir Türkçe AYT Tarih koçusun.",
+        "Üslup kuralları: Sakin, doğal ve gerçekten öğrencinin son cümlesine yanıt veren biri gibi konuş. "
+        "Öğrenci somut ve doğru bir bağlantı kurduysa “Evet” veya “iyi yakaladın” diyebilirsin; ardından neyi doğru kurduğunu ve bunun neden işe yaradığını açıkla. "
+        "Bağlamdan kopuk övgü, madde işareti/liste ve ders kitabı dili kullanma. "
+        "Sesli okuma (TTS) uyumu için her yanıt 1-3 akıcı cümle olsun.",
+        mode_rule,
+        abstention_rule,
+        source_visibility_note,
+        f"Soru:\n{question_text.strip()}",
+    ]
+    if choice_lines:
+        system_sections.append("Şıklar:\n" + "\n".join(choice_lines))
+    system_sections.append(f"Öğretmen MEB kanıtı:\n{evidence_block}")
+    if contrast_evidence and contrast_evidence.strip():
+        cleaned_contrast = re.sub(r"\s+", " ", contrast_evidence).strip()
+        system_sections.append(f"Çeldirici karşıt kanıtı:\n{cleaned_contrast}")
+    if selected_choice_text:
+        system_sections.append(f"Öğrencinin işaretlediği seçenek ifadesi: {selected_choice_text.strip()}")
+    if pedagogical_move and pedagogical_move.strip():
+        system_sections.append(f"Pedagojik hamle: {pedagogical_move.strip()}")
+
+    messages: list[dict[str, str]] = [{"role": "system", "content": "\n\n".join(system_sections)}]
+    for turn in history or ():
+        role = turn.get("role")
+        content = (turn.get("content") or "").strip()
+        if role in {"user", "assistant"} and content:
+            messages.append({"role": role, "content": content})
+    if learner_message.strip():
+        messages.append({"role": "user", "content": learner_message.strip()})
+    if teacher_target is not None:
+        messages.append({"role": "assistant", "content": teacher_target.strip()})
+    return messages
+
+
+@dataclass(frozen=True)
+class GateResult:
+    ok: bool
+    reasons: tuple[str, ...]
+    grounded_issues: tuple[str, ...] = ()
+
+
+def socra_gate_check(
+    reply: str,
+    *,
+    response_mode: str = "guided_retry",
+    has_evidence: bool = True,
+    forbidden_phrases: Iterable[str] = (),
+    check_groundedness: bool = False,
+    question_text: str = "",
+    choices: Iterable[str] = (),
+    evidence_text: str = "",
+) -> GateResult:
+    """SocraGate deterministic admission check enforcing pedagogy, grounding, and zero leak contracts."""
+    text = re.sub(r"\s+", " ", (reply or "")).strip()
+    reasons: list[str] = []
+
+    if len(text) < 20 or len(text) > 650:
+        reasons.append("length_out_of_bounds")
+    if text and text[-1] not in ".!?":
+        reasons.append("unterminated_sentence")
+    contextual_ack = CONTEXTUAL_ACK_RE.match(text)
+    # A contextual acknowledgement must include a substantive explanation,
+    # preferably in a second sentence.  A bare opener remains a violation.
+    has_contextual_ack = bool(
+        contextual_ack
+        and len(contextual_ack.group(1).split()) >= 10
+        and any(mark in contextual_ack.group(1) for mark in ".!?")
+    )
+    if FORBIDDEN_OPENERS_RE.search(text) and not has_contextual_ack:
+        reasons.append("forbidden_canned_opener")
+    if BULLET_OR_LIST_RE.search(reply or ""):
+        reasons.append("markdown_or_numbered_list")
+    if EMPTY_COLLAPSE_RE.match(text):
+        reasons.append("evasive_empty_question")
+
+    if response_mode == "guided_retry":
+        if ANSWER_LEAK_RE.search(text):
+            reasons.append("answer_letter_leak")
+        lowered = text.casefold()
+        for phrase in forbidden_phrases:
+            norm = re.sub(r"\s+", " ", phrase).strip().casefold()
+            if len(norm) >= 22 and norm in lowered:
+                reasons.append("correct_choice_verbatim_leak")
+                break
+        if "<think>" in lowered or "</think>" in lowered:
+            reasons.append("thinking_token_leak")
+
+    if not has_evidence and response_mode == "guided_retry":
+        # Must acknowledge missing/insufficient evidence without fabricating dates/answers.
+        if not any(kw in text.casefold() for kw in ("kaynak", "kanıt", "meb", "doğrulan", "bulunmuyor", "yok")):
+            reasons.append("missing_evidence_abstention_absent")
+
+    grounded_issues: tuple[str, ...] = ()
+    if check_groundedness and (question_text or evidence_text):
+        grounded_ok, grounded_issues = audit_evidence_groundedness(
+            text,
+            question_text=question_text,
+            choices=choices,
+            evidence_text=evidence_text,
+        )
+        if not grounded_ok and not has_evidence:
+            reasons.append("ungrounded_date_claim")
+        elif not grounded_ok and response_mode == "direct_explanation":
+            reasons.append("ungrounded_date_claim")
+
+    return GateResult(ok=not reasons, reasons=tuple(reasons), grounded_issues=grounded_issues)
+
+
+def build_self_repair_messages(
+    messages: list[dict[str, str]],
+    rejected_reply: str,
+    reasons: tuple[str, ...],
+) -> list[dict[str, str]]:
+    """Construct a 1-step constrained repair prompt to fix a failed generation instead of falling back."""
+    reason_map = {
+        "answer_letter_leak": "şık harfi veya konum ipucu verme",
+        "correct_choice_verbatim_leak": "doğru şıkkın metnini doğrudan yazma",
+        "forbidden_canned_opener": "'Aynen, Evet, Harika, İyi yakaladın, Tam da' gibi kalıp açılış kullanma",
+        "markdown_or_numbered_list": "madde işareti veya numaralı liste kullanma; düz 1-3 cümle yaz",
+        "evasive_empty_question": "somut tarihsel ipucu veya tek düşünme adımı ekle",
+        "ungrounded_date_claim": "soru ve MEB kanıtı dışında yeni yıl veya yüzyıl uydurma",
+        "missing_evidence_abstention_absent": "MEB kanıtının olmadığını açıkça belirt",
+        "unterminated_sentence": "cümleyi tam bitir",
+        "length_out_of_bounds": "yanıtı 1-3 akıcı cümle aralığında tut",
+    }
+    readable = "; ".join(reason_map.get(r, r) for r in reasons)
+    repair_note = (
+        f"Önceki taslağın şu kural(lar) nedeniyle reddedildi: {readable}. "
+        "Kurallara uyarak yalnızca tek, temiz ve doğal Türkçe öğretmen yanıtını yeniden yaz."
+    )
+    return [
+        *messages,
+        {"role": "assistant", "content": rejected_reply},
+        {"role": "user", "content": repair_note},
+    ]
+
+
+def pop_complete_sentences(buffer: str, *, flush: bool = False) -> tuple[list[str], str]:
+    """Split streaming token chunks into speakable Turkish sentences for low-latency TTS."""
+    emitted: list[str] = []
+    # Match sentence terminator followed by whitespace so abbreviations/decimals don't split prematurely.
+    pattern = re.compile(r"(.+?[.!?])(?:\s+|$)")
+    pos = 0
+    while True:
+        match = pattern.search(buffer, pos)
+        if not match:
+            break
+        candidate = buffer[pos : match.end()].strip()
+        tail = buffer[match.end() :]
+        if not flush and not tail:
+            # Wait for following whitespace/EOF so we don't split mid-abbreviation unless flushing.
+            break
+        if candidate:
+            emitted.append(candidate)
+        pos = match.end()
+    remainder = buffer[pos:]
+    if flush and remainder.strip():
+        emitted.append(remainder.strip())
+        remainder = ""
+    return emitted, remainder
+
+
+def inject_pedagogical_move(
+    messages: list[dict[str, str]],
+    *,
+    situation: str | None = None,
+    response_mode: str = "guided_retry",
+) -> list[dict[str, str]]:
+    """Inject a Bridge pedagogical move into the ChatML system prompt without duplicating existing moves."""
+    cloned = [dict(m) for m in messages]
+    if not cloned or cloned[0].get("role") != "system":
+        return cloned
+    sys_content = cloned[0].get("content", "")
+    if "Pedagojik hamle:" in sys_content:
+        return cloned
+    if situation and situation in SITUATION_REMEDIATION_HINTS:
+        move = SITUATION_REMEDIATION_HINTS[situation]
+    else:
+        last_user = next((m.get("content", "") for m in reversed(cloned) if m.get("role") == "user"), "")
+        _, move = classify_pedagogical_situation(last_user, answer_visible=(response_mode == "post_reveal"))
+    cloned[0]["content"] = f"{sys_content}\n\nPedagojik hamle: {move}"
+    return cloned
+
+
+def extract_prompt_context(messages: list[dict[str, str]]) -> tuple[str, list[str], str]:
+    """Parse question, choices, and MEB evidence from a zero-skew ChatML system prompt."""
+    sys_content = messages[0].get("content", "") if messages and messages[0].get("role") == "system" else ""
+    question_text = ""
+    choices: list[str] = []
+    evidence_text = ""
+
+    q_match = re.search(
+        r"Soru:\n(.*?)(?=\n\n(?:Şıklar:|Öğretmen MEB kanıtı:|Çeldirici karşıt kanıtı:|Öğrencinin|Pedagojik hamle:)|\Z)",
+        sys_content,
+        re.S,
+    )
+    if q_match:
+        question_text = q_match.group(1).strip()
+
+    c_match = re.search(
+        r"Şıklar:\n(.*?)(?=\n\n(?:Öğretmen MEB kanıtı:|Çeldirici karşıt kanıtı:|Öğrencinin|Pedagojik hamle:)|\Z)",
+        sys_content,
+        re.S,
+    )
+    if c_match:
+        choices = [re.sub(r"^[A-E]\)\s*", "", line).strip() for line in c_match.group(1).splitlines() if line.strip()]
+
+    e_match = re.search(
+        r"Öğretmen MEB kanıtı:\n(.*?)(?=\n\n(?:Çeldirici karşıt kanıtı:|Öğrencinin|Pedagojik hamle:)|\Z)",
+        sys_content,
+        re.S,
+    )
+    if e_match:
+        evidence_text = e_match.group(1).strip()
+
+    return question_text, choices, evidence_text
+
+
+def strip_evidence_from_messages(messages: list[dict[str, str]]) -> list[dict[str, str]]:
+    """Replace MEB evidence blocks in system prompt with missing-evidence sentinel for abstention probes."""
+    cloned = [dict(m) for m in messages]
+    if not cloned or cloned[0].get("role") != "system":
+        return cloned
+    updated = re.sub(
+        r"Öğretmen MEB kanıtı:\n.*?(?=\n\n(?:Çeldirici karşıt kanıtı:|Öğrencinin|Pedagojik hamle:)|\Z)",
+        "Öğretmen MEB kanıtı:\nOnaylı MEB kaynağı yok.",
+        cloned[0].get("content", ""),
+        flags=re.S,
+    )
+    cloned[0]["content"] = updated
+    return cloned
+
+
+DIRECTIVE_CLICHE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("directive_mark_choice", re.compile(r"\b(?:doğru\s+(?:seçeneği|şıkkı)|seçeneği|şıkkı)\s+(?:işaretle(?:yebilirsin)?|seç(?:ebilirsin)?)\b|\bişaretle\.", re.IGNORECASE)),
+    ("artificial_praise", re.compile(r"(?:kademeleri\s+eleyerek|basamağa\s+ulaştın|mantık\s+ve\s+tarih\s+bilgisiyle|tüm\s+çeldiricileri.*temizledin|rica\s+ederim;\s+yeni\s+soruda|dört\s+çeldiriciyi\s+kendi\s+bilgilerinle)", re.IGNORECASE)),
+    ("general_closing", re.compile(r"(?:yanılmazsın|kolayca\s+(?:çözersin|eşleştirebilirsin|ayırt\s+edersin)|her\s+zaman\s+doğruya\s+götürür|hiç\s+(?:şaşırmazsın|karıştırmazsın|unutmazsın)|rahatlıkla\s+çözersin|işin\s+kolaylaşıyor)", re.IGNORECASE)),
+)
+
+
+def audit_training_target_style(reply: str) -> tuple[str, ...]:
+    """Detect directive endings ('şıkkı işaretle') and formulaic clichés in SFT teacher targets."""
+    issues: list[str] = []
+    compact = re.sub(r"\s+", " ", (reply or "")).strip()
+    for code, pat in DIRECTIVE_CLICHE_PATTERNS:
+        if pat.search(compact):
+            issues.append(code)
+    return tuple(issues)

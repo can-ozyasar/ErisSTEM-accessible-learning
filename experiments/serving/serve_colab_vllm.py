@@ -10,6 +10,7 @@ import sys
 import time
 import urllib.request
 from pathlib import Path
+from typing import Any
 
 DEFAULT_SPECULATIVE_MODELS: dict[str, str] = {
     "eagle3": "RedHatAI/Qwen3-14B-speculator.eagle3",
@@ -83,10 +84,12 @@ def build_vllm_cmd(
     return cmd
 
 
-def _wait_ready(port: int, timeout_s: int = 180) -> None:
+def _wait_ready(port: int, timeout_s: int = 600, proc: subprocess.Popen[Any] | None = None) -> None:
     deadline = time.monotonic() + timeout_s
     url = f"http://127.0.0.1:{port}/health"
     while time.monotonic() < deadline:
+        if proc is not None and proc.poll() is not None:
+            raise RuntimeError(f"vLLM süreci erken sonlandı (çıkış kodu: {proc.returncode})")
         try:
             with urllib.request.urlopen(url, timeout=2) as resp:
                 if resp.status == 200:
@@ -115,6 +118,7 @@ def main() -> None:
         help="Override EAGLE-3 head or small draft model HF ID",
     )
     parser.add_argument("--num-speculative-tokens", type=int, default=3)
+    parser.add_argument("--ready-timeout", type=int, default=600, help="Seconds to wait for vLLM engine readiness")
     parser.add_argument("--tunnel", action="store_true", help="Expose temporary HTTPS URL via cloudflared")
     args = parser.parse_args()
 
@@ -132,7 +136,7 @@ def main() -> None:
     vllm_proc = subprocess.Popen(cmd)
     tunnel_proc = None
     try:
-        _wait_ready(args.port)
+        _wait_ready(args.port, timeout_s=args.ready_timeout, proc=vllm_proc)
         print(f"vLLM hazır: http://127.0.0.1:{args.port}/v1/chat/completions", flush=True)
         if args.tunnel:
             cf = shutil.which("cloudflared")

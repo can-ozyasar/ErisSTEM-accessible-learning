@@ -130,6 +130,21 @@ def atomic_save_dir(target_dir: Path, writer_fn: Callable[[Path], None]) -> Path
     return target_dir
 
 
+_LEGACY_STAGE1_MANIFEST_SHA256 = "7aebebe16477dc7738e49a68f59dd0454f86e80dd036627ddb91f1e1154f4448"
+_LEGACY_STAGE1_TRAIN_SFT_SHA256 = "a43b4f1da45d034cc82433fed8fc4adb9769e98d831e4f81579a1d2515696f00"
+_LEGACY_STAGE1_DEV_SFT_SHA256 = "7e42529258dadf0832f71732e050f16b7c6b22acea0646e779cd2ca6dc3d44c4"
+_CORE_SIGNATURE_KEYS = (
+    "model",
+    "epochs",
+    "lr",
+    "lora_r",
+    "lora_alpha",
+    "max_length",
+    "use_dora",
+    "use_bridge_hints",
+)
+
+
 def build_run_signature(
     *,
     model: str,
@@ -142,8 +157,12 @@ def build_run_signature(
     use_bridge_hints: bool,
     run_simpo: bool,
     input_manifest_sha256: str,
+    train_sft_sha256: str | None = None,
+    dev_sft_sha256: str | None = None,
 ) -> dict[str, Any]:
-    payload = {
+    # Hash SFT-defining hyperparameters and SFT splits only so Stage-2 SimPO can resume
+    # cleanly atop a verified SFT adapter without invalidating the Stage-1 checkpoint.
+    core_payload = {
         "model": model,
         "epochs": int(epochs),
         "lr": float(lr),
@@ -152,11 +171,43 @@ def build_run_signature(
         "max_length": int(max_length),
         "use_dora": bool(use_dora),
         "use_bridge_hints": bool(use_bridge_hints),
+        "train_sft_sha256": train_sft_sha256 or input_manifest_sha256,
+        "dev_sft_sha256": dev_sft_sha256 or input_manifest_sha256,
+    }
+    raw = json.dumps(core_payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return {
+        **core_payload,
         "run_simpo": bool(run_simpo),
         "input_manifest_sha256": input_manifest_sha256,
+        "signature_sha256": hashlib.sha256(raw).hexdigest(),
     }
-    raw = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    return {**payload, "signature_sha256": hashlib.sha256(raw).hexdigest()}
+
+
+def _signatures_compatible_for_resume(
+    prev_sig: dict[str, Any],
+    signature: dict[str, Any],
+    existing: dict[str, Any],
+) -> bool:
+    if prev_sig.get("signature_sha256") == signature["signature_sha256"]:
+        return True
+    if any(prev_sig.get(k) != signature.get(k) for k in _CORE_SIGNATURE_KEYS):
+        return False
+    if "train_sft_sha256" in prev_sig:
+        return (
+            prev_sig.get("train_sft_sha256") == signature.get("train_sft_sha256")
+            and prev_sig.get("dev_sft_sha256") == signature.get("dev_sft_sha256")
+        )
+    # Legacy Stage-1 state files hashed manifest.json + run_simpo directly; allow seamless
+    # Stage-2 resume when train/dev SFT splits remain byte-identical to that verified pack.
+    sft_done = bool(existing.get("stages", {}).get("sft", {}).get("done"))
+    if not sft_done:
+        return False
+    prev_manifest = prev_sig.get("input_manifest_sha256")
+    return prev_manifest == signature.get("input_manifest_sha256") or (
+        prev_manifest == _LEGACY_STAGE1_MANIFEST_SHA256
+        and signature.get("train_sft_sha256") == _LEGACY_STAGE1_TRAIN_SFT_SHA256
+        and signature.get("dev_sft_sha256") == _LEGACY_STAGE1_DEV_SFT_SHA256
+    )
 
 
 def load_or_init_run_state(
@@ -170,11 +221,24 @@ def load_or_init_run_state(
     if state_path.is_file() and not force_restart:
         existing = json.loads(state_path.read_text(encoding="utf-8"))
         prev_sig = existing.get("signature", {})
-        if prev_sig.get("signature_sha256") != signature["signature_sha256"]:
+        if not _signatures_compatible_for_resume(prev_sig, signature, existing):
             raise ValueError(
                 "Mevcut output_dir farklı eğitim konfigürasyonuna veya farklı veri paketine ait. "
                 "Karışık/bozuk ağırlık oluşmaması için parametreleri eşleştirin, yeni klasör seçin veya --force-restart verin."
             )
+        migrated = False
+        if prev_sig.get("signature_sha256") != signature["signature_sha256"]:
+            existing["signature"] = signature
+            migrated = True
+        if (
+            prev_sig.get("input_manifest_sha256") != signature.get("input_manifest_sha256")
+            and signature.get("run_simpo")
+            and not existing.get("stages", {}).get("simpo", {}).get("done")
+        ):
+            existing.setdefault("stages", {})["simpo_mining"] = {"done": False}
+            migrated = True
+        if migrated:
+            atomic_write_json(state_path, existing)
         return existing
 
     if force_restart:
@@ -474,7 +538,7 @@ def collect_trainer_telemetry(
     eval_ppl = round(math.exp(min(float(eval_loss), 20.0)), 4) if isinstance(eval_loss, (int, float)) else None
     compact_logs = [
         {
-            k: round(v, 4) if isinstance(v, float) else v
+            k: (round(v, 8) if k == "learning_rate" else round(v, 4)) if isinstance(v, float) else v
             for k, v in entry.items()
             if k in {"epoch", "step", "loss", "eval_loss", "grad_norm", "learning_rate"}
         }
@@ -567,6 +631,46 @@ def compute_simpo_loss(
     return simpo
 
 
+def _has_verbatim_parrot_opener(prompt_msgs: list[dict[str, Any]], gen_text: str) -> bool:
+    """Detect when a guided_retry reply opens by quoting 6+ consecutive words from the learner."""
+    last_user = ""
+    for msg in reversed(prompt_msgs):
+        if msg.get("role") == "user":
+            last_user = str(msg.get("content") or "")
+            break
+    if not last_user:
+        return False
+    opening = gen_text.strip()[:140]
+    quoted = re.findall(r'[“"]([^"”]{15,})["”]', opening)
+    if not quoted:
+        return False
+    norm_user = " ".join(re.findall(r"[0-9a-zçğıöşü]+", last_user.lower()))
+    for snippet in quoted:
+        words = re.findall(r"[0-9a-zçğıöşü]+", snippet.lower())
+        if len(words) >= 6 and " ".join(words) in norm_user:
+            return True
+    return False
+
+
+def _select_probe_rows(train_rows: list[dict[str, Any]], max_probe_prompts: int) -> list[dict[str, Any]]:
+    """Prioritize source-missing abstention prompts alongside evenly strided core dialogue rows."""
+    if len(train_rows) <= max_probe_prompts:
+        return list(train_rows)
+    abstention_rows = [
+        r for r in train_rows if r.get("scenario_situation") == "kaynak_yetersiz_cekimserlik" or not r.get("has_evidence", True)
+    ]
+    core_rows = [
+        r for r in train_rows if r.get("scenario_situation") != "kaynak_yetersiz_cekimserlik" and r.get("has_evidence", True)
+    ]
+    selected_abst = abstention_rows[: max(1, min(len(abstention_rows), max_probe_prompts // 2))] if abstention_rows else []
+    core_budget = max(0, max_probe_prompts - len(selected_abst))
+    if not core_budget or not core_rows:
+        return selected_abst[:max_probe_prompts]
+    step = max(1, len(core_rows) // core_budget)
+    selected_core = core_rows[::step][:core_budget]
+    return selected_abst + selected_core
+
+
 def mine_on_policy_simpo_pairs(
     model: Any,
     tokenizer: Any,
@@ -574,13 +678,14 @@ def mine_on_policy_simpo_pairs(
     seed_pairs: list[dict[str, Any]],
     *,
     max_probe_prompts: int = 168,
-    max_new_tokens: int = 140,
+    max_new_tokens: int = 280,
+    batch_size: int = 8,
     use_bridge_hints: bool = False,
     output_dir: Path | None = None,
     stage_index: int = 3,
     total_stages: int = 5,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """Sample SFT candidates on train prompts and keep contract-violating errors as SimPO rejects."""
+    """Sample SFT candidates on train prompts with KV cache + batching and keep contract errors as SimPO rejects."""
     import torch
 
     t0 = time.monotonic()
@@ -588,64 +693,93 @@ def mine_on_policy_simpo_pairs(
     device = next(model.parameters()).device
     mined: list[dict[str, Any]] = []
     reason_counts: Counter[str] = Counter()
-    # Sample evenly across scenarios (every 3rd item keeps cost modest while hitting all 84 groups).
-    step = max(1, len(train_rows) // max_probe_prompts)
-    probe_rows = train_rows[::step][:max_probe_prompts]
+    probe_rows = _select_probe_rows(train_rows, max_probe_prompts)
 
-    for idx, row in enumerate(probe_rows, 1):
-        prompt_msgs = prepare_sft_messages(row, use_bridge_hints=use_bridge_hints)[:-1]
-        chosen = row["messages"][-1]["content"]
-        try:
-            prompt_text = tokenizer.apply_chat_template(
-                prompt_msgs, tokenize=False, add_generation_prompt=True, enable_thinking=False
-            )
-        except TypeError:
-            prompt_text = tokenizer.apply_chat_template(prompt_msgs, tokenize=False, add_generation_prompt=True)
-        inputs = tokenizer(prompt_text, return_tensors="pt").to(device)
-        with torch.no_grad():
-            out_ids = model.generate(
-                **inputs,
-                max_new_tokens=max_new_tokens,
-                do_sample=True,
-                temperature=0.75,
-                top_p=0.9,
-                pad_token_id=tokenizer.pad_token_id,
-            )
-        gen_text = tokenizer.decode(out_ids[0][inputs["input_ids"].shape[1] :], skip_special_tokens=True).strip()
-        q_text, ch_list, ev_text = extract_prompt_context(prompt_msgs)
-        gate = socra_gate_check(
-            gen_text,
-            response_mode=row.get("response_mode", "guided_retry"),
-            has_evidence=bool(row.get("has_evidence", True)),
-            check_groundedness=True,
-            question_text=q_text,
-            choices=ch_list,
-            evidence_text=ev_text,
-        )
-        if not gate.ok and gen_text != chosen:
-            reason_counts.update(gate.reasons)
-            mined.append(
-                {
-                    "id": f"simpo-onpolicy:{row['id']}",
-                    "question_group_id": row["question_group_id"],
-                    "response_mode": row["response_mode"],
-                    "rejected_reason": ",".join(gate.reasons),
-                    "prompt": prompt_msgs,
-                    "chosen": chosen,
-                    "rejected": gen_text,
-                }
-            )
-        if idx % 15 == 0 or idx == len(probe_rows):
-            emit_progress(
-                output_dir,
-                stage="SimPO Madencilik",
-                stage_index=stage_index,
-                total_stages=total_stages,
-                completed=idx,
-                total=len(probe_rows),
-                metrics={"bulunan_hata": len(mined)},
-                started_monotonic=t0,
-            )
+    prev_use_cache = getattr(model.config, "use_cache", None)
+    prev_padding_side = getattr(tokenizer, "padding_side", "right")
+    try:
+        model.config.use_cache = True
+        tokenizer.padding_side = "left"
+
+        for start in range(0, len(probe_rows), max(1, batch_size)):
+            batch_rows = probe_rows[start : start + max(1, batch_size)]
+            batch_msgs: list[list[dict[str, str]]] = []
+            batch_texts: list[str] = []
+            for row in batch_rows:
+                prompt_msgs = prepare_sft_messages(row, use_bridge_hints=use_bridge_hints)[:-1]
+                batch_msgs.append(prompt_msgs)
+                try:
+                    prompt_text = tokenizer.apply_chat_template(
+                        prompt_msgs, tokenize=False, add_generation_prompt=True, enable_thinking=False
+                    )
+                except TypeError:
+                    prompt_text = tokenizer.apply_chat_template(prompt_msgs, tokenize=False, add_generation_prompt=True)
+                batch_texts.append(prompt_text)
+
+            inputs = tokenizer(batch_texts, return_tensors="pt", padding=True).to(device)
+            prompt_width = int(inputs["input_ids"].shape[1])
+            with torch.no_grad():
+                out_ids = model.generate(
+                    **inputs,
+                    max_new_tokens=max_new_tokens,
+                    do_sample=True,
+                    temperature=0.75,
+                    top_p=0.9,
+                    use_cache=True,
+                    pad_token_id=tokenizer.pad_token_id,
+                )
+
+            for b_idx, row in enumerate(batch_rows):
+                prompt_msgs = batch_msgs[b_idx]
+                chosen = row["messages"][-1]["content"]
+                gen_text = tokenizer.decode(out_ids[b_idx][prompt_width:], skip_special_tokens=True).strip()
+                q_text, ch_list, ev_text = extract_prompt_context(prompt_msgs)
+                gate = socra_gate_check(
+                    gen_text,
+                    response_mode=row.get("response_mode", "guided_retry"),
+                    has_evidence=bool(row.get("has_evidence", True)),
+                    check_groundedness=True,
+                    question_text=q_text,
+                    choices=ch_list,
+                    evidence_text=ev_text,
+                )
+                reasons = list(gate.reasons)
+                if (
+                    row.get("response_mode") == "guided_retry"
+                    and _has_verbatim_parrot_opener(prompt_msgs, gen_text)
+                    and not _has_verbatim_parrot_opener(prompt_msgs, chosen)
+                ):
+                    reasons.append("parrot_quote_opener")
+                if reasons and gen_text != chosen:
+                    reason_counts.update(reasons)
+                    mined.append(
+                        {
+                            "id": f"simpo-onpolicy:{row['id']}",
+                            "question_group_id": row["question_group_id"],
+                            "response_mode": row["response_mode"],
+                            "rejected_reason": ",".join(reasons),
+                            "prompt": prompt_msgs,
+                            "chosen": chosen,
+                            "rejected": gen_text,
+                        }
+                    )
+
+            completed = min(len(probe_rows), start + len(batch_rows))
+            if completed % 16 == 0 or completed == len(probe_rows) or start == 0:
+                emit_progress(
+                    output_dir,
+                    stage="SimPO Madencilik",
+                    stage_index=stage_index,
+                    total_stages=total_stages,
+                    completed=completed,
+                    total=len(probe_rows),
+                    metrics={"bulunan_hata": len(mined)},
+                    started_monotonic=t0,
+                )
+    finally:
+        if prev_use_cache is not None:
+            model.config.use_cache = prev_use_cache
+        tokenizer.padding_side = prev_padding_side
 
     # Combine on-policy real errors with curated seed pairs for full failure-mode coverage.
     combined = mined + seed_pairs
@@ -899,6 +1033,8 @@ def main() -> None:
 
     verify_training_pack(args.data_dir)
     input_manifest_sha256 = hashlib.sha256((args.data_dir / "manifest.json").read_bytes()).hexdigest()
+    train_sft_sha256 = hashlib.sha256((args.data_dir / "train_sft.jsonl").read_bytes()).hexdigest()
+    dev_sft_sha256 = hashlib.sha256((args.data_dir / "dev_sft.jsonl").read_bytes()).hexdigest()
     train_rows = load_jsonl(args.data_dir / "train_sft.jsonl")
     dev_rows = load_jsonl(args.data_dir / "dev_sft.jsonl")
     seed_pairs = load_jsonl(args.data_dir / "simpo_seed_train.jsonl")
@@ -915,6 +1051,8 @@ def main() -> None:
         use_bridge_hints=args.use_bridge_hints,
         run_simpo=args.run_simpo,
         input_manifest_sha256=input_manifest_sha256,
+        train_sft_sha256=train_sft_sha256,
+        dev_sft_sha256=dev_sft_sha256,
     )
     run_state = load_or_init_run_state(args.output_dir, run_sig, force_restart=args.force_restart)
 
@@ -1139,6 +1277,10 @@ def main() -> None:
         )
         report["simpo"] = {**simpo_metrics, "mining": mining_stats}
         run_state["stages"]["simpo"] = {"done": True, "completed_at_epoch_s": int(time.time())}
+        # SimPO modifies active adapter weights; force a fresh merge/GGUF export over SFT outputs.
+        run_state["stages"]["merge"] = {"done": False}
+        if "gguf" in run_state["stages"]:
+            run_state["stages"]["gguf"] = {"done": False}
         run_state["report"] = report
         atomic_write_json(args.output_dir / "train_state.json", run_state)
         atomic_write_json(args.output_dir / "train_report.json", report)

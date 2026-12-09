@@ -22,6 +22,8 @@ for extra in (TRAIN_SCRIPT_DIR, SERVING_DIR):
 from serve_colab_vllm import build_vllm_cmd
 from eval_history_coach import clustered_bootstrap_ci, compare_reports, evaluate_endpoint
 from train_history_coach import (
+    _has_verbatim_parrot_opener,
+    _select_probe_rows,
     atomic_save_dir,
     atomic_write_json,
     build_artifact_bundle,
@@ -347,7 +349,11 @@ def test_self_repair_retry_and_violation_flywheel(monkeypatch: pytest.MonkeyPatc
     assert reply.timings_ms.get("self_repaired") == 1
     assert len(captured_payloads) == 2
     assert "Pedagojik hamle:" in captured_payloads[0]["messages"][0]["content"]
-    assert "reddedildi" in captured_payloads[1]["messages"][-1]["content"]
+    assert "reddedildi" in captured_payloads[1]["messages"][0]["content"]
+    assert "repair_prompt_echo" in socra_gate_check(
+        "Bu yorumun dayandığı Önceki taslağın şu kural(lar) nedeniyle reddedildi ayrıntısı önemlidir.",
+        response_mode="guided_retry",
+    ).reasons
 
     logged = [json.loads(line) for line in flywheel_path.read_text(encoding="utf-8").splitlines() if line.strip()]
     assert len(logged) == 1
@@ -622,4 +628,116 @@ def test_training_pack_style_gate_and_review_approval_filter(tmp_path: Path) -> 
     m_req = build_training_pack(fake_root, tmp_path / "out_req", approval_mode="require-approved", strict_style_gate=True)
     assert m_req["counts"]["train_core_dialogues"] == 2
     assert m_req["counts"]["dev_sft"] == 1
+
+
+def test_simpo_seed_pairs_cover_abstention_and_parrot_guard(tmp_path: Path) -> None:
+    pack_dir = tmp_path / "pack"
+    manifest = build_training_pack(REPO_ROOT, pack_dir, strict_style_gate=True)
+    assert manifest["counts"]["simpo_seed_train"] >= 200
+
+    seed_rows = [
+        json.loads(line)
+        for line in (pack_dir / "simpo_seed_train.jsonl").read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    reasons = {r.get("rejected_reason") for r in seed_rows}
+    assert "missing_evidence_abstention_absent" in reasons
+    assert "contract_violation_4" in reasons
+
+    abst_seeds = [r for r in seed_rows if r.get("rejected_reason") == "missing_evidence_abstention_absent"]
+    assert len(abst_seeds) == manifest["counts"]["train_abstention_turns"]
+    assert all("meb" in r["chosen"].lower() for r in abst_seeds)
+
+    prompt_msgs = [
+        {"role": "system", "content": "Sistem"},
+        {"role": "user", "content": "Bence bu uygulama sadece merkezi hazineye nakit gelir toplamak için yapılmıştır."},
+    ]
+    assert _has_verbatim_parrot_opener(
+        prompt_msgs,
+        '"Bu uygulama sadece merkezi hazineye nakit gelir toplamak" ifadesiyle ilgili şunu düşün...',
+    )
+    assert not _has_verbatim_parrot_opener(
+        prompt_msgs,
+        "Nakit gelir yerine toprak gelirinin hangi hizmet karşılığında tahsis edildiğine bakalım?",
+    )
+
+    train_rows = [
+        json.loads(line)
+        for line in (pack_dir / "train_sft.jsonl").read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    probed = _select_probe_rows(train_rows, 168)
+    assert len(probed) == 168
+    abst_probed = [r for r in probed if r.get("scenario_situation") == "kaynak_yetersiz_cekimserlik"]
+    assert len(abst_probed) == manifest["counts"]["train_abstention_turns"]
+
+
+def test_stage2_simpo_resume_from_legacy_stage1_state(tmp_path: Path) -> None:
+    out_dir = tmp_path / "stage1_run"
+    out_dir.mkdir(parents=True)
+    legacy_state = {
+        "schema": "eristem-train-state-v1",
+        "signature": {
+            "model": "Qwen/Qwen3-14B",
+            "epochs": 3,
+            "lr": 5e-5,
+            "lora_r": 32,
+            "lora_alpha": 64,
+            "max_length": 2048,
+            "use_dora": True,
+            "use_bridge_hints": True,
+            "run_simpo": False,
+            "input_manifest_sha256": "7aebebe16477dc7738e49a68f59dd0454f86e80dd036627ddb91f1e1154f4448",
+            "signature_sha256": "legacy-sig",
+        },
+        "stages": {
+            "sft": {"done": True, "completed_at_epoch_s": 1000},
+            "simpo_mining": {"done": True},
+            "simpo": {"done": False},
+            "merge": {"done": True, "completed_at_epoch_s": 1005},
+            "gguf": {"done": False},
+        },
+        "report": {"sft_eval_loss": 0.7302},
+    }
+    atomic_write_json(out_dir / "train_state.json", legacy_state)
+
+    stage2_sig = build_run_signature(
+        model="Qwen/Qwen3-14B",
+        epochs=3,
+        lr=5e-5,
+        lora_r=32,
+        lora_alpha=64,
+        max_length=2048,
+        use_dora=True,
+        use_bridge_hints=True,
+        run_simpo=True,
+        input_manifest_sha256="updated-manifest-sha-after-simpo-seed-upgrade",
+        train_sft_sha256="a43b4f1da45d034cc82433fed8fc4adb9769e98d831e4f81579a1d2515696f00",
+        dev_sft_sha256="7e42529258dadf0832f71732e050f16b7c6b22acea0646e779cd2ca6dc3d44c4",
+    )
+    resumed = load_or_init_run_state(out_dir, stage2_sig)
+    assert resumed["stages"]["sft"]["done"] is True
+    assert resumed["stages"]["simpo"]["done"] is False
+    # New SimPO seed manifest invalidates stale simpo_mining cache so fresh pairs are mined.
+    assert resumed["stages"]["simpo_mining"]["done"] is False
+    assert resumed["signature"]["run_simpo"] is True
+
+    # Changing SFT dataset or lr must still fail closed.
+    bad_sig = build_run_signature(
+        model="Qwen/Qwen3-14B",
+        epochs=3,
+        lr=1e-4,
+        lora_r=32,
+        lora_alpha=64,
+        max_length=2048,
+        use_dora=True,
+        use_bridge_hints=True,
+        run_simpo=True,
+        input_manifest_sha256="updated-manifest-sha-after-simpo-seed-upgrade",
+        train_sft_sha256="a43b4f1da45d034cc82433fed8fc4adb9769e98d831e4f81579a1d2515696f00",
+        dev_sft_sha256="7e42529258dadf0832f71732e050f16b7c6b22acea0646e779cd2ca6dc3d44c4",
+    )
+    with pytest.raises(ValueError, match="farklı eğitim konfigürasyonuna"):
+        load_or_init_run_state(out_dir, bad_sig)
+
 

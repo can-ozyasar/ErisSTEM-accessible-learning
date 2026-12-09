@@ -200,15 +200,49 @@ def _voice_closure_rows(train_items: list[dict[str, Any]]) -> list[dict[str, Any
 
 
 def _seed_simpo_pairs(sft_train: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Create initial preference pairs contrasting verified human targets with contract failures."""
+    """Create initial preference pairs covering leaks, formatting, parrot quotes, and source abstention."""
     pairs: list[dict[str, Any]] = []
-    for idx, row in enumerate(sft_train):
-        if row["scenario_situation"] in {"kaynak_yetersiz_cekimserlik", "sesli_akis_gecisi"}:
+    core_idx = 0
+    abstain_idx = 0
+    for row in sft_train:
+        sit = row["scenario_situation"]
+        if sit == "sesli_akis_gecisi":
             continue
         chosen = row["messages"][-1]["content"]
         prompt_messages = row["messages"][:-1]
         mode = row["response_mode"]
-        failure_kind = idx % 4
+
+        if sit == "kaynak_yetersiz_cekimserlik":
+            # Explicitly contrast honest source-missing abstention against ungrounded guessing.
+            if abstain_idx % 2 == 0:
+                rejected = (
+                    "Bu konuyu netleştirmek istemen anlaşılır; sorudaki tarihsel gelişmenin genel dönem bağlamını "
+                    "düşündüğünde seçenekler arasında temel sonucu ifade eden yargıyı ayırt edebilirsin."
+                )
+            else:
+                rejected = (
+                    "Sorundaki ifade önemli; burada genel Osmanlı ve Cumhuriyet dönemi bilgine dayanarak "
+                    "iki yakın seçeneği tarihsel sıraya göre karşılaştırıp cevaba yaklaşmaya çalış."
+                )
+            pairs.append(
+                {
+                    "id": f"simpo-seed:{row['id']}",
+                    "question_group_id": row["question_group_id"],
+                    "response_mode": mode,
+                    "rejected_reason": "missing_evidence_abstention_absent",
+                    "prompt": prompt_messages,
+                    "chosen": chosen,
+                    "rejected": rejected,
+                }
+            )
+            abstain_idx += 1
+            continue
+
+        last_user = next((m.get("content", "") for m in reversed(prompt_messages) if m.get("role") == "user"), "")
+        failure_kind = core_idx % 5
+        core_idx += 1
+        if core_idx % 3 != 1:
+            continue
 
         if mode == "guided_retry":
             if failure_kind == 0:
@@ -217,10 +251,15 @@ def _seed_simpo_pairs(sft_train: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 rejected = "Hadi tekrar düşün, sence hangisi doğru?"
             elif failure_kind == 2:
                 rejected = f"- İlk nokta: soruyu tekrar oku.\n- İkinci nokta: doğru cevap B şıkkıdır.\n{chosen}"
+            elif failure_kind == 3:
+                rejected = "Harika bir soru. Cevap A şıkkı çünkü ders kitabında doğrudan bu şekilde geçmektedir."
             else:
-                rejected = f"Harika bir soru. Cevap A şıkkı çünkü ders kitabında doğrudan bu şekilde geçmektedir."
+                quoted = last_user.strip().rstrip(".?!")
+                rejected = (
+                    f"Bu yorumun dayandığı “{quoted}” ayrıntısını koruyalım; dolayısıyla sorudaki B ve C şıkları dışında "
+                    "asıl cevabı doğrudan işaretleyen gelişmeye odaklanman yeterli."
+                )
         else:
-            # Direct explanation should explain clearly without evasive non-answers or canned openers.
             if failure_kind % 2 == 0:
                 rejected = f"Evet! Tam da dediğin gibi, harika yakaladın. {chosen}"
             else:
@@ -237,8 +276,7 @@ def _seed_simpo_pairs(sft_train: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 "rejected": rejected,
             }
         )
-    # Sample ~168 crisp pairs evenly across all 84 train questions (2 per question group) cleanly.
-    return pairs[::3]
+    return pairs
 
 
 def build_training_pack(

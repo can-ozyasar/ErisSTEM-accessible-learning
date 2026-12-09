@@ -126,7 +126,7 @@ def _call_openai_stream(
     model_name: str,
     messages: list[dict[str, str]],
     *,
-    max_tokens: int = 180,
+    max_tokens: int = 280,
     temperature: float = 0.25,
     api_key: str = "",
 ) -> tuple[str, float, float]:

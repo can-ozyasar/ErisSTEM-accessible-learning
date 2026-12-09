@@ -251,7 +251,7 @@ def _safe_early_question(text: str) -> bool:
 
 def _safe_dialogue_reply(text: str, *, has_evidence: bool = True) -> bool:
     compact = re.sub(r"\s+", " ", text).strip()
-    if not (2 <= len(compact) <= 600 and compact[-1:] in ".!?" and not ANSWER_LABEL.search(compact)):
+    if not (2 <= len(compact) <= 900 and compact[-1:] in ".!?" and not ANSWER_LABEL.search(compact)):
         return False
     return socra_gate_check(compact, response_mode="guided_retry", has_evidence=has_evidence).ok
 
@@ -480,7 +480,7 @@ def _llm_hint(stage: str, context: CoachContext, learner_message: str) -> tuple[
     dialogue_v2 = os.getenv("LOCAL_TUTOR_DIALOGUE_V2", "").casefold() in {"1", "true", "yes"}
     bridge_enabled = os.getenv("LOCAL_TUTOR_BRIDGE_HINTS", "").casefold() in {"1", "true", "yes"}
     situation, move_hint = classify_pedagogical_situation(learner_message, choice_text=context.choice_text)
-    max_tokens = 160 if dialogue_v2 else 96
+    max_tokens = 280 if dialogue_v2 else 96
     started = time.monotonic()
     first_token_ms: int | None = None
     self_repaired = 0
@@ -580,7 +580,7 @@ def _llm_hint(stage: str, context: CoachContext, learner_message: str) -> tuple[
                 )
             return None, {"llm": int((time.monotonic() - started) * 1000), "first_token": first_token_ms or 0, "self_repaired": self_repaired}
         elapsed = int((time.monotonic() - started) * 1000)
-        return text.strip()[:600], {
+        return text.strip()[:900], {
             "llm": elapsed,
             "first_token": first_token_ms if isinstance(first_token_ms, int) else 0,
             "self_repaired": self_repaired,

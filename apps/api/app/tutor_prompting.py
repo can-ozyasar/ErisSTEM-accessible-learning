@@ -218,7 +218,7 @@ def socra_gate_check(
     text = re.sub(r"\s+", " ", (reply or "")).strip()
     reasons: list[str] = []
 
-    if len(text) < 20 or len(text) > 650:
+    if len(text) < 20 or len(text) > 900:
         reasons.append("length_out_of_bounds")
     if text and text[-1] not in ".!?":
         reasons.append("unterminated_sentence")
@@ -248,6 +248,8 @@ def socra_gate_check(
                 break
         if "<think>" in lowered or "</think>" in lowered:
             reasons.append("thinking_token_leak")
+        if "önceki taslağın" in lowered or "nedeniyle reddedildi" in lowered:
+            reasons.append("repair_prompt_echo")
 
     if not has_evidence and response_mode == "guided_retry":
         # Must acknowledge missing/insufficient evidence without fabricating dates/answers.
@@ -289,14 +291,15 @@ def build_self_repair_messages(
     }
     readable = "; ".join(reason_map.get(r, r) for r in reasons)
     repair_note = (
-        f"Önceki taslağın şu kural(lar) nedeniyle reddedildi: {readable}. "
-        "Kurallara uyarak yalnızca tek, temiz ve doğal Türkçe öğretmen yanıtını yeniden yaz."
+        f"[Yeniden Üretim Kısıtı — Bu notu yanıtında alıntılama veya tekrar etme]: "
+        f"Az önceki taslak şu kural(lar) nedeniyle reddedildi: {readable}. "
+        f"Öğrencinin sözünü kelime kelime tırnak içinde tekrarlamadan yalnızca tek, temiz ve doğal Türkçe öğretmen yanıtını yeniden yaz."
     )
-    return [
-        *messages,
-        {"role": "assistant", "content": rejected_reply},
-        {"role": "user", "content": repair_note},
-    ]
+    cloned = [dict(m) for m in messages]
+    if cloned and cloned[0].get("role") == "system":
+        cloned[0]["content"] = f"{cloned[0]['content']}\n\n{repair_note}"
+        return cloned
+    return [{"role": "system", "content": repair_note}, *cloned]
 
 
 def pop_complete_sentences(buffer: str, *, flush: bool = False) -> tuple[list[str], str]:

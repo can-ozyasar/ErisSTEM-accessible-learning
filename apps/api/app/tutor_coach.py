@@ -379,7 +379,7 @@ def _call_openai_once(
     model_name: str | None = None,
     max_tokens: int = 160,
     temperature: float = 0.25,
-    timeout: int = 12,
+    timeout: int = 25,
 ) -> str:
     payload = {
         "model": model_name or os.getenv("LOCAL_TUTOR_LLM_MODEL", "eristem-history-coach"),
@@ -479,7 +479,11 @@ def _llm_hint(stage: str, context: CoachContext, learner_message: str) -> tuple[
         return None, {"llm": 0, "first_token": 0}
     dialogue_v2 = os.getenv("LOCAL_TUTOR_DIALOGUE_V2", "").casefold() in {"1", "true", "yes"}
     bridge_enabled = os.getenv("LOCAL_TUTOR_BRIDGE_HINTS", "").casefold() in {"1", "true", "yes"}
-    situation, move_hint = classify_pedagogical_situation(learner_message, choice_text=context.choice_text)
+    situation, move_hint = classify_pedagogical_situation(
+        learner_message,
+        choice_text=context.choice_text,
+        question_text=context.question_text,
+    )
     max_tokens = 280 if dialogue_v2 else 96
     started = time.monotonic()
     first_token_ms: int | None = None

@@ -874,5 +874,60 @@ def test_blind_review_import_treats_partial_claims_strictly(tmp_path: Path) -> N
     assert manifest["runtime_enabled"] is False
 
 
+def test_negative_stem_hint_and_turkish_fluency_gate() -> None:
+    from app.tutor_prompting import (
+        build_self_repair_messages,
+        check_tts_turkish_fluency,
+        is_negative_question_stem,
+    )
+
+    assert is_negative_question_stem("Aşağıdakilerden hangisi tepkilerden biri değildir?") is True
+    assert is_negative_question_stem("Bu durumun temel nedeni nedir?") is False
+
+    sit, move = classify_pedagogical_situation(
+        "Müdâfaa-i Hukuk ile ilgisini kuramadım.",
+        question_text="Aşağıdakilerden hangisi 15 Mayıs 1919 işgaline tepkilerden biri değildir?",
+    )
+    assert sit == "kavrami_bilmeme"
+    assert "Olumsuz soru kökü:" in move
+
+    ok_morph, hits = check_tts_turkish_fluency("Aynı kanunnameyle kendi kardeşlerini de katli ederek üstünlüğünü kurdu.")
+    assert ok_morph is False
+    assert "katli ederek" in hits
+
+    gate = socra_gate_check(
+        "Aynı kanunnameyle kendi kardeşlerini de katli ederek üstünlüğünü kurdu; bu adımın amacı nedir?",
+        response_mode="guided_retry",
+        has_evidence=True,
+        check_groundedness=True,
+        question_text="Fatih neden devşirme sadrazamları seçti?",
+        evidence_text="Fatih Kanunnamesi merkezi otoriteyi güçlendirdi.",
+    )
+    assert not gate.ok
+    assert "turkish_fluency_or_typo" in gate.reasons
+
+    guided_date_gate = socra_gate_check(
+        "1923 düzenlemesinin temel amacı nedir?",
+        response_mode="guided_retry",
+        has_evidence=True,
+        check_groundedness=True,
+        question_text="TBMM 1920'de hangi gelişme sonrası açıldı?",
+        evidence_text="Son Osmanlı Mebusan Meclisi dağıtılınca 1920'de TBMM açıldı.",
+    )
+    assert not guided_date_gate.ok
+    assert "ungrounded_date_claim" in guided_date_gate.reasons
+
+    msgs = build_tutor_messages(
+        question_text="Aşağıdakilerden hangisi 15 Mayıs 1919 işgaline tepkilerden biri değildir?",
+        choices=("Mitingle protesto", "15. Kolordu"),
+        evidence="İzmir'in işgaline karşı mitingler yapıldı.",
+        learner_message="Bağını kuramadım.",
+    )
+    injected = inject_pedagogical_move(msgs, situation="kavrami_bilmeme")
+    assert "Olumsuz soru kökü:" in injected[0]["content"]
+    repaired = build_self_repair_messages(injected, "katli ederek", ("turkish_fluency_or_typo",))
+    assert "katlederek" in repaired[0]["content"]
+
+
 
 

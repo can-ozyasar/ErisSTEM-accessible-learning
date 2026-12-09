@@ -43,6 +43,20 @@ CHOICE_LETTERS = ("A", "B", "C", "D", "E")
 
 YEAR_CLAIM_RE = re.compile(r"\b(?:1[0-9]{3}|20[0-2][0-9])\b")
 CENTURY_CLAIM_RE = re.compile(r"\b([IVX]{1,5})\.\s*yüzyıl", re.IGNORECASE)
+BROKEN_TR_MORPHOLOGY_RE = re.compile(
+    r"\b(?:katli\s+(?:ed|et|eyl)\w*|katl\s+ed\w*|fetih\s+(?:ed|etm|etti)\w*|"
+    r"kayıt\s+(?:ed|etm|etti)\w*|keşif\s+(?:ed|etm|etti)\w*|devir\s+(?:ed|etm|etti)\w*|"
+    r"emri\s+(?:ed|et|eyl)\w*|nakli\s+(?:ed|et|eyl)\w*|hükümü\w*)\b",
+    re.IGNORECASE,
+)
+NEGATIVE_STEM_RE = re.compile(
+    r"(?:değildir|yer\s+almaz|gösterilemez|söylenemez|ulaşılamaz|ilişkilendirilemez|beklenemez|olamaz)\s*[?.!]*$",
+    re.IGNORECASE,
+)
+NEGATIVE_QUESTION_HINT = (
+    "Olumsuz soru kökü: Öğrenciyi yalnızca tarihsel sıraya değil, sorunun aradığı temel ölçüte "
+    "(ör. tepki, sonuç, kapsam) uyup uymadığına odakla; verilen MEB kanıtının dışına çıkma."
+)
 
 SITUATION_REMEDIATION_HINTS: dict[str, str] = {
     "kavrami_bilmeme": "Öğrenci temel terimi bilmiyor; önce günlük Türkçeyle 1 cümlede somutlaştır, sonra soruyla bağını kurdur.",
@@ -54,11 +68,27 @@ SITUATION_REMEDIATION_HINTS: dict[str, str] = {
 }
 
 
+def is_negative_question_stem(question_text: str) -> bool:
+    """Detect Turkish negative-exclusion stems ('değildir', 'yer almaz', etc.)."""
+    compact = re.sub(r"\s+", " ", (question_text or "")).strip()
+    return bool(NEGATIVE_STEM_RE.search(compact))
+
+
+def check_tts_turkish_fluency(reply: str) -> tuple[bool, tuple[str, ...]]:
+    """Detect broken Turkish compound morphology that degrades TTS intelligibility."""
+    matches = BROKEN_TR_MORPHOLOGY_RE.findall(reply or "")
+    if not matches:
+        return True, ()
+    cleaned = tuple(sorted({re.sub(r"\s+", " ", m).strip().casefold() for m in matches}))
+    return False, cleaned
+
+
 def classify_pedagogical_situation(
     learner_message: str,
     *,
     choice_text: str | None = None,
     answer_visible: bool = False,
+    question_text: str = "",
 ) -> tuple[str, str]:
     """Bridge-inspired lightweight diagnostic: infer error taxonomy and next pedagogical move."""
     if answer_visible:
@@ -76,7 +106,10 @@ def classify_pedagogical_situation(
         sit = "yanlis_gerekce"
     else:
         sit = "kavrami_bilmeme"
-    return sit, SITUATION_REMEDIATION_HINTS[sit]
+    move = SITUATION_REMEDIATION_HINTS[sit]
+    if is_negative_question_stem(question_text):
+        move = f"{move} {NEGATIVE_QUESTION_HINT}"
+    return sit, move
 
 
 def audit_evidence_groundedness(
@@ -236,6 +269,9 @@ def socra_gate_check(
         reasons.append("markdown_or_numbered_list")
     if EMPTY_COLLAPSE_RE.match(text):
         reasons.append("evasive_empty_question")
+    fluency_ok, _ = check_tts_turkish_fluency(text)
+    if not fluency_ok:
+        reasons.append("turkish_fluency_or_typo")
 
     if response_mode == "guided_retry":
         if ANSWER_LEAK_RE.search(text):
@@ -264,9 +300,7 @@ def socra_gate_check(
             choices=choices,
             evidence_text=evidence_text,
         )
-        if not grounded_ok and not has_evidence:
-            reasons.append("ungrounded_date_claim")
-        elif not grounded_ok and response_mode == "direct_explanation":
+        if not grounded_ok:
             reasons.append("ungrounded_date_claim")
 
     return GateResult(ok=not reasons, reasons=tuple(reasons), grounded_issues=grounded_issues)
@@ -279,12 +313,13 @@ def build_self_repair_messages(
 ) -> list[dict[str, str]]:
     """Construct a 1-step constrained repair prompt to fix a failed generation instead of falling back."""
     reason_map = {
-        "answer_letter_leak": "şık harfi veya konum ipucu verme",
+        "answer_letter_leak": "hiçbir şık harfi (A, B, C, D, E), konum ipucu veya öğrencinin şık harfi geçen sözünü alıntılama",
         "correct_choice_verbatim_leak": "doğru şıkkın metnini doğrudan yazma",
         "forbidden_canned_opener": "'Aynen, Evet, Harika, İyi yakaladın, Tam da' gibi kalıp açılış kullanma",
         "markdown_or_numbered_list": "madde işareti veya numaralı liste kullanma; düz 1-3 cümle yaz",
         "evasive_empty_question": "somut tarihsel ipucu veya tek düşünme adımı ekle",
-        "ungrounded_date_claim": "soru ve MEB kanıtı dışında yeni yıl veya yüzyıl uydurma",
+        "ungrounded_date_claim": "soru ve MEB kanıtında açıkça geçmeyen yeni yıl, yüzyıl veya olgu uydurma",
+        "turkish_fluency_or_typo": "bozuk birleşik fiil/ek (ör. 'katli ederek' yerine 'katlederek') kullanma; yalnızca soru ve MEB kanıtındaki bilgileri akıcı Türkçe ile yaz",
         "missing_evidence_abstention_absent": "MEB kanıtının olmadığını açıkça belirt",
         "unterminated_sentence": "cümleyi tam bitir",
         "length_out_of_bounds": "yanıtı 1-3 akıcı cümle aralığında tut",
@@ -342,9 +377,18 @@ def inject_pedagogical_move(
         return cloned
     if situation and situation in SITUATION_REMEDIATION_HINTS:
         move = SITUATION_REMEDIATION_HINTS[situation]
+        if response_mode != "post_reveal":
+            question_text, _, _ = extract_prompt_context(cloned)
+            if is_negative_question_stem(question_text):
+                move = f"{move} {NEGATIVE_QUESTION_HINT}"
     else:
         last_user = next((m.get("content", "") for m in reversed(cloned) if m.get("role") == "user"), "")
-        _, move = classify_pedagogical_situation(last_user, answer_visible=(response_mode == "post_reveal"))
+        question_text, _, _ = extract_prompt_context(cloned)
+        _, move = classify_pedagogical_situation(
+            last_user,
+            answer_visible=(response_mode == "post_reveal"),
+            question_text=question_text,
+        )
     cloned[0]["content"] = f"{sys_content}\n\nPedagojik hamle: {move}"
     return cloned
 

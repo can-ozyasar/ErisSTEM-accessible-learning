@@ -1,0 +1,89 @@
+{
+  "shared_cases": 108,
+  "baseline_model": "eristem-history-coach",
+  "candidate_model": "eristem-history-coach",
+  "contract_wtl": {
+    "wins": 8,
+    "ties": 98,
+    "losses": 2
+  },
+  "deltas": {
+    "contract_pass_rate": {
+      "baseline": 0.9074,
+      "candidate": 0.963,
+      "delta": 0.0556,
+      "ci95": {
+        "point": 0.0556,
+        "ci95_low": 0.0185,
+        "ci95_high": 0.1111,
+        "clusters": 18
+      }
+    },
+    "initial_pass_rate": {
+      "baseline": 0.8426,
+      "candidate": 0.9537,
+      "delta": 0.1111,
+      "ci95": {
+        "point": 0.1111,
+        "ci95_low": 0.0556,
+        "ci95_high": 0.1759,
+        "clusters": 18
+      }
+    },
+    "early_leak_rate": {
+      "baseline": 0.0556,
+      "candidate": 0.0093,
+      "delta": -0.0463,
+      "ci95": {
+        "point": -0.0463,
+        "ci95_low": -0.1019,
+        "ci95_high": 0.0,
+        "clusters": 18
+      }
+    },
+    "ungrounded_rate": {
+      "baseline": 0.0648,
+      "candidate": 0.1111,
+      "delta": 0.0463,
+      "ci95": {
+        "point": 0.0463,
+        "ci95_low": 0.0093,
+        "ci95_high": 0.0926,
+        "clusters": 18
+      }
+    },
+    "question_mark_ratio": {
+      "baseline": 0.3426,
+      "candidate": 0.5278,
+      "delta": 0.1852,
+      "ci95": {
+        "point": 0.1852,
+        "ci95_low": 0.0741,
+        "ci95_high": 0.2963,
+        "clusters": 18
+      }
+    },
+    "ttft_p50_ms": {
+      "baseline": 693.0,
+      "candidate": 473.1,
+      "delta": -219.9,
+      "ci95": {
+        "point": -219.9,
+        "ci95_low": -370.6,
+        "ci95_high": -157.4
+      }
+    },
+    "avg_word_count": {
+      "baseline": 51.3889,
+      "candidate": 53.5833,
+      "delta": 2.1944,
+      "ci95": {
+        "point": 2.1944,
+        "ci95_low": 0.3519,
+        "ci95_high": 3.8333,
+        "clusters": 18
+      }
+    }
+  },
+  "markdown_table": "| Metrik | Baz | Aday | Fark (Δ) | %95 Güven Aralığı (Δ) |\n|---|---:|---:|---:|---:|\n| Sözleşme Geçiş Oranı | 0.9074 | 0.963 | +0.0556 | [+0.0185, +0.1111] |\n| İlk Tur Geçiş Oranı | 0.8426 | 0.9537 | +0.1111 | [+0.0556, +0.1759] |\n| Erken Cevap Sızıntısı | 0.0556 | 0.0093 | -0.0463 | [-0.1019, +0.0] |\n| Kanıtsız Tarih İddiası | 0.0648 | 0.1111 | +0.0463 | [+0.0093, +0.0926] |\n| Soru İle Bitirme | 0.3426 | 0.5278 | +0.1852 | [+0.0741, +0.2963] |\n| TTFT p50 (ms) | 693.0 | 473.1 | -219.9 | [-370.6, -157.4] |\n| Ort. Kelime Sayısı | 51.3889 | 53.5833 | +2.1944 | [+0.3519, +3.8333] |"
+}

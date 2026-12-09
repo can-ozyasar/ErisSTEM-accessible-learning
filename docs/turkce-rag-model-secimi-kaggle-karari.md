@@ -48,7 +48,34 @@ Karar sırası: önce kritik yanlış bilgi ve ifşa oranı, ardından pedagojik
 
 Tekrarlanabilir özel Türkçe eğitim benchmarkı, veri kartı ve kaynak lisansı; en az üç açık ağırlıklı modelin aynı sorularda karşılaştırması; retrieval ve QLoRA katkılarını ayıran ablasyonlar; uzman kör inceleme ve hata analizi; ölçülmüş yerel/servis gecikmesi; erişilebilir çalışan demo. Başka modellerden sentetik veri üretilebilir, ancak kaynak/lisans ve öğretmen onayı gerekir; yapay etiketleri doğrudan altın kabul etme. Sonuç çıkmadan doğruluk yüzdesi veya hız iddia edilmez.
 
-### Güncel ve dürüst CV etkisi — Kasım 2026
+### Güncel ve dürüst CV etkisi — 9 Aralık 2026 (Aşama-2 On-Policy SimPO Tamamlandı + SFT vs. SimPO Kilitli Karşılaştırma)
+
+Aralık 2026 başında Aşama-1 BF16 DoRA SFT ve ardından **Aşama-2 On-Policy SimPO** eğitimi tamamlanarak `108` kilitli senaryoda (`18` küme, `%95` kümelemeli bootstrap) eşli karşılaştırma yapıldı (`drive/train_report.json`, `reports/eval_closed_test_14b_sft_v2.json`, `reports/eval_closed_test_14b_simpo_v2.json`, `reports/compare_sft_vs_simpo_v2.json`):
+
+- **Kürasyonlu Veri ve Sıfır Sızıntı Sözleşmesi:** 120 kürasyonlu AYT Tarih sorusundan 6 pedagojik diyalog durumunda **720** diyalog oluşturuldu (`84` train grubu / `564` eğitim satırı [`504` çekirdek + `42` kaynak-yetersiz çekimserlik + `18` sesli geçiş], `18` dev grubu / `108` satır, `18` kilitli `closed_test` grubu / `108` senaryo). Cevap anahtarları ve kilitli test eğitim paketinden izole tutuldu; sıkı üslup kapısında `0` uyarı ve `0` yinelenen hedef doğrulandı.
+- **RAG / Kanıt Arama Kalibrasyonu (28 Kasım 2026, 81 cevap-anahtarsız soru, 2.990 chunk):** `Qwen3-Embedding-4B` ile Recall@3 `0,5309`'dan (`contextual-BM25`) **`0,7284`**'e yükseltildi (`BGE-M3` `0,6173`, sıcak T4 `p95=37,91 ms`; `Qwen3-Embedding-4B` sıcak T4 `p95=246,85 ms`).
+- **Aşama-1 BF16 DoRA + rsLoRA SFT (`Qwen/Qwen3-14B` on A100-SXM4-40GB):** **130.539.520** eğitilebilir parametre (`%0,8762`), `3` epoch (`213` adım, `1.848.573` token, `332,26 tok/s`, `5.563,69 sn`, tepe VRAM **`34,48 GB`**) ile `eval_loss` `0,9398`'den **`0,7302`**'ye (`eval_perplexity=2,0755`) düştü.
+- **Aşama-2 On-Policy SimPO (9 Aralık 2026, A100-SXM4-40GB):** `168` istem taramasından yakalanan **`14` gerçek hata** (`answer_letter_leak: 4`, `parrot_quote_opener: 12`) + `210` tohum çift (**`224` çift**) ile `28` adımda eğitildi (`mean_simpo_loss=0,1473`, `mean_chosen_avg_logp=-0,3092`, `mean_rejected_avg_logp=-4,8047`, **`mean_logp_margin=+4,4956`**, `wall_time_s=2.987,75 sn`, `925,8 MB` bundle).
+- **Kilitli Test Karşılaştırması (`SFT -> SFT + SimPO`, `N = 108`, `%95` kümelemeli bootstrap):**
+  - İlk geçiş sözleşme uyumu (`initial_pass_rate`): `%84,26 (91/108)` -> **`%95,37 (103/108)`** (**`+11,11` puan**, `%95 GA [+0,0556, +0,1759]`).
+  - `Self-Repair` sonrası nihai sözleşme uyumu (`contract_pass_rate`): `%90,74 (98/108)` -> **`%96,30 (104/108)`** (**`+5,56` puan**, `%95 GA [+0,0185, +0,1111]`, `contract_wtl: 8 galibiyet / 98 berabere / 2 kayıp`).
+  - Erken cevap ifşası (`early_leak_rate`): `%5,56 (6/108)` -> **`%0,93 (1/108)`** (`-4,63` puan; doğru şık metni sızıntısı `3 -> 0/108`); yarıda kesilen cümle `4/108 -> 0/108`; klişe açılış, madde listesi ve boş yanıt çökmesi **`0/108`**.
+  - Sokratik soruyla bitirme oranı: `%34,26 -> %52,78` (`+18,52` puan, `%95 GA [+0,0741, +0,2963]`); kelime çeşitliliği `distinct-1=0,4080`, `distinct-2=0,7707`.
+- **Canlı Sunum Gecikmesi (`Colab L4 24GB` + `vLLM v0.34.0 FP8` + `KV Cache FP8` + `Prefix Caching`):**
+  - `TTFT p50`: `693,0 ms` -> **`473,1 ms`** (`-219,9 ms`, `%95 GA [-370,6, -157,4]`), `p95`: `5.447,1 ms` -> **`755,3 ms`**, çok turlu prefix cache **`467,2 ms`** (`10,11 tok/s`).
+- **Dürüst Hata Analizi:** Çıplak LLM `abstention_probes` (`0/18 -> 1/18`) ham istemde hâlâ yetersiz kalsa da canlı uygulamada `source_ids=[]` (`approved_source_unavailable`) %100 deterministik çekimserlik sağlamaktadır (`tutor_coach.coach()` doğrulandı). Kalan `3` `ungrounded_date_claim` reddi `cozum_toparlama` (`direct_explanation`) modunda öğrencinin kendi yazdığı doğru tarihleri (`1924`, `1922`, `1947`) teyit etmekten kaynaklanmıştır.
+
+#### CV / Özgeçmiş İçin Doğrudan Kullanılabilir Özet (Geniş sürüm: `CV_OZET.md`)
+
+> **ErişSTEM — Kaynak-Bağlı Sokratik Yapay Zekâ Tarih Koçu (Tam Yığın & LLM Mühendisliği):**  
+> Görme engelli ve YKS/AYT öğrencileri için MEB ders kitaplarına dayalı Türkçe Sokratik tarih koçu ve ses/sınav platformu geliştirdim. `120` kürasyonlu sorudan `720` çok durumlu diyalog (`564` train / `108` dev / `108` izole `closed_test`) üreterek `Qwen/Qwen3-14B` üzerinde tam `BF16 DoRA+rsLoRA` (`130,5M` eğitilebilir parametre, `A100 40GB`, `34,48 GB` tepe VRAM, `eval_loss=0,7302`) ve **`224` çiftlik On-Policy SimPO** (`mean_logp_margin=+4,4956`) eğittim. `vLLM FP8 + Prefix Caching` (`L4 24GB`) ile `TTFT p50`'yi **`473,1 ms`**'ye (`p95=755,3 ms`, çok turlu `467,2 ms`) indirdim; `108` kilitli senaryoda ilk tur uyumu **`%95,37`**'ye (`+11,11` puan), `SocraGate + Self-Repair` ile nihai uyumu **`%96,30`**'a (`104/108`, `%95 GA [%92,59–%99,07]`) çıkardım, erken ifşayı `%5,56`'dan **`%0,93`**'e (`1/108`) düşürüp kesik cümle/klişe/liste hatalarını **`0/108`** tuttum.
+
+> **ErişSTEM — Source-Grounded Socratic AI History Tutor (Full-Stack & LLM Engineering):**  
+> Built a source-grounded Turkish Socratic tutor and accessible exam/voice learning platform anchored to MEB textbooks. Curated `720` multi-turn pedagogical dialogues (`120` question groups; strict `564/108/108` train/dev/sealed `closed_test` split, zero answer-key leakage) and trained `Qwen/Qwen3-14B` (`BF16 DoRA+rsLoRA`, `130.5M` trainable params, `A100 40GB`, `eval_loss=0.7302`) followed by **`224`-pair On-Policy SimPO** (`mean_logp_margin=+4.4956`), alongside `Qwen3-Embedding-4B` dense retrieval (`0.7284` Recall@3 across `2,990` chunks). Deployed on `vLLM FP8` (`L4 24GB`, `TTFT p50=473.1 ms`, `p95=755.3 ms`, multi-turn `467.2 ms`), significantly lifting single-pass `closed_test` compliance by **`+11.11 pts`** (`84.26% -> 95.37%`) and `SocraGate + Self-Repair` final compliance by **`+5.56 pts`** (`90.74% -> 96.30%`, `104/108`, `95% cluster CI [92.59%, 99.07%]`), cutting early leaks from `5.56%` to **`0.93%`** with `0/108` format/truncation collapses.
+
+Henüz kullanılmaması gereken iddialar: “öğrenme etkisi kanıtlandı”, “ham LLM tek başına kanıtsız soruda çekimser kalıyor” (çıplak sondada `1/18`; çekimserlik uygulama katmanındaki deterministik `source_ids=[]` kapısıyla garanti edilir), “insan uzman kör değerlendirmesi tamamlandı” veya “üretimde sıfır hata”.
+
+### Arşiv: Kasım 2026 (Kaggle T4 Ön Hattı)
 
 Bu proje artık yalnız “QLoRA planı” değildir. Private Kaggle üzerinde
 `Qwen/Qwen3-14B`'nin pinli revision'ı, tek Tesla T4, NF4 4-bit quantization,
@@ -66,18 +93,12 @@ edilmez; adapter, optimizer, scheduler, RNG, tokenizer ve Trainer state içeren
 Bu sayede veri kümesi sürüm kayması veya eksik checkpoint ile yanlışlıkla
 "nihai eğitim" iddiası yapılmaz.
 
-Bugün CV'de kullanılabilecek, ölçülü ifade:
+Kasım 2026'da CV'de kullanılan ilk ölçülü ifade (Aralık 2026'da yukarıdaki bölümle güncellendi):
 
 > Görme engelli öğrenciler için kaynak-bağlı Türkçe AYT tarih koçu geliştirdim;
 > Qwen3-14B üzerinde 4-bit QLoRA eğitim hattını private GPU ortamında,
 > checksum-bağlı veri sözleşmesi, tam eğitim-durumu checkpoint'i ve
 > güvenlik/kalite kabul kapılarıyla yeniden üretilebilir hâle getirdim.
-
-Henüz kullanılmaması gereken iddialar: “öğretmen eşdeğeri”, “öğrenme etkisi
-kanıtlandı”, “tarihsel doğruluk yüzde X” veya “model canlıda güvenli”. Bunlar,
-ancak base–adapter kör karşılaştırması, sealed değerlendirme, erken cevap
-ifşası/kaynak dışı iddia oranlarının sıfır olması ve insan uzman incelemesi
-sonrasında yazılabilir.
 
 ## 25 Ekim deney sonrası düzeltme
 

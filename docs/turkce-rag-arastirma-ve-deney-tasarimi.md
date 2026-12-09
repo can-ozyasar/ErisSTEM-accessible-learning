@@ -65,3 +65,5 @@ Gecikmede donanım, model ve quantization, bağlam/çıktı token sayısı, eşz
 5. Hassas veya telifli içerik paylaşılmadan hazırlanmış yöntem raporu, model kartı ve örnek demo.
 
 Ancak sonuçlar elde edilince CV'de örneğin şu biçimde yazılabilir: “Öğretmen onaylı MEB kaynakları üzerinde Türkçe rehberli soru çözümü için hibrit retrieval ve QLoRA tabanlı açık ağırlıklı model geliştirdim; ayrılmış testte [metrik ve örnek sayısı], [donanım] üzerinde p95 [süre] ölçtüm.” Köşeli alanlar gerçek deney sonuçlarıyla doldurulur; mevcut durumda bunlar iddia edilemez.
+
+> **9 Aralık 2026 Güncellemesi:** Retrieval (`Qwen3-Embedding-4B` R@3 `0,7284` / `2.990` chunk), tam BF16 `Qwen/Qwen3-14B` DoRA SFT (`eval_loss=0,7302`, `A100 40GB`) + Aşama-2 On-Policy SimPO (`224` çift, `margin=+4,4956`), `vLLM FP8` (`L4 24GB`, `TTFT p50=473,1 ms`, `p95=755,3 ms`) ve `closed_test` (`108` senaryo, ilk geçiş `%95,37`, `Self-Repair` sonrası **`%96,30`** uyum) sonuçlarıyla doldurulmuş güncel Türkçe/İngilizce CV blokları [CV_OZET.md](../CV_OZET.md) ve [model seçim belgesinde](turkce-rag-model-secimi-kaggle-karari.md) yer almaktadır.

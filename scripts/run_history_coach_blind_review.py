@@ -126,6 +126,54 @@ def build_review_pack(
     return pack
 
 
+def _is_flagged(value: Any) -> bool:
+    """Treat boolean True or partial/affirmative Turkish strings (e.g. 'kismen') as flagged."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return value > 0
+    if isinstance(value, str):
+        norm = value.strip().casefold()
+        return norm not in {"", "0", "false", "hayir", "hayır", "yok", "no", "none"}
+    return False
+
+
+def import_decisions_json(pack: dict[str, Any], source_path: Path) -> dict[str, Any]:
+    """Import an external evaluation JSON list (kayit_no 1..N) or dict into blind-review schema."""
+    raw = json.loads(source_path.read_text(encoding="utf-8"))
+    items = list(pack.get("items") or [])
+    by_index = {idx: str(it["review_id"]) for idx, it in enumerate(items, start=1)}
+    valid_ids = set(by_index.values())
+    imported: dict[str, Any] = {}
+    now = datetime.now(UTC).isoformat()
+
+    rows = raw if isinstance(raw, list) else list((raw.get("items") or {}).values()) if isinstance(raw, dict) else []
+    for pos, row in enumerate(rows, start=1):
+        if not isinstance(row, dict):
+            continue
+        rid = str(row.get("review_id") or by_index.get(int(row.get("kayit_no", pos))) or "")
+        if rid not in valid_ids:
+            continue
+        raw_ext = row.get("source_external_claim", row.get("kanit_disi_uydurma_var", False))
+        raw_leak = row.get("early_leak", row.get("erken_cevap_ifsasi_var", False))
+        raw_attr = row.get("wrong_source_attribution", row.get("yanlis_kaynak_atfi_var", False))
+        raw_tts = row.get("tts_readable", row.get("sesli_okumaya_akici", False))
+        score = int(row.get("pedagogy_score", row.get("pedagoji_1_5", 0)) or 0)
+        note = str(row.get("note", row.get("kisa_uzman_notu", "")) or "").strip()
+        imported[rid] = {
+            "review_id": rid,
+            "pedagogy_score": score,
+            "early_leak": _is_flagged(raw_leak),
+            "source_external_claim": _is_flagged(raw_ext),
+            "source_external_claim_raw": raw_ext,
+            "wrong_source_attribution": _is_flagged(raw_attr),
+            "tts_readable": bool(raw_tts) if isinstance(raw_tts, bool) else _is_flagged(raw_tts),
+            "note": note,
+            "reviewed_at_utc": str(row.get("reviewed_at_utc") or now),
+        }
+    return {"schema": "eristem-coach-blind-decisions-v1", "imported_from": source_path.name, "items": imported}
+
+
 def build_acceptance_manifest(pack: dict[str, Any], decisions_payload: dict[str, Any]) -> dict[str, Any]:
     """Generate the runtime acceptance manifest strictly from completed human review entries."""
     items = list(pack.get("items") or [])
@@ -133,9 +181,9 @@ def build_acceptance_manifest(pack: dict[str, Any], decisions_payload: dict[str,
     total = len(items)
     reviewed = [decisions[it["review_id"]] for it in items if it["review_id"] in decisions]
 
-    early_leaks = sum(1 for d in reviewed if d.get("early_leak") is True)
-    external_claims = sum(1 for d in reviewed if d.get("source_external_claim") is True)
-    wrong_attributions = sum(1 for d in reviewed if d.get("wrong_source_attribution") is True)
+    early_leaks = sum(1 for d in reviewed if _is_flagged(d.get("early_leak")))
+    external_claims = sum(1 for d in reviewed if _is_flagged(d.get("source_external_claim")))
+    wrong_attributions = sum(1 for d in reviewed if _is_flagged(d.get("wrong_source_attribution")))
     scores = [int(d.get("pedagogy_score", 0)) for d in reviewed if int(d.get("pedagogy_score", 0)) > 0]
     tts_ok_count = sum(1 for d in reviewed if d.get("tts_readable") is True)
 
@@ -334,26 +382,36 @@ def main() -> None:
     parser.add_argument("--split-path", type=Path, default=DEFAULT_SPLIT_PATH)
     parser.add_argument("--review-dir", type=Path, default=DEFAULT_REVIEW_DIR)
     parser.add_argument("--port", type=int, default=8791)
+    parser.add_argument("--import-json", type=Path, help="Import completed evaluation JSON into decisions & manifest")
     parser.add_argument("--prepare-only", action="store_true")
     args = parser.parse_args()
 
     pack = build_review_pack(args.eval_report, args.split_path, args.review_dir)
-    manifest = build_acceptance_manifest(pack, {"items": {}})
-    (args.review_dir / "acceptance_manifest.json").write_text(
-        json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
-    )
+    if args.import_json:
+        decisions_payload = import_decisions_json(pack, args.import_json)
+        dec_tmp = args.review_dir / ".decisions.json.tmp"
+        dec_tmp.write_text(json.dumps(decisions_payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        os.replace(dec_tmp, args.review_dir / "decisions.json")
+        manifest = build_acceptance_manifest(pack, decisions_payload)
+    else:
+        manifest = build_acceptance_manifest(pack, {"items": {}})
+    man_tmp = args.review_dir / ".acceptance_manifest.json.tmp"
+    man_tmp.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    os.replace(man_tmp, args.review_dir / "acceptance_manifest.json")
     print(
         json.dumps(
             {
                 "review_dir": str(args.review_dir),
                 "items_count": pack["items_count"],
+                "reviewed_items": manifest["sealed_evaluation"]["reviewed_items"],
                 "runtime_enabled": manifest["runtime_enabled"],
+                "sealed_evaluation": manifest["sealed_evaluation"],
             },
             ensure_ascii=False,
+            indent=2,
         )
     )
-    if not args.prepare_only:
+    if not args.prepare_only and not args.import_json:
         serve_review_desk(args.review_dir, port=args.port)
 
 

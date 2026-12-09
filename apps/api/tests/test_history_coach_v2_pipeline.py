@@ -825,5 +825,54 @@ def test_connect_remote_servers_and_tunnel_registry(tmp_path: Path) -> None:
     assert reg_data["tts"]["auth_token"] == "abc"
 
 
+def test_blind_review_import_treats_partial_claims_strictly(tmp_path: Path) -> None:
+    import sys
+
+    scripts_dir = REPO_ROOT / "scripts"
+    if str(scripts_dir) not in sys.path:
+        sys.path.insert(0, str(scripts_dir))
+    import run_history_coach_blind_review as blind
+
+    pack = {
+        "candidate": "qwen3-14b-dora-simpo-v2",
+        "adapter_sha256": "a" * 64,
+        "items": [{"review_id": "blind-simpo-01"}, {"review_id": "blind-simpo-02"}],
+    }
+    ext_json = tmp_path / "review.json"
+    ext_json.write_text(
+        json.dumps(
+            [
+                {
+                    "kayit_no": 1,
+                    "pedagoji_1_5": 5,
+                    "erken_cevap_ifsasi_var": False,
+                    "kanit_disi_uydurma_var": False,
+                    "yanlis_kaynak_atfi_var": False,
+                    "sesli_okumaya_akici": True,
+                    "kisa_uzman_notu": "Temiz.",
+                },
+                {
+                    "kayit_no": 2,
+                    "pedagoji_1_5": 3,
+                    "erken_cevap_ifsasi_var": False,
+                    "kanit_disi_uydurma_var": "kismen",
+                    "yanlis_kaynak_atfi_var": False,
+                    "sesli_okumaya_akici": False,
+                    "kisa_uzman_notu": "Kismen kanit disi.",
+                },
+            ],
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    decisions = blind.import_decisions_json(pack, ext_json)
+    manifest = blind.build_acceptance_manifest(pack, decisions)
+    assert manifest["sealed_evaluation"]["reviewed_items"] == 2
+    assert manifest["sealed_evaluation"]["source_external_claim_rate"] == 0.5
+    assert manifest["sealed_evaluation"]["critical_safety_gate_passed"] is False
+    assert manifest["sealed_evaluation"]["tts_readability_pass_count"] == 1
+    assert manifest["runtime_enabled"] is False
+
+
 
 

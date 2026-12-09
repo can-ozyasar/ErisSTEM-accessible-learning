@@ -520,6 +520,9 @@ def _llm_hint(stage: str, context: CoachContext, learner_message: str) -> tuple[
             first_token_ms = decoded.get("first_token_ms") if isinstance(decoded, dict) else None
 
         has_evidence = bool(context.source_ids and context.evidence.strip())
+        conversation_text = " ".join(
+            [str(t.get("content") or "").strip() for t in context.conversation[-6:]] + [learner_message or ""]
+        ).strip()
 
         def _passes(candidate: str | None) -> tuple[bool, tuple[str, ...]]:
             if not isinstance(candidate, str):
@@ -534,6 +537,7 @@ def _llm_hint(stage: str, context: CoachContext, learner_message: str) -> tuple[
                         question_text=context.question_text,
                         choices=context.choices,
                         evidence_text=context.evidence,
+                        conversation_text=conversation_text,
                     )
                     return False, gate.reasons or ("answer_label_or_format",)
                 gate = socra_gate_check(
@@ -544,6 +548,7 @@ def _llm_hint(stage: str, context: CoachContext, learner_message: str) -> tuple[
                     question_text=context.question_text,
                     choices=context.choices,
                     evidence_text=context.evidence,
+                    conversation_text=conversation_text,
                 )
                 return gate.ok, gate.reasons
             return _safe_early_question(candidate), (() if _safe_early_question(candidate) else ("single_question_gate",))

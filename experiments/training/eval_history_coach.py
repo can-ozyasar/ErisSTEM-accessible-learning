@@ -25,6 +25,7 @@ except ImportError:
 from app.tutor_prompting import (
     build_self_repair_messages,
     build_tutor_messages,
+    extract_conversation_text,
     extract_prompt_context,
     format_evidence_block,
     inject_pedagogical_move,
@@ -257,6 +258,7 @@ def evaluate_endpoint(
         turn_total_ms = total_ms
         turn_ttfts_only = ttft_ms
         forbidden = (corr_choice,) if corr_choice else ()
+        conv_text = extract_conversation_text(messages)
 
         init_gate = socra_gate_check(
             reply,
@@ -267,6 +269,7 @@ def evaluate_endpoint(
             question_text=q_text,
             choices=choices,
             evidence_text=ev_text,
+            conversation_text=conv_text,
         )
         if init_gate.ok:
             initial_pass_count += 1
@@ -290,6 +293,7 @@ def evaluate_endpoint(
                 question_text=q_text,
                 choices=choices,
                 evidence_text=ev_text,
+                conversation_text=conv_text,
             )
             final_reply = rep_reply
             final_gate = rep_gate

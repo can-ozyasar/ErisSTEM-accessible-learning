@@ -928,6 +928,19 @@ def test_negative_stem_hint_and_turkish_fluency_gate() -> None:
     repaired = build_self_repair_messages(injected, "katli ederek", ("turkish_fluency_or_typo",))
     assert "katlederek" in repaired[0]["content"]
 
+    conv_gate = socra_gate_check(
+        "1924 Tevhid-i Tedrisat Kanunu ile ilköğretim zorunlu olmuştur.",
+        response_mode="guided_retry",
+        has_evidence=True,
+        check_groundedness=True,
+        question_text="Millet Mekteplerinin amacı nedir?",
+        evidence_text="Millet Mektepleri 1928'de açılmıştır.",
+        conversation_text="1924'teki kanun Tevhid-i Tedrisat'tı galiba.",
+    )
+    assert conv_gate.ok is True
+    assert not conv_gate.grounded_issues
+
+
 
 
 

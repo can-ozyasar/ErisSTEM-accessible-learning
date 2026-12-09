@@ -118,9 +118,10 @@ def audit_evidence_groundedness(
     question_text: str,
     choices: Iterable[str] = (),
     evidence_text: str = "",
+    conversation_text: str = "",
 ) -> tuple[bool, tuple[str, ...]]:
-    """VerifyRAG-style deterministic audit: ensure cited 4-digit years and Roman centuries appear in source/question."""
-    context_blob = " ".join([question_text or "", *(choices or ()), evidence_text or ""])
+    """VerifyRAG-style deterministic audit: ensure cited 4-digit years and Roman centuries appear in source/prompt context."""
+    context_blob = " ".join([question_text or "", *(choices or ()), evidence_text or "", conversation_text or ""])
     ctx_years = set(YEAR_CLAIM_RE.findall(context_blob))
     ctx_centuries = {m.upper() for m in CENTURY_CLAIM_RE.findall(context_blob)}
 
@@ -246,6 +247,7 @@ def socra_gate_check(
     question_text: str = "",
     choices: Iterable[str] = (),
     evidence_text: str = "",
+    conversation_text: str = "",
 ) -> GateResult:
     """SocraGate deterministic admission check enforcing pedagogy, grounding, and zero leak contracts."""
     text = re.sub(r"\s+", " ", (reply or "")).strip()
@@ -299,6 +301,7 @@ def socra_gate_check(
             question_text=question_text,
             choices=choices,
             evidence_text=evidence_text,
+            conversation_text=conversation_text,
         )
         if not grounded_ok:
             reasons.append("ungrounded_date_claim")
@@ -425,6 +428,15 @@ def extract_prompt_context(messages: list[dict[str, str]]) -> tuple[str, list[st
         evidence_text = e_match.group(1).strip()
 
     return question_text, choices, evidence_text
+
+
+def extract_conversation_text(messages: list[dict[str, str]]) -> str:
+    """Collect prior assistant/user dialogue turns so cited student dates aren't flagged as invented."""
+    return " ".join(
+        str(m.get("content") or "").strip()
+        for m in messages
+        if m.get("role") in {"user", "assistant"} and str(m.get("content") or "").strip()
+    )
 
 
 def strip_evidence_from_messages(messages: list[dict[str, str]]) -> list[dict[str, str]]:

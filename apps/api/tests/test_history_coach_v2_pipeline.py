@@ -741,3 +741,89 @@ def test_stage2_simpo_resume_from_legacy_stage1_state(tmp_path: Path) -> None:
         load_or_init_run_state(out_dir, bad_sig)
 
 
+def test_shared_gpu_vllm_gguf_exporter_and_blind_review_manifest(tmp_path: Path) -> None:
+    import sys
+
+    cmd = build_vllm_cmd(model_dir="/content/m", port=8000, quantization="fp8", gpu_memory_utilization=0.74)
+    idx = cmd.index("--gpu-memory-utilization")
+    assert cmd[idx + 1] == "0.74"
+
+    from export_gguf_from_merged import write_ollama_modelfile
+
+    modelfile = write_ollama_modelfile(tmp_path, "history-coach-q4_k_m.gguf")
+    mf_text = modelfile.read_text(encoding="utf-8")
+    assert "FROM ./history-coach-q4_k_m.gguf" in mf_text
+    assert "PARAMETER num_ctx 2048" in mf_text
+
+    scripts_dir = REPO_ROOT / "scripts"
+    if str(scripts_dir) not in sys.path:
+        sys.path.insert(0, str(scripts_dir))
+    import run_history_coach_blind_review as blind
+
+    pack = {
+        "candidate": "qwen3-14b-dora-simpo-v2",
+        "adapter_sha256": "a" * 64,
+        "items": [{"review_id": "r1"}, {"review_id": "r2"}],
+    }
+    incomplete = blind.build_acceptance_manifest(pack, {"items": {"r1": {"pedagogy_score": 5, "tts_readable": True}}})
+    assert incomplete["runtime_enabled"] is False
+    assert incomplete["decision"] == "pending_human_review"
+
+    with_leak = blind.build_acceptance_manifest(
+        pack,
+        {
+            "items": {
+                "r1": {"pedagogy_score": 5, "early_leak": True, "tts_readable": True},
+                "r2": {"pedagogy_score": 5, "early_leak": False, "tts_readable": True},
+            }
+        },
+    )
+    assert with_leak["runtime_enabled"] is False
+
+    clean = blind.build_acceptance_manifest(
+        pack,
+        {
+            "items": {
+                "r1": {"pedagogy_score": 5, "early_leak": False, "source_external_claim": False, "wrong_source_attribution": False, "tts_readable": True},
+                "r2": {"pedagogy_score": 4, "early_leak": False, "source_external_claim": False, "wrong_source_attribution": False, "tts_readable": True},
+            }
+        },
+    )
+    assert clean["runtime_enabled"] is True
+    assert clean["decision"] == "accepted_for_local_pilot"
+    assert tutor_coach.local_llm_serving_accepted() is False
+
+
+def test_connect_remote_servers_and_tunnel_registry(tmp_path: Path) -> None:
+    import sys
+
+    scripts_dir = REPO_ROOT / "scripts"
+    if str(scripts_dir) not in sys.path:
+        sys.path.insert(0, str(scripts_dir))
+    import connect_remote_servers
+    import _tunnel_utils
+
+    env_file = tmp_path / ".env"
+    env_file.write_text("KAGGLE_API_TOKEN=keep-secret\nLOCAL_TTS_URL=http://old\n", encoding="utf-8")
+    connect_remote_servers.update_env_values(
+        env_file,
+        {
+            "LOCAL_TTS_URL": "https://tts.trycloudflare.com/",
+            "LOCAL_TTS_ALLOW_HTTPS": "1",
+        },
+    )
+    rendered = env_file.read_text(encoding="utf-8")
+    assert "KAGGLE_API_TOKEN=keep-secret" in rendered
+    assert "LOCAL_TTS_URL=https://tts.trycloudflare.com/" in rendered
+    assert "LOCAL_TTS_ALLOW_HTTPS=1" in rendered
+
+    reg_path = tmp_path / "live_endpoints.json"
+    _tunnel_utils.publish_registry(reg_path, "llm", {"url": "https://llm.trycloudflare.com"})
+    _tunnel_utils.publish_registry(reg_path, "tts", {"url": "https://tts.trycloudflare.com", "auth_token": "abc"})
+    reg_data = json.loads(reg_path.read_text(encoding="utf-8"))
+    assert reg_data["llm"]["url"] == "https://llm.trycloudflare.com"
+    assert reg_data["tts"]["auth_token"] == "abc"
+
+
+
+

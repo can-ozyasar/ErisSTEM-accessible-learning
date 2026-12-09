@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import time
 import urllib.request
+from collections import deque
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Callable
@@ -81,22 +82,28 @@ def supervise_tunnel(
 ) -> None:
     """Keep a cloudflared Quick Tunnel alive across drops without restarting the GPU model."""
     cf = ensure_cloudflared()
+    fail_streak = 0
     while server_proc.poll() is None:
         tunnel_proc = subprocess.Popen(
-            [cf, "tunnel", "--no-autoupdate", "--url", f"http://127.0.0.1:{port}"],
+            [cf, "tunnel", "--no-autoupdate", "--protocol", "http2", "--url", f"http://127.0.0.1:{port}"],
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
         )
         announced = False
+        tail_lines: deque[str] = deque(maxlen=5)
         try:
             assert tunnel_proc.stdout is not None
             for line in tunnel_proc.stdout:
                 if server_proc.poll() is not None:
                     break
+                stripped = line.strip()
+                if stripped:
+                    tail_lines.append(stripped)
                 match = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", line)
                 if match and not announced:
                     announced = True
+                    fail_streak = 0
                     public_url = match.group(0)
                     if registry_path and registry_key:
                         publish_registry(
@@ -110,5 +117,10 @@ def supervise_tunnel(
             if tunnel_proc.poll() is None:
                 tunnel_proc.terminate()
         if server_proc.poll() is None:
-            print("Tünel bağlantısı koptu; GPU modeli kapanmadan 2 sn içinde yenileniyor...", flush=True)
-            time.sleep(2)
+            fail_streak += 1
+            delay_s = min(30, 3 * fail_streak) if not announced else 2
+            if not announced and tail_lines:
+                print(f"Tünel alınamadı ({tail_lines[-1][:180]}); {delay_s} sn sonra yeniden deneniyor...", flush=True)
+            else:
+                print(f"Tünel bağlantısı koptu; GPU modeli kapanmadan {delay_s} sn içinde yenileniyor...", flush=True)
+            time.sleep(delay_s)

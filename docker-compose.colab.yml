@@ -1,0 +1,8 @@
+# Opt-in outbound HTTPS access for Colab vLLM and Chatterbox V5 TTS tunnels.
+# API host ports remain unpublished; use only when connecting local pilot API
+# to an active Colab GPU tunnel via `./baslat.sh colab-baslat`.
+services:
+  api:
+    networks:
+      internal: {}
+      edge: {}

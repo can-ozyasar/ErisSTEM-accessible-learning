@@ -7,7 +7,13 @@ services:
       DATABASE_URL: postgresql+psycopg://eristem:eristem@db:5432/eristem
       OBJECT_STORAGE_BACKEND: local
       DERIVED_ROOT: /private/derived
-      LOCAL_TTS_URL: http://tts:5000/synthesize
+      LOCAL_TTS_URL: ${LOCAL_TTS_URL:-http://tts:5000/synthesize}
+      LOCAL_TTS_FALLBACK_URL: ${LOCAL_TTS_FALLBACK_URL:-http://tts:5000/synthesize}
+      LOCAL_TTS_ALLOW_HTTPS: ${LOCAL_TTS_ALLOW_HTTPS:-0}
+      LOCAL_TTS_AUTH_TOKEN: ${LOCAL_TTS_AUTH_TOKEN:-}
+      LOCAL_TTS_VOICE_CACHE_VERSION: ${LOCAL_TTS_VOICE_CACHE_VERSION:-}
+      LOCAL_TTS_TIMEOUT_SECONDS: ${LOCAL_TTS_TIMEOUT_SECONDS:-30}
+      LOCAL_TTS_PREWARM: ${LOCAL_TTS_PREWARM:-0}
       LOCAL_TTS_CACHE_ROOT: /private/tts-cache
       LOCAL_TTS_DEMO_ROOT: /private/tts-v5-demo
       LOCAL_TTS_DEMO_EXTRA_ROOT: /private/tts-v5-extra/installed
@@ -23,6 +29,12 @@ services:
       # Set only with the gpu profile. Without this endpoint the API uses its
       # answer-key-isolated deterministic coaching fallback.
       LOCAL_TUTOR_LLM_URL: ${LOCAL_TUTOR_LLM_URL:-}
+      LOCAL_TUTOR_LLM_FORMAT: ${LOCAL_TUTOR_LLM_FORMAT:-openai}
+      LOCAL_TUTOR_LLM_MODEL: ${LOCAL_TUTOR_LLM_MODEL:-eristem-history-coach}
+      LOCAL_TUTOR_LLM_API_KEY: ${LOCAL_TUTOR_LLM_API_KEY:-}
+      LOCAL_TUTOR_DIALOGUE_V2: ${LOCAL_TUTOR_DIALOGUE_V2:-1}
+      LOCAL_TUTOR_BRIDGE_HINTS: ${LOCAL_TUTOR_BRIDGE_HINTS:-1}
+      LOCAL_TUTOR_LLM_PREWARM: ${LOCAL_TUTOR_LLM_PREWARM:-0}
       # Enabling the endpoint also requires a private, sealed-evaluation and
       # expert-review acceptance manifest. Empty keeps the LLM route closed.
       LOCAL_TUTOR_LLM_ACCEPTANCE_MANIFEST: ${LOCAL_TUTOR_LLM_ACCEPTANCE_MANIFEST:-}
@@ -66,6 +78,7 @@ services:
       - ./data/private/tts-v5-ayt-deneme1-installed-v1:/private/tts-v5-ayt-deneme1:ro
       - ./data/private/yks-ayt-source-v1:/private/architecture:ro
       - ./data/private/ayt-history-exam:/private/ayt-history-exam:ro
+      - ./data/private/expert_review_simpo_v2:/private/expert-review:ro
       - tts_audio_cache:/private/tts-cache
     depends_on:
       db:

@@ -3,14 +3,11 @@ from __future__ import annotations
 
 import argparse
 import json
-import re
-import shutil
 import subprocess
 import sys
-import time
-import urllib.request
 from pathlib import Path
-from typing import Any
+
+from _tunnel_utils import supervise_tunnel, wait_http_ready
 
 DEFAULT_SPECULATIVE_MODELS: dict[str, str] = {
     "eagle3": "RedHatAI/Qwen3-14B-speculator.eagle3",
@@ -25,6 +22,7 @@ def build_vllm_cmd(
     served_model_name: str = "eristem-history-coach",
     max_model_len: int = 2048,
     quantization: str = "auto",
+    gpu_memory_utilization: float = 0.90,
     speculative_method: str = "none",
     speculative_model: str = "",
     num_speculative_tokens: int = 3,
@@ -46,7 +44,7 @@ def build_vllm_cmd(
         str(max_model_len),
         "--enable-prefix-caching",
         "--gpu-memory-utilization",
-        "0.90",
+        f"{gpu_memory_utilization:.2f}",
     ]
     resolved_quant = quantization
     if resolved_quant == "auto":
@@ -106,6 +104,7 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--max-model-len", type=int, default=2048)
     parser.add_argument("--quantization", default="auto", choices=("auto", "none", "fp8", "awq", "bitsandbytes"))
+    parser.add_argument("--gpu-memory-utilization", type=float, default=0.90)
     parser.add_argument(
         "--speculative-method",
         default="none",
@@ -119,7 +118,8 @@ def main() -> None:
     )
     parser.add_argument("--num-speculative-tokens", type=int, default=3)
     parser.add_argument("--ready-timeout", type=int, default=600, help="Seconds to wait for vLLM engine readiness")
-    parser.add_argument("--tunnel", action="store_true", help="Expose temporary HTTPS URL via cloudflared")
+    parser.add_argument("--tunnel", action="store_true", help="Expose temporary HTTPS URL via cloudflared (auto-reconnects)")
+    parser.add_argument("--registry-file", type=Path, help="Optional JSON file to publish active tunnel URL")
     args = parser.parse_args()
 
     cmd = build_vllm_cmd(
@@ -128,44 +128,40 @@ def main() -> None:
         served_model_name=args.served_model_name,
         max_model_len=args.max_model_len,
         quantization=args.quantization,
+        gpu_memory_utilization=args.gpu_memory_utilization,
         speculative_method=args.speculative_method,
         speculative_model=args.speculative_model,
         num_speculative_tokens=args.num_speculative_tokens,
     )
     print("Başlatılıyor:", " ".join(cmd), flush=True)
     vllm_proc = subprocess.Popen(cmd)
-    tunnel_proc = None
     try:
-        _wait_ready(args.port, timeout_s=args.ready_timeout, proc=vllm_proc)
+        wait_http_ready(args.port, timeout_s=args.ready_timeout, proc=vllm_proc, label="vLLM")
         print(f"vLLM hazır: http://127.0.0.1:{args.port}/v1/chat/completions", flush=True)
         if args.tunnel:
-            cf = shutil.which("cloudflared")
-            if not cf:
-                raise FileNotFoundError("cloudflared ikili dosyası bulunamadı")
-            tunnel_proc = subprocess.Popen(
-                [cf, "tunnel", "--url", f"http://127.0.0.1:{args.port}"],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
+            def _print_llm_env(public_url: str) -> None:
+                print(
+                    "\nYerel bağlama tek komutu:\n"
+                    f"python3 scripts/connect_remote_servers.py --llm-url {public_url}/v1/chat/completions --verify-live\n\n"
+                    "Veya .env için:\n"
+                    f"LOCAL_TUTOR_LLM_URL={public_url}/v1/chat/completions\n"
+                    "LOCAL_TUTOR_LLM_FORMAT=openai\n"
+                    f"LOCAL_TUTOR_LLM_MODEL={args.served_model_name}\n"
+                    "LOCAL_TUTOR_DIALOGUE_V2=1\n",
+                    flush=True,
+                )
+
+            supervise_tunnel(
+                server_proc=vllm_proc,
+                port=args.port,
+                on_url=_print_llm_env,
+                registry_path=args.registry_file,
+                registry_key="llm",
+                registry_extra={"model": args.served_model_name},
             )
-            assert tunnel_proc.stdout is not None
-            for line in tunnel_proc.stdout:
-                match = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", line)
-                if match:
-                    public_url = match.group(0)
-                    print(
-                        "\nYerel backend .env için:\n"
-                        f"LOCAL_TUTOR_LLM_URL={public_url}/v1/chat/completions\n"
-                        "LOCAL_TUTOR_LLM_FORMAT=openai\n"
-                        f"LOCAL_TUTOR_LLM_MODEL={args.served_model_name}\n"
-                        "LOCAL_TUTOR_DIALOGUE_V2=1\n",
-                        flush=True,
-                    )
-                    break
-        vllm_proc.wait()
+        else:
+            vllm_proc.wait()
     finally:
-        if tunnel_proc and tunnel_proc.poll() is None:
-            tunnel_proc.terminate()
         if vllm_proc.poll() is None:
             vllm_proc.terminate()
 

@@ -30,6 +30,13 @@ case "$ACTION" in
     echo "Uygulama hazır: http://localhost:5173"
     echo "Servis durumu için: ./baslat.sh durum"
     ;;
+  colab-baslat)
+    echo "ErişSTEM servisleri Colab vLLM/V5-TTS tünel ağıyla başlatılıyor..."
+    LOCAL_UID="$(id -u)" LOCAL_GID="$(id -g)" docker compose -f docker-compose.yml -f docker-compose.colab.yml up -d --build --wait --wait-timeout 180
+    echo
+    echo "Uygulama hazır (Colab tünel ağı etkin): http://localhost:5173"
+    echo "Servis durumu için: ./baslat.sh durum"
+    ;;
   durdur)
     docker compose stop
     echo "Servisler durduruldu. Veritabanı verisi korunur."

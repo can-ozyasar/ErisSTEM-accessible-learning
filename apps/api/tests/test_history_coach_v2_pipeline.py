@@ -940,6 +940,20 @@ def test_negative_stem_hint_and_turkish_fluency_gate() -> None:
     assert conv_gate.ok is True
     assert not conv_gate.grounded_issues
 
+    short_leak_gate = socra_gate_check(
+        "Bu cephe 1923'te Cumhuriyet Halk Fırkası adını aldı; hangi seçenek?",
+        response_mode="guided_retry",
+        has_evidence=True,
+        forbidden_phrases=("Halk Fırkası",),
+        question_text="Anadolu ve Rumeli Müdâfaa-i Hukuk Grubu hangisine dönüştürülmüştür?",
+    )
+    assert not short_leak_gate.ok
+    assert "correct_choice_verbatim_leak" in short_leak_gate.reasons
+
+    vllm_fp8_cmd = build_vllm_cmd(model_dir="/content/m", port=8000, quantization="fp8")
+    assert "--kv-cache-dtype" not in vllm_fp8_cmd
+
+
 
 
 

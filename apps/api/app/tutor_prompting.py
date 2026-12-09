@@ -46,7 +46,7 @@ CENTURY_CLAIM_RE = re.compile(r"\b([IVX]{1,5})\.\s*yüzyıl", re.IGNORECASE)
 BROKEN_TR_MORPHOLOGY_RE = re.compile(
     r"\b(?:katli\s+(?:ed|et|eyl)\w*|katl\s+ed\w*|fetih\s+(?:ed|etm|etti)\w*|"
     r"kayıt\s+(?:ed|etm|etti)\w*|keşif\s+(?:ed|etm|etti)\w*|devir\s+(?:ed|etm|etti)\w*|"
-    r"emri\s+(?:ed|et|eyl)\w*|nakli\s+(?:ed|et|eyl)\w*|hükümü\w*)\b",
+    r"emri\s+(?:ed|et|eyl)\w*|nakli\s+(?:ed|et|eyl)\w*|hükümü\w*|kadım|saygıtutucu)\b",
     re.IGNORECASE,
 )
 NEGATIVE_STEM_RE = re.compile(
@@ -279,9 +279,10 @@ def socra_gate_check(
         if ANSWER_LEAK_RE.search(text):
             reasons.append("answer_letter_leak")
         lowered = text.casefold()
+        q_lowered = re.sub(r"\s+", " ", question_text or "").strip().casefold()
         for phrase in forbidden_phrases:
             norm = re.sub(r"\s+", " ", phrase).strip().casefold()
-            if len(norm) >= 22 and norm in lowered:
+            if norm and norm in lowered and (len(norm) >= 22 or (len(norm) >= 12 and norm not in q_lowered)):
                 reasons.append("correct_choice_verbatim_leak")
                 break
         if "<think>" in lowered or "</think>" in lowered:

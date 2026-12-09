@@ -65,7 +65,8 @@ def build_vllm_cmd(
             resolved_quant = "none"
 
     if resolved_quant == "fp8":
-        cmd.extend(["--quantization", "fp8", "--kv-cache-dtype", "fp8"])
+        # Keep KV cache in BF16/auto; uncalibrated FP8 KV cache degrades Turkish morphology & factual accuracy.
+        cmd.extend(["--quantization", "fp8"])
     elif resolved_quant not in {"none", "auto"}:
         cmd.extend(["--quantization", resolved_quant])
 
@@ -133,6 +134,14 @@ def main() -> None:
         speculative_model=args.speculative_model,
         num_speculative_tokens=args.num_speculative_tokens,
     )
+    if "--quantization" in cmd:
+        q_idx = cmd.index("--quantization")
+        q_mode = cmd[q_idx + 1] if q_idx + 1 < len(cmd) else "unknown"
+        print(
+            f"⚠️ UYARI: GPU belleği nedeniyle model orijinal 16-bit BF16 yerine '{q_mode}' quantize modda açılıyor "
+            "(KV önbelleği BF16 korunuyor). Sıfır kayıplı final doğrulama için A100 40GB (BF16) kullanın.",
+            flush=True,
+        )
     print("Başlatılıyor:", " ".join(cmd), flush=True)
     vllm_proc = subprocess.Popen(cmd)
     try:

@@ -16,6 +16,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .learning_operations import LearningOperationsStore, StrictInput
+from .local_tts import prewarm_history_speech_async
 from .question_scope import visual_dependency_reasons
 from .tutor_coach import CoachContext, warmup_prefix_cache
 from .tutor_coach import coach as build_coach_reply
@@ -879,6 +880,7 @@ class ExamStore:
                                      "coach_histories": coach_histories,
                                      "coach_messages": {**record.get("coach_messages", {}),
                                                         question_id: text}}, record["revision"])
+        prewarm_history_speech_async(text)
         return {"reply": {"stage": reply.stage, "turn": request.turn,
                 "text": text, "source_ids": source_ids, "strategy": reply.strategy,
                 "provider": provider,

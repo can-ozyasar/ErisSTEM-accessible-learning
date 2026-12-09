@@ -21,36 +21,51 @@ MAX_SPOKEN_TEXT_CHARS = 8_000
 MAX_AUDIO_BYTES = 32 * 1024 * 1024
 VOICE_CACHE_VERSION = "piper-tr_TR-dfki-medium-v1"
 _CACHE_LOCKS = tuple(threading.Lock() for _ in range(64))
+_LAST_USED_FALLBACK = threading.local()
 
 
 class LocalTtsUnavailable(RuntimeError):
     """The optional local service is disabled, unavailable, or unsafe."""
 
 
+def _allowed_tts_endpoint(raw: str) -> str | None:
+    value = (raw or "").strip()
+    if value.startswith("http://"):
+        return value
+    allow_https = os.getenv("LOCAL_TTS_ALLOW_HTTPS", "").casefold().strip() in {"1", "true", "yes"}
+    if allow_https and value.startswith("https://"):
+        return value
+    return None
+
+
 def local_tts_url() -> str | None:
-    """Return an internal-only endpoint when local synthesis was configured."""
-    value = os.getenv("LOCAL_TTS_URL", "").strip()
-    if not value.startswith("http://"):
-        return None
-    return value
+    """Return an internal-only HTTP endpoint, or an explicitly opted-in HTTPS tunnel."""
+    return _allowed_tts_endpoint(os.getenv("LOCAL_TTS_URL", ""))
 
 
-def synthesize_verified_text(text: str) -> bytes:
-    """Request a bounded WAV from Piper without exposing an arbitrary TTS API."""
-    endpoint = local_tts_url()
-    if endpoint is None or not text.strip() or len(text) > MAX_SPOKEN_TEXT_CHARS:
-        raise LocalTtsUnavailable("local_tts_unavailable")
+def local_tts_fallback_url() -> str | None:
+    """Return the configured fallback HTTP/HTTPS TTS endpoint (typically internal Piper)."""
+    primary = local_tts_url()
+    fallback = _allowed_tts_endpoint(os.getenv("LOCAL_TTS_FALLBACK_URL", ""))
+    if fallback and fallback != primary:
+        return fallback
+    return None
+
+
+def _post_tts_wav(endpoint: str, text: str, *, include_auth: bool, timeout: float) -> bytes:
+    headers = {"Content-Type": "application/json", "Accept": "audio/wav"}
+    if include_auth:
+        auth_token = os.getenv("LOCAL_TTS_AUTH_TOKEN", "").strip()
+        if auth_token:
+            headers["Authorization"] = f"Bearer {auth_token}"
     request = Request(
         endpoint,
         data=json.dumps({"text": text}, ensure_ascii=False).encode("utf-8"),
-        headers={"Content-Type": "application/json", "Accept": "audio/wav"},
+        headers=headers,
         method="POST",
     )
     try:
-        timeout = float(os.getenv("LOCAL_TTS_TIMEOUT_SECONDS", "30"))
-        if not 1 <= timeout <= 600:
-            raise ValueError("invalid_timeout")
-        with urlopen(request, timeout=timeout) as response:  # nosec B310: configured internal service
+        with urlopen(request, timeout=timeout) as response:  # nosec B310: configured internal/opt-in service
             body = response.read(MAX_AUDIO_BYTES + 1)
     except (HTTPError, URLError, OSError, TimeoutError, ValueError) as error:
         raise LocalTtsUnavailable("local_tts_unavailable") from error
@@ -61,6 +76,31 @@ def synthesize_verified_text(text: str) -> bytes:
     if not is_wav or not 44 <= len(body) <= MAX_AUDIO_BYTES:
         raise LocalTtsUnavailable("invalid_local_tts_response")
     return body
+
+
+def synthesize_verified_text(text: str) -> bytes:
+    """Request a bounded WAV from primary V5/Piper TTS, falling back seamlessly to Piper on outage."""
+    _LAST_USED_FALLBACK.used = False
+    endpoint = local_tts_url()
+    fallback = local_tts_fallback_url()
+    if (endpoint is None and fallback is None) or not text.strip() or len(text) > MAX_SPOKEN_TEXT_CHARS:
+        raise LocalTtsUnavailable("local_tts_unavailable")
+    try:
+        timeout = float(os.getenv("LOCAL_TTS_TIMEOUT_SECONDS", "30"))
+        if not 1 <= timeout <= 600:
+            raise ValueError("invalid_timeout")
+    except ValueError as error:
+        raise LocalTtsUnavailable("local_tts_unavailable") from error
+
+    if endpoint is not None:
+        try:
+            return _post_tts_wav(endpoint, text, include_auth=True, timeout=timeout)
+        except LocalTtsUnavailable:
+            if fallback is None:
+                raise
+    assert fallback is not None
+    _LAST_USED_FALLBACK.used = True
+    return _post_tts_wav(fallback, text, include_auth=False, timeout=min(timeout, 30.0))
 
 
 def _cache_root() -> Path | None:
@@ -100,12 +140,17 @@ def synthesize_cached_verified_text(text: str) -> bytes:
         except OSError:
             pass
         audio = synthesize_verified_text(text)
+        cache_target = target
+        if getattr(_LAST_USED_FALLBACK, "used", False):
+            # Do not overwrite the primary V5 cache slot with Piper fallback audio.
+            fb_digest = hashlib.sha256(f"{VOICE_CACHE_VERSION}\0{text}".encode()).hexdigest()
+            cache_target = root / f"{fb_digest}.wav"
         temporary: Path | None = None
         try:
             with NamedTemporaryFile(dir=root, prefix=".audio-", suffix=".tmp", delete=False) as temp:
                 temporary = Path(temp.name)
                 temp.write(audio)
-            temporary.replace(target)
+            temporary.replace(cache_target)
         except OSError:
             if temporary is not None:
                 temporary.unlink(missing_ok=True)
@@ -117,3 +162,19 @@ def synthesize_history_text(text: str) -> bytes:
     from .history_speech import history_spoken_text
 
     return synthesize_cached_verified_text(history_spoken_text(text))
+
+
+def prewarm_history_speech_async(text: str) -> None:
+    """Best-effort background TTS synthesis so cached audio is ready when playback requests arrive."""
+    if os.getenv("LOCAL_TTS_PREWARM", "").casefold().strip() not in {"1", "true", "yes"}:
+        return
+    if not text.strip() or (local_tts_url() is None and local_tts_fallback_url() is None):
+        return
+
+    def _run() -> None:
+        try:
+            synthesize_history_text(text)
+        except Exception:
+            pass
+
+    threading.Thread(target=_run, daemon=True).start()

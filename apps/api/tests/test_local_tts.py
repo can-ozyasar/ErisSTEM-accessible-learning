@@ -177,3 +177,53 @@ def test_private_review_audio_requires_an_exact_finetuned_v5_asset(tmp_path, mon
     assert received == [("question", "authoring-001", "Doğrulanmış soru.")]
     monkeypatch.setattr(main, "resolve_demo_audio", lambda *_: None)
     assert client.post("/v1/review/ayt-history/audio/authoring-001", headers={"X-Role": "reviewer"}).status_code == 503
+
+
+def test_local_tts_https_opt_in_and_bearer_auth(monkeypatch):
+    monkeypatch.setenv("LOCAL_TTS_URL", "https://v5-tts.trycloudflare.com/")
+    monkeypatch.delenv("LOCAL_TTS_ALLOW_HTTPS", raising=False)
+    assert local_tts.local_tts_url() is None
+
+    monkeypatch.setenv("LOCAL_TTS_ALLOW_HTTPS", "1")
+    monkeypatch.setenv("LOCAL_TTS_AUTH_TOKEN", "secret-v5-token")
+    assert local_tts.local_tts_url() == "https://v5-tts.trycloudflare.com/"
+
+    captured_headers = {}
+    piper_wav = b"RIFF" + b"0" * 4 + b"WAVE" + b"0" * 32
+
+    def _fake_urlopen(req, timeout=30):
+        captured_headers.update(dict(req.header_items()))
+        return FakeResponse(piper_wav, "audio/wav")
+
+    monkeypatch.setattr(local_tts, "urlopen", _fake_urlopen)
+    assert local_tts.synthesize_verified_text("Deneme cümlesi.") == piper_wav
+    assert captured_headers.get("Authorization") == "Bearer secret-v5-token"
+
+
+def test_local_tts_automatic_piper_fallback_preserves_v5_cache(monkeypatch, tmp_path):
+    monkeypatch.setenv("LOCAL_TTS_CACHE_ROOT", str(tmp_path))
+    monkeypatch.setenv("LOCAL_TTS_URL", "https://v5-tts.trycloudflare.com/")
+    monkeypatch.setenv("LOCAL_TTS_ALLOW_HTTPS", "1")
+    monkeypatch.setenv("LOCAL_TTS_FALLBACK_URL", "http://tts:5000/synthesize")
+    monkeypatch.setenv("LOCAL_TTS_VOICE_CACHE_VERSION", "chatterbox-v5-8ec3a331")
+
+    piper_wav = b"RIFF" + b"P" * 4 + b"WAVE" + b"P" * 32
+    v5_wav = b"RIFF" + b"V" * 4 + b"WAVE" + b"V" * 32
+    seen_urls = []
+
+    def _failover_urlopen(req, timeout=30):
+        seen_urls.append(req.full_url)
+        if req.full_url.startswith("https://"):
+            raise URLError("tunnel dropped")
+        return FakeResponse(piper_wav, "audio/wav")
+
+    monkeypatch.setattr(local_tts, "urlopen", _failover_urlopen)
+    # Primary fails -> falls back to Piper cleanly without throwing 503.
+    assert local_tts.synthesize_cached_verified_text("Deneme") == piper_wav
+    assert seen_urls == ["https://v5-tts.trycloudflare.com/", "http://tts:5000/synthesize"]
+
+    # When primary recovers, V5 cache slot was NOT poisoned by Piper audio, so V5 audio is fetched & cached.
+    monkeypatch.setattr(local_tts, "urlopen", lambda req, timeout=30: FakeResponse(v5_wav, "audio/wav"))
+    assert local_tts.synthesize_cached_verified_text("Deneme") == v5_wav
+    assert local_tts.synthesize_cached_verified_text("Deneme") == v5_wav
+

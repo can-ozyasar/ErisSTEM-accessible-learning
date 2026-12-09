@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import io
 import os
 import threading
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
@@ -51,7 +52,13 @@ class SynthesisRequest(BaseModel):
     text: str = Field(min_length=1, max_length=MAX_TEXT_CHARS)
 
 
-def create_app(model_dir: Path, reference: Path, device: str = "cuda") -> FastAPI:
+def create_app(
+    model_dir: Path,
+    reference: Path,
+    device: str = "cuda",
+    *,
+    auth_token: str | None = None,
+) -> FastAPI:
     """Create an offline service. Model identity is checked before loading."""
     os.environ["HF_HUB_OFFLINE"] = "1"
     os.environ["TRANSFORMERS_OFFLINE"] = "1"
@@ -75,14 +82,35 @@ def create_app(model_dir: Path, reference: Path, device: str = "cuda") -> FastAP
     model.ve.eval()
     model.s3gen.eval()
     lock = threading.Lock()
+    warmed_up = False
+    if os.getenv("ERISTEM_V5_SKIP_WARMUP", "").casefold().strip() not in {"1", "true", "yes"}:
+        try:
+            with lock, torch.inference_mode():
+                _ = model.generate("Hazır.", language_id="tr", audio_prompt_path=str(reference))
+            warmed_up = True
+        except Exception:
+            warmed_up = False
     app = FastAPI(title="ErişSTEM local V5 speech")
 
     @app.get("/health")
     def health() -> dict[str, str]:
-        return {"status": "ready", "model": "chatterbox-v3-t3-v5", "device": device}
+        return {
+            "status": "ready",
+            "model": "chatterbox-v3-t3-v5",
+            "device": device,
+            "warmed_up": str(warmed_up).lower(),
+        }
+
+    expected_token = (auth_token or "").strip()
 
     @app.post("/")
-    def synthesize(request: SynthesisRequest) -> Response:
+    def synthesize(request: SynthesisRequest, authorization: str | None = Header(default=None)) -> Response:
+        if expected_token:
+            supplied = (authorization or "").strip()
+            prefix = "Bearer "
+            token = supplied[len(prefix) :].strip() if supplied.startswith(prefix) else ""
+            if not token or not hmac.compare_digest(token, expected_token):
+                raise HTTPException(status_code=401, detail="unauthorized")
         try:
             chunks = split_text(request.text)
         except ValueError as exc:
@@ -115,8 +143,16 @@ def main() -> None:
     reference = os.environ.get("ERISTEM_V5_REFERENCE_WAV", "").strip()
     if not model_dir or not reference:
         raise RuntimeError("set_model_dir_and_reference_wav")
-    application = create_app(Path(model_dir), Path(reference), os.getenv("ERISTEM_V5_DEVICE", "cuda"))
-    uvicorn.run(application, host="127.0.0.1", port=8765)
+    host = os.environ.get("ERISTEM_V5_HOST", "127.0.0.1").strip() or "127.0.0.1"
+    port = int(os.environ.get("ERISTEM_V5_PORT", "8765"))
+    auth_token = os.environ.get("ERISTEM_V5_AUTH_TOKEN", "").strip() or None
+    application = create_app(
+        Path(model_dir),
+        Path(reference),
+        os.getenv("ERISTEM_V5_DEVICE", "cuda"),
+        auth_token=auth_token,
+    )
+    uvicorn.run(application, host=host, port=port)
 
 
 if __name__ == "__main__":

@@ -46,7 +46,7 @@ from .knowledge_architecture import (
     load_pilot_snapshot,
 )
 from .learning_operations import LearningOperationsStore, LearningRecord
-from .local_tts import LocalTtsUnavailable, synthesize_history_text
+from .local_tts import LocalTtsUnavailable, prewarm_history_speech_async, synthesize_history_text
 from .kaggle_llm_bridge import KaggleLlmBridgeStore, KaggleLlmJobCreate
 from .kaggle_tts_bridge import KaggleTtsStore, TtsJobCreate
 from .pipeline.tutor_qlora_readiness import assess as assess_tutor_readiness
@@ -941,6 +941,7 @@ def question_bank_router(store: LearningOperationsStore):
                     "last_choice": turn.selected_choice, "repeat_attempts": repeat_attempts,
                     "conversation": next_conversation},
                    (prior or {}).get("revision", 0))
+        prewarm_history_speech_async(reply.short_spoken_text)
         return {"session_id": session_id, **reply.model_dump(),
                 "evidence_cards": [{"role": item.get("evidence_role", "primary"), "source_id": item["id"],
                                     "text": item.get("evidence_quote", item["text"][:240])} for item in sources],

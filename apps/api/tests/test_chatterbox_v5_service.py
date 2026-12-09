@@ -22,3 +22,28 @@ def test_wrong_model_is_rejected_before_loading_dependencies(tmp_path):
     (tmp_path / "t3_mtl23ls_v3.safetensors").write_bytes(b"wrong model")
     with pytest.raises(RuntimeError, match="checksum_mismatch"):
         create_app(tmp_path, tmp_path / "voice.wav")
+
+
+def test_colab_v5_launcher_env_and_missing_weight_guard(tmp_path):
+    import sys
+    from pathlib import Path
+
+    serving_dir = Path(__file__).resolve().parents[3] / "experiments/serving"
+    if str(serving_dir) not in sys.path:
+        sys.path.insert(0, str(serving_dir))
+    import serve_colab_chatterbox_v5 as launcher
+
+    with pytest.raises(FileNotFoundError):
+        launcher.ensure_v5_weight(tmp_path)
+
+    env = launcher.build_v5_env(
+        model_dir=tmp_path,
+        reference_wav=tmp_path / "ref.wav",
+        host="0.0.0.0",
+        port=8765,
+        device="cuda",
+        auth_token="tok-123",
+    )
+    assert env["ERISTEM_V5_HOST"] == "0.0.0.0"
+    assert env["ERISTEM_V5_PORT"] == "8765"
+    assert env["ERISTEM_V5_AUTH_TOKEN"] == "tok-123"

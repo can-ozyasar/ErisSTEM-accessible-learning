@@ -227,3 +227,30 @@ def test_local_tts_automatic_piper_fallback_preserves_v5_cache(monkeypatch, tmp_
     assert local_tts.synthesize_cached_verified_text("Deneme") == v5_wav
     assert local_tts.synthesize_cached_verified_text("Deneme") == v5_wav
 
+
+def test_prewarm_missing_units_is_resumable_and_skips_cached(tmp_path):
+    from app.prewarm_exam_audio import cache_digest, prewarm_missing_units
+
+    vv = "chatterbox-v5-8ec3a331"
+    d1 = cache_digest(vv, "Birinci soru.")
+    d2 = cache_digest(vv, "İkinci soru.")
+    v5_wav = b"RIFF" + b"V" * 4 + b"WAVE" + b"V" * 32
+    (tmp_path / f"{d1}.wav").write_bytes(v5_wav)
+
+    calls = []
+
+    def _synth(_url, text):
+        calls.append(text)
+        return v5_wav
+
+    summary = prewarm_missing_units(
+        [(d1, "Birinci soru."), (d2, "İkinci soru.")],
+        cache_root=tmp_path,
+        tts_url="https://v5.example/",
+        synth_fn=_synth,
+    )
+    assert summary == {"total": 2, "generated": 1, "skipped": 1, "failed": 0}
+    assert calls == ["İkinci soru."]
+    assert (tmp_path / f"{d2}.wav").read_bytes() == v5_wav
+
+

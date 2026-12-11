@@ -928,6 +928,33 @@ fieldset { border: 2px solid var(--line); border-radius: 14px; }
   background: var(--paper);
 }
 .tutor-dialogue p { margin: .4rem 0; }
+.coach-mode-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .75rem;
+  margin: .5rem 0;
+}
+.tutor-provider-badge {
+  display: inline-block;
+  font-size: .82rem;
+  font-weight: 700;
+  padding: .12rem .5rem;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: #f1f5f9;
+  color: #0f172a;
+}
+.tutor-provider-badge[data-provider="deepseek"] {
+  background: #dbeafe;
+  border-color: #2563eb;
+  color: #1e3a8a;
+}
+.tutor-provider-badge[data-provider="local_llm"] {
+  background: #dcfce7;
+  border-color: #16a34a;
+  color: #14532d;
+}
 .tutor-turn-actions {
   display: flex;
   flex-wrap: wrap;

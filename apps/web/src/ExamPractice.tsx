@@ -19,7 +19,23 @@ type Exam = { id: string; revision: number; pack_id?: string; pack_title?: strin
   questions: { id: string; question: string; choices: { id: string; text: string }[] }[];
   answers: Record<string, string | null>; flags: Record<string, boolean>;
   results: { question_id: string; answered: boolean; correct: boolean; correct_answer: string | null; explanation: string | null; coach_turns: number; coach_text: string | null; source_available: boolean; source_opened: boolean; review_attempt: { choice_id: string; choice_text: string; reason: string; correct: boolean } | null; answer_visible: boolean }[] | null };
-type CoachReply = { stage: string; turn: number; text: string; source_ids: string[]; can_reveal_explanation: boolean; provider?: "local" | "deepseek" };
+type CoachReply = {
+  stage: string;
+  turn: number;
+  text: string;
+  source_ids: string[];
+  can_reveal_explanation: boolean;
+  provider?: "local" | "deepseek";
+  provider_detail?: "local_llm" | "deterministic" | "deepseek";
+  external_requested?: boolean;
+  external_fallback_reason?: string | null;
+};
+
+function examCoachProviderLabel(reply?: CoachReply): string {
+  if (reply?.provider === "deepseek" || reply?.provider_detail === "deepseek") return "DeepSeek API (Manuel)";
+  if (reply?.provider_detail === "local_llm") return "Yerel 14B Model";
+  return "Yerel Güvenli Şablon";
+}
 type SourceCard = { source_id: string; source_title: string; page: number | null; quote: string; role: string };
 const SESSION_KEY = "eristem:exam-session:v1";
 function readSessionId() { try { return sessionStorage.getItem(SESSION_KEY); } catch { return null; } }
@@ -330,6 +346,11 @@ export function ExamPractice({ api, onBack }: { api: string; onBack: () => void 
         if (learnerReply) setCoachResponse(current => ({ ...current, [questionId]: learnerReply }));
         setOpenReviewId(questionId);
         accept(data.exam, Date.now());
+        if (data.reply.external_requested && data.reply.provider !== "deepseek") {
+          setStatus("DeepSeek API yanıt vermediği için yerel güvenli şablon kullanıldı.");
+        } else {
+          setStatus(`Koç yanıtı hazır (${examCoachProviderLabel(data.reply)}).`);
+        }
         playCue("reply");
         if (speakReply && data.reply.text) speak(data.reply.text);
       }
@@ -869,10 +890,29 @@ export function ExamPractice({ api, onBack }: { api: string; onBack: () => void 
           <button type="button" className={resultFilter === "all" ? "primary-action" : "quiet-button"} onClick={() => setResultFilter("all")}>Tümü ({exam.results?.length ?? 0})</button>
           <button type="button" className={resultFilter === "missed" ? "primary-action" : "quiet-button"} onClick={() => setResultFilter("missed")}>Yanlış ve boşlar ({wrongCount + blankCount})</button>
         </div>
-        {externalCoachConfigured && <label className="learning-option"><input type="checkbox" checked={externalCoachConsent} onChange={event => setExternalCoachConsent(event.target.checked)} /><span>İsteğe bağlı çevrim içi koçluğu kabul ediyorum.</span></label>}
+        {externalCoachConfigured && (
+          <div className="coach-mode-bar">
+            <button
+              type="button"
+              className={externalCoachConsent ? "primary-action" : "quiet-button"}
+              aria-pressed={externalCoachConsent}
+              onClick={() => setExternalCoachConsent(current => !current)}
+            >
+              {externalCoachConsent
+                ? "DeepSeek API: AÇIK (1. İpucu İçin Manuel Açıldı)"
+                : "DeepSeek API: Kapalı (Yalnız Yerel Koç)"}
+            </button>
+            <span className="source-note">
+              {externalCoachConsent
+                ? "Buton açıkken yalnızca 1. ipucunda DeepSeek API çağrılır; 2. adımda çözüm yerel sunucudan gelir."
+                : "DeepSeek API siz açmadan kesinlikle devreye girmez."}
+            </span>
+          </div>
+        )}
         {exam.results?.map((result, i) => {
           if (resultFilter === "missed" && result.correct) return null;
-          const coachText = coachReplies[result.question_id]?.text ?? result.coach_text;
+          const activeCoachReply = coachReplies[result.question_id];
+          const coachText = activeCoachReply?.text ?? result.coach_text;
           const reviewQuestion = exam.questions.find(item => item.id === result.question_id);
           const cards = sourceCards[result.question_id];
           return <details
@@ -917,7 +957,18 @@ export function ExamPractice({ api, onBack }: { api: string; onBack: () => void 
             {result.correct_answer && <p className="notice"><strong>Doğru yanıt:</strong> {result.correct_answer}{result.explanation ? `. ${result.explanation}` : ""}</p>}
             {!result.correct && (result.source_available ? <section className="exam-result-coach" aria-label={`Soru ${i + 1} kaynaklı koçluk`}>
               {coachText && <>
-                <p role="status"><strong>Tarih koçu:</strong> {coachText}</p>
+                <p role="status">
+                  <strong>Tarih koçu:</strong>{" "}
+                  {activeCoachReply && (
+                    <span className="tutor-provider-badge" data-provider={activeCoachReply.provider_detail ?? activeCoachReply.provider ?? "deterministic"}>
+                      {examCoachProviderLabel(activeCoachReply)}
+                    </span>
+                  )}{" "}
+                  {coachText}
+                </p>
+                {activeCoachReply?.external_requested && activeCoachReply.provider !== "deepseek" && (
+                  <p className="source-note">Uyarı: DeepSeek API yanıt vermediği için yerel güvenli şablon gösterildi.</p>
+                )}
                 <div className="tutor-turn-actions">
                   <button type="button" className="quiet-button" onClick={() => speak(coachText)}>Koçun yanıtını dinle</button>
                   <button type="button" className="quiet-button" onClick={stop}>Durdur</button>

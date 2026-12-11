@@ -179,3 +179,94 @@ def test_yks_tag_endpoint_keeps_question_text_out_of_metadata(tmp_path, monkeypa
     rejected = client.put("/v1/question-bank/teacher/yks/tags/tyt-2025-tarih-02",
                           headers={"X-Role": "teacher"}, json=leaked)
     assert rejected.status_code == 422
+
+
+def test_tutor_capabilities_never_leak_secrets_and_gate_manual_deepseek(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from app import deepseek_exam_coach
+
+    monkeypatch.delenv("APP_ENV", raising=False)
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "ds-secret-123")
+    monkeypatch.setenv("DEEPSEEK_COACH_ENABLED", "true")
+    monkeypatch.setenv("DEEPSEEK_SOURCE_PROCESSING_AUTHORIZED", "false")
+    store = LearningOperationsStore(make_session_factory(f"sqlite:///{tmp_path / 'caps.db'}"))
+    app = FastAPI()
+    app.include_router(question_bank_routes.question_bank_router(store))
+    client = TestClient(app)
+
+    caps_off = client.get("/v1/question-bank/student/questions/tutor-capabilities", headers={"X-Role": "student"})
+    assert caps_off.status_code == 200
+    assert caps_off.json() == {"external_coach_configured": False, "local_llm_accepted": False}
+    assert "ds-secret-123" not in caps_off.text
+
+    monkeypatch.setenv("DEEPSEEK_SOURCE_PROCESSING_AUTHORIZED", "true")
+    caps_on = client.get("/v1/question-bank/student/questions/tutor-capabilities", headers={"X-Role": "student"})
+    assert caps_on.status_code == 200
+    assert caps_on.json() == {"external_coach_configured": True, "local_llm_accepted": False}
+
+    checksum = "a" * 64
+    fake_book = {
+        "source_checksum": checksum,
+        "page_contexts": {1: {"topic": "Osmanlı"}},
+    }
+    fake_question = SimpleNamespace(
+        id="q-demo-1",
+        question_type="multiple_choice",
+        source=SimpleNamespace(page=1),
+        parts=[SimpleNamespace(text="Pençik sistemi nedir?")],
+        choices=[SimpleNamespace(label="A", text="Orduya asker sağlamak")],
+        answer_label="A",
+        answer_source_checked=True,
+    )
+    monkeypatch.setattr(question_bank_routes, "_book", lambda: fake_book)
+    monkeypatch.setattr(question_bank_routes, "_student_question", lambda *_a, **_k: fake_question)
+    monkeypatch.setattr(
+        question_bank_routes,
+        "_rag_index",
+        lambda: {
+            "source_checksum": checksum,
+            "chunks": [{"id": "src-1", "page": 1, "section_title": "Osmanlı", "section_id": "sec-1", "bbox": [0, 0, 1, 1], "text": "Savaş esirlerinin beşte biri Acemi Ocağına alınırdı."}],
+        },
+    )
+    monkeypatch.setattr(question_bank_routes, "_approved_rag_ids", lambda *_a, **_k: {"src-1"})
+    monkeypatch.setattr(question_bank_routes, "matching_sections", lambda *_a, **_k: ["sec-1"])
+    store.save(
+        question_bank_routes._bundle_id("q-demo-1"),
+        "rag_evidence_bundle",
+        checksum[:16],
+        {
+            "approved": True,
+            "source_checksum": checksum,
+            "cards": [{"source_id": "src-1", "role": "primary", "quote": "Savaş esirlerinin beşte biri Acemi Ocağına alınırdı."}],
+        },
+        0,
+    )
+
+    monkeypatch.setattr(deepseek_exam_coach, "hint", lambda *_a, **_k: (_ for _ in ()).throw(AssertionError("DeepSeek called without button")))
+    default_resp = client.post(
+        "/v1/question-bank/student/questions/q-demo-1/tutor",
+        headers={"X-Role": "student"},
+        json={"message": "Bu kavram nedir?"},
+    )
+    assert default_resp.status_code == 200, default_resp.text
+    default_body = default_resp.json()
+    assert default_body["provider"] == "deterministic"
+    assert default_body["external_requested"] is False
+
+    monkeypatch.setattr(
+        deepseek_exam_coach,
+        "hint",
+        lambda *_a, **_k: "Savaş esirlerinin kaçta kaçı Acemi Ocağına ayrılırdı?",
+    )
+    manual_resp = client.post(
+        "/v1/question-bank/student/questions/q-demo-1/tutor",
+        headers={"X-Role": "student"},
+        json={"message": "Bu kavram nedir?", "use_deepseek_api": True},
+    )
+    assert manual_resp.status_code == 200, manual_resp.text
+    manual_body = manual_resp.json()
+    assert manual_body["provider"] == "deepseek"
+    assert manual_body["external_requested"] is True
+    assert manual_body["external_fallback_reason"] is None
+    assert "Acemi Ocağına" in manual_body["student_prompt"]
+

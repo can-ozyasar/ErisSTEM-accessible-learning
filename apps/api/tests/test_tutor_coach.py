@@ -97,6 +97,8 @@ def test_final_explanation_is_server_only_and_can_name_verified_choice(monkeypat
 def test_llm_opt_in_without_accepted_private_record_uses_deterministic_coach(monkeypatch):
     monkeypatch.setenv("LOCAL_TUTOR_LLM_SERVE", "1")
     monkeypatch.delenv("LOCAL_TUTOR_LLM_ACCEPTANCE_MANIFEST", raising=False)
+    reply = coach(context(), None, "yardım et", False, "A", "C")
+    assert reply.provider == "deterministic"
 
     def model_must_not_run(*_args):
         raise AssertionError("an unaccepted adapter must never be called")

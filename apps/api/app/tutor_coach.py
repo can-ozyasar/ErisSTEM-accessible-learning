@@ -77,6 +77,7 @@ class CoachReply(BaseModel):
     source_ids: list[str] = Field(default_factory=list, max_length=4)
     abstain_reason: str | None = Field(default=None, max_length=240)
     can_reveal_explanation: bool = False
+    provider: str = "deterministic"
     timings_ms: dict[str, int] = Field(default_factory=dict)
 
 
@@ -640,4 +641,5 @@ def coach(context: CoachContext, previous_stage: str | None, learner_message: st
     return CoachReply(stage=stage, error_type=resolved_error_type, learner_signal=signal, strategy=strategy,
                       student_prompt=text, short_spoken_text=_spoken_text(text),
                       source_ids=context.source_ids, can_reveal_explanation=stage == "gerekceli_aciklama",
+                      provider="local_llm" if model_text else "deterministic",
                       timings_ms={**model_timings, "total": int((time.monotonic() - started) * 1000)})

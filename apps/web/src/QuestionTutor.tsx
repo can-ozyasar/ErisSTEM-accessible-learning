@@ -9,8 +9,28 @@ const REMOTE_TUTOR_PILOT_ENABLED = import.meta.env.VITE_TUTOR_REMOTE_COACH_ENABL
 
 type Source = { id: string; page: number; section: string; excerpt: string };
 type EvidenceCard = { role: "primary" | "context" | "relation" | "contrast"; source_id: string; text: string };
-type Reply = { session_id: string; stage: string; error_type: string; student_prompt: string; short_spoken_text: string; source_ids: string[]; abstain_reason: string | null; can_reveal_explanation: boolean; sources: Source[]; evidence_cards?: EvidenceCard[] };
+type Reply = {
+  session_id: string;
+  stage: string;
+  error_type: string;
+  student_prompt: string;
+  short_spoken_text: string;
+  source_ids: string[];
+  abstain_reason: string | null;
+  can_reveal_explanation: boolean;
+  provider?: "local_llm" | "deterministic" | "deepseek" | string;
+  external_requested?: boolean;
+  external_fallback_reason?: string | null;
+  sources: Source[];
+  evidence_cards?: EvidenceCard[];
+};
 type Entry = { message: string; response: Reply; selectedChoice: string | null; remoteJobId: string | null };
+
+function providerLabel(provider?: string): string {
+  if (provider === "deepseek") return "DeepSeek API (Manuel)";
+  if (provider === "local_llm") return "Yerel 14B Model";
+  return "Yerel Güvenli Şablon";
+}
 type Recognition = {
   lang: string; continuous: boolean; interimResults: boolean; processLocally?: boolean;
   onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
@@ -35,6 +55,9 @@ export function QuestionTutor({
   const [notice, setNotice] = useState("");
   const [listening, setListening] = useState(false);
   const [autoSpeak, setAutoSpeak] = useState(false);
+  const [useDeepSeekApi, setUseDeepSeekApi] = useState(false);
+  const [externalCoachConfigured, setExternalCoachConfigured] = useState(false);
+  const [localLlmAccepted, setLocalLlmAccepted] = useState(false);
   const [sessionId, setSessionId] = useState<string | null>(null);
   const recognition = useRef<Recognition | null>(null);
   const audio = useRef<HTMLAudioElement | null>(null);
@@ -47,6 +70,22 @@ export function QuestionTutor({
     audio.current?.pause();
     if (audioUrl.current) URL.revokeObjectURL(audioUrl.current);
   }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetch(`${api}/v1/student/questions/tutor-capabilities`, {
+      headers: { "X-Role": "student" },
+      signal: controller.signal,
+    }).then(async response => {
+      if (!response.ok) return;
+      const data = await response.json() as { external_coach_configured?: boolean; local_llm_accepted?: boolean };
+      if (!controller.signal.aborted) {
+        setExternalCoachConfigured(data.external_coach_configured === true);
+        setLocalLlmAccepted(data.local_llm_accepted === true);
+      }
+    }).catch(() => { /* Capabilities remain default false when offline. */ });
+    return () => controller.abort();
+  }, [api]);
 
   const waitFor = async <T,>(url: string, complete: (value: T) => boolean): Promise<T> => {
     for (let attempt = 0; attempt < 20; attempt += 1) {
@@ -135,13 +174,24 @@ export function QuestionTutor({
 
   const ask = useCallback(async (value: string, submitAnswer = false, speakReply = false) => {
     if (pending || entries.length >= 12) return;
-    setPending(true); setNotice("Tarih koçu yanıt hazırlıyor.");
-    const turn = { message: value, session_id: sessionId, selected_choice: selectedChoice || null, submit_answer: submitAnswer };
+    setPending(true); setNotice(useDeepSeekApi ? "DeepSeek API ile yanıt hazırlanıyor." : "Tarih koçu yanıt hazırlıyor.");
+    const turn = {
+      message: value,
+      session_id: sessionId,
+      selected_choice: selectedChoice || null,
+      submit_answer: submitAnswer,
+      use_deepseek_api: useDeepSeekApi && !submitAnswer,
+    };
     const storeReply = (result: Reply, remoteJobId: string | null) => {
       setSessionId(result.session_id);
       const nextEntry: Entry = { message: value, response: result, selectedChoice: turn.selected_choice, remoteJobId };
       setEntries(previous => [...previous, nextEntry]);
-      setMessage(""); setNotice("Koç yanıtı hazır.");
+      setMessage("");
+      if (result.external_requested && result.provider !== "deepseek") {
+        setNotice("DeepSeek API yanıt vermediği için yerel güvenli şablon gösterildi.");
+      } else {
+        setNotice(`Koç yanıtı hazır (${providerLabel(result.provider)}).`);
+      }
       playCue("reply");
       if (autoSpeak || speakReply) void playReplyAudio(nextEntry);
     };
@@ -179,7 +229,7 @@ export function QuestionTutor({
         setNotice(error instanceof Error ? error.message : "Yanıt alınamadı.");
       }
     } finally { setPending(false); }
-  }, [api, autoSpeak, entries.length, pending, playReplyAudio, questionId, selectedChoice, sessionId]);
+  }, [api, autoSpeak, entries.length, pending, playReplyAudio, questionId, selectedChoice, sessionId, useDeepSeekApi]);
 
   const askRef = useRef(ask);
   const canAutoHintRef = useRef(false);
@@ -228,11 +278,33 @@ export function QuestionTutor({
   return <section className="coach-studio" aria-labelledby="tutor-title">
     <div className="coach-studio-header">
       <h3 id="tutor-title" ref={headingRef} tabIndex={-1}>Tarih koçu</h3>
-      <label className="coach-auto-speak">
-        <input type="checkbox" checked={autoSpeak} onChange={event => setAutoSpeak(event.target.checked)} />
-        <span>Yanıtları otomatik oku</span>
-      </label>
+      <div className="coach-mode-bar">
+        <button
+          type="button"
+          className={useDeepSeekApi ? "primary-action" : "quiet-button"}
+          aria-pressed={useDeepSeekApi}
+          disabled={!externalCoachConfigured}
+          onClick={() => setUseDeepSeekApi(current => !current)}
+        >
+          {useDeepSeekApi
+            ? "DeepSeek API: AÇIK (Manuel)"
+            : externalCoachConfigured
+              ? "DeepSeek API: Kapalı (Yalnız Yerel)"
+              : "DeepSeek API: Ayarlı Değil"}
+        </button>
+        <label className="coach-auto-speak">
+          <input type="checkbox" checked={autoSpeak} onChange={event => setAutoSpeak(event.target.checked)} />
+          <span>Yanıtları otomatik oku</span>
+        </label>
+      </div>
     </div>
+    <p className="source-note">
+      {useDeepSeekApi
+        ? "Etkin kaynak: DeepSeek API (butonla elle açıldı; yerel modelden bağımsızdır)."
+        : localLlmAccepted
+          ? "Etkin kaynak: Yerel 14B Model (DeepSeek API kapalı; siz açmadan devreye girmez)."
+          : "Etkin kaynak: Yerel Güvenli Şablon (14B LLM şu an kapalı; DeepSeek API siz açmadan devreye girmez)."}
+    </p>
 
     {entries.length < 12 && <div className="quick-chips" role="group" aria-label="Hızlı sorular">
       {entries.length === 0 && <button type="button" disabled={pending} onClick={() => void ask("Bu soruyu beraber nasıl çözebiliriz?")}>İlk ipucunu iste</button>}
@@ -242,7 +314,16 @@ export function QuestionTutor({
 
     <ol className="tutor-dialogue" aria-live="polite">{entries.map((entry, index) => <li key={index}>
       <p><strong>Sen:</strong> {entry.message}</p>
-      <p><strong>Tarih koçu:</strong> {entry.response.student_prompt}</p>
+      <p>
+        <strong>Tarih koçu:</strong>{" "}
+        <span className="tutor-provider-badge" data-provider={entry.response.provider ?? "deterministic"}>
+          {providerLabel(entry.response.provider)}
+        </span>{" "}
+        {entry.response.student_prompt}
+      </p>
+      {entry.response.external_requested && entry.response.provider !== "deepseek" && (
+        <p className="source-note">Uyarı: DeepSeek API yanıt vermediği veya güvenlik kontrolünü geçemediği için yerel güvenli şablon gösterildi.</p>
+      )}
       {(entry.response.evidence_cards?.length || entry.response.sources.length) ? <details className="compact-disclosure"><summary>Kaynak kanıtı</summary>
         {entry.response.evidence_cards && entry.response.evidence_cards.length > 0 && <ul>{entry.response.evidence_cards.map(card => <li key={`${card.role}-${card.source_id}`}>{card.text}</li>)}</ul>}
         {entry.response.sources.length > 0 && <ul>{entry.response.sources.map(source => <li key={`${source.page}-${source.excerpt}`}><strong>{source.section}, s. {source.page}:</strong> {source.excerpt}</li>)}</ul>}

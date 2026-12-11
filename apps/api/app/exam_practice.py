@@ -859,12 +859,17 @@ class ExamStore:
         )
         text = reply.student_prompt
         provider = "local"
-        if request.turn == 1 and request.external_coach_consent:
+        external_requested = bool(request.turn == 1 and request.external_coach_consent)
+        external_fallback_reason: str | None = None
+        if external_requested:
             from .deepseek_exam_coach import hint
             generated = hint(context, learner_response, task["choices"][task["correct"]])
             if generated:
                 text = generated
                 provider = "deepseek"
+            else:
+                external_fallback_reason = "deepseek_unavailable_or_rejected"
+        provider_detail = "deepseek" if provider == "deepseek" else reply.provider
         coach_selections = dict(record.get("coach_selections", {}))
         if request.turn == 2:
             coach_selections.pop(question_id, None)
@@ -884,6 +889,9 @@ class ExamStore:
         return {"reply": {"stage": reply.stage, "turn": request.turn,
                 "text": text, "source_ids": source_ids, "strategy": reply.strategy,
                 "provider": provider,
+                "provider_detail": provider_detail,
+                "external_requested": external_requested,
+                "external_fallback_reason": external_fallback_reason,
                 "learner_signal": reply.learner_signal, "can_reveal_explanation": reply.can_reveal_explanation,
                 # Evidence came from the checksum-bound question package. It
                 # was not selected by the answer key at request time and no

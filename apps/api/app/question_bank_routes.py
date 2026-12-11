@@ -239,6 +239,7 @@ class TutorTurn(BaseModel):
     session_id: str | None = Field(default=None, max_length=80)
     selected_choice: str | None = Field(default=None, pattern=r"^[A-E]$")
     submit_answer: bool = False
+    use_deepseek_api: bool = False
 
 
 def _rag_index():
@@ -859,6 +860,16 @@ def question_bank_router(store: LearningOperationsStore):
                  "question_type": item.question_type, "context": book["page_contexts"][item.source.page]}
                 for item in sorted(published, key=lambda q: (q.source.page, q.source.bbox[0], q.source.bbox[1]))]
 
+    @router.get("/student/questions/tutor-capabilities")
+    def student_tutor_capabilities(_: Role = student):
+        from .deepseek_exam_coach import is_configured as deepseek_configured
+        from .tutor_coach import local_llm_serving_accepted
+
+        return {
+            "external_coach_configured": deepseek_configured(),
+            "local_llm_accepted": local_llm_serving_accepted(),
+        }
+
     @router.get("/student/questions/{question_id}")
     def student_question(question_id: str, _: Role = student):
         book = _book()
@@ -932,6 +943,20 @@ def question_bank_router(store: LearningOperationsStore):
         reply = coach(coach_context, previous_stage, turn.message, turn.submit_answer,
                       turn.selected_choice, question.answer_label if question.answer_source_checked else None,
                       answer_choice_text if question.answer_source_checked else None)
+        provider = reply.provider
+        external_requested = bool(turn.use_deepseek_api and not turn.submit_answer and reply.stage != "gerekceli_aciklama")
+        external_fallback_reason: str | None = None
+        if external_requested and coach_context.source_ids:
+            from .deepseek_exam_coach import hint as deepseek_hint
+
+            diag: dict[str, str] = {}
+            generated = deepseek_hint(coach_context, turn.message, answer_choice_text or "", diagnostic=diag)
+            if generated:
+                reply.student_prompt = generated
+                reply.short_spoken_text = generated[:240]
+                provider = "deepseek"
+            else:
+                external_fallback_reason = diag.get("reason", "provider_or_response_error")
         reply.timings_ms.update({"retrieval": retrieval_ms, "request_total": int((time.monotonic() - started) * 1000)})
         next_conversation = [*conversation, {"role": "Öğrenci", "content": turn.message[:500]},
                              {"role": "Koç", "content": reply.student_prompt[:600]}][-6:]
@@ -943,6 +968,9 @@ def question_bank_router(store: LearningOperationsStore):
                    (prior or {}).get("revision", 0))
         prewarm_history_speech_async(reply.short_spoken_text)
         return {"session_id": session_id, **reply.model_dump(),
+                "provider": provider,
+                "external_requested": external_requested,
+                "external_fallback_reason": external_fallback_reason,
                 "evidence_cards": [{"role": item.get("evidence_role", "primary"), "source_id": item["id"],
                                     "text": item.get("evidence_quote", item["text"][:240])} for item in sources],
                 "sources": [{"id": item["id"], "page": item["page"], "section": item["section_title"],

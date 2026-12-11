@@ -256,3 +256,51 @@ def test_prewarm_missing_units_is_resumable_and_skips_cached(monkeypatch, tmp_pa
     assert (tmp_path / f"{d2}.wav").read_bytes() == v5_wav
 
 
+def test_summarize_exam_audio_status_counts_cached_units_per_pack(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    from app.pipeline.prepare_ayt_history_v5_audio_manifest import _normalized, _question_ordinal
+    from app.prewarm_exam_audio import cache_digest, summarize_exam_audio_status
+
+    pack_file = tmp_path / "pack-1.json"
+    pack_file.write_text(
+        json.dumps(
+            {
+                "questions": [
+                    {
+                        "id": "q1",
+                        "question": "Osmanlı ilk başkenti neresidir?",
+                        "spoken_question": "Osmanlı ilk başkenti neresidir?",
+                        "choices": ["Bursa", "İznik", "Edirne", "Söğüt", "Konya"],
+                    }
+                ]
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    cache_dir = tmp_path / "cache"
+    cache_dir.mkdir()
+    vv = "chatterbox-v5-8ec3a331"
+    monkeypatch.setenv("LOCAL_TTS_CACHE_ROOT", str(cache_dir))
+    monkeypatch.setenv("LOCAL_TTS_VOICE_CACHE_VERSION", vv)
+    for var in ("LOCAL_TTS_DEMO_ROOT", "LOCAL_TTS_DEMO_EXTRA_ROOT", "LOCAL_TTS_AYT_DENEME_ROOT"):
+        monkeypatch.delenv(var, raising=False)
+
+    stem_txt = _normalized(f"{_question_ordinal(1)} soru. Osmanlı ilk başkenti neresidir?")
+    (cache_dir / f"{cache_digest(vv, stem_txt)}.wav").write_bytes(b"RIFF0000WAVE")
+
+    fake_store = SimpleNamespace(
+        availability=lambda: {"packs": [{"pack_id": "p1"}]},
+        pack_file_path=lambda pid: pack_file if pid == "p1" else None,
+    )
+    status = summarize_exam_audio_status(fake_store)
+    assert status["packs"]["p1"] == {"ready": 1, "total": 6, "ready_questions": 0, "total_questions": 1}
+
+    for idx_c, ch in enumerate(["Bursa", "İznik", "Edirne", "Söğüt", "Konya"]):
+        ch_txt = _normalized(f"{'ABCDE'[idx_c]} şıkkı. {ch}")
+        (cache_dir / f"{cache_digest(vv, ch_txt)}.wav").write_bytes(b"RIFF0000WAVE")
+    status_full = summarize_exam_audio_status(fake_store)
+    assert status_full["packs"]["p1"] == {"ready": 6, "total": 6, "ready_questions": 1, "total_questions": 1}
+
+
+

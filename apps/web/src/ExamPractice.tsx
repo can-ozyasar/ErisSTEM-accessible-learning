@@ -14,6 +14,7 @@ type ExamAvailability = {
   catalog_enabled?: boolean; default_pack_id?: string; total_pack_count?: number; total_question_count?: number;
   categories?: CatalogCategory[]; packs?: CatalogPack[];
 };
+type PackAudioProgress = { ready: number; total: number; ready_questions: number; total_questions: number };
 type Exam = { id: string; revision: number; pack_id?: string; pack_title?: string; profile: Profile; slot: Slot; state: "active" | "finished";
   deadline: number; server_now: number; duration_minutes: number; notice: string;
   questions: { id: string; question: string; choices: { id: string; text: string }[] }[];
@@ -151,6 +152,7 @@ export function ExamPractice({ api, onBack }: { api: string; onBack: () => void 
   const [externalCoachConsent, setExternalCoachConsent] = useState(false);
   const [externalCoachConfigured, setExternalCoachConfigured] = useState(false);
   const [availability, setAvailability] = useState<ExamAvailability | null>(null);
+  const [audioStatus, setAudioStatus] = useState<Record<string, PackAudioProgress>>({});
   const [selectedCategoryId, setSelectedCategoryId] = useState("");
   const [selectedPackId, setSelectedPackId] = useState("");
   const [resultFilter, setResultFilter] = useState<"all" | "missed">("all");
@@ -202,6 +204,22 @@ export function ExamPractice({ api, onBack }: { api: string; onBack: () => void 
     }).catch(() => { /* No active prior session. */ });
     return () => { controller.abort(); mounted.current = false; };
   }, [api]);
+
+  useEffect(() => {
+    if (exam) return;
+    let active = true;
+    const loadAudioStatus = () => {
+      void fetch(`${api}/v1/student/exams/audio-status`, { headers: { "X-Role": "student" } })
+        .then(async response => (response.ok ? response.json() : null))
+        .then((data: { packs?: Record<string, PackAudioProgress> } | null) => {
+          if (active && data?.packs) setAudioStatus(data.packs);
+        })
+        .catch(() => { /* Optional status badge. */ });
+    };
+    loadAudioStatus();
+    const timer = window.setInterval(loadAudioStatus, 20_000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [api, exam]);
 
   useEffect(() => { heading.current?.focus(); stop(); }, [index, exam?.id, exam?.state, stop]);
   useEffect(() => {
@@ -789,12 +807,20 @@ export function ExamPractice({ api, onBack }: { api: string; onBack: () => void 
                 value={selectedPack?.pack_id ?? ""}
                 onChange={event => setSelectedPackId(event.target.value)}
               >
-                {categoryPacks.map(pack => (
-                  <option key={pack.pack_id} value={pack.pack_id}>{pack.title} · {pack.question_count} soru</option>
-                ))}
+                {categoryPacks.map(pack => {
+                  const st = audioStatus[pack.pack_id];
+                  const audioTag = st ? ` · V5 ses: ${st.ready_questions}/${st.total_questions}` : "";
+                  return <option key={pack.pack_id} value={pack.pack_id}>{pack.title} · {pack.question_count} soru{audioTag}</option>;
+                })}
               </select>
             </label>
-            {selectedPack && <p className="source-note">{selectedPack.subtitle}{selectedPack.verified_evidence_count > 0 ? ` · ${selectedPack.verified_evidence_count} soruda MEB kaynaklı koçluk açık` : ""}</p>}
+            {selectedPack && <p className="source-note">
+              {selectedPack.subtitle}
+              {selectedPack.verified_evidence_count > 0 ? ` · ${selectedPack.verified_evidence_count} soruda MEB kaynaklı koçluk açık` : ""}
+              {audioStatus[selectedPack.pack_id]
+                ? ` · V5 ses hazır: ${audioStatus[selectedPack.pack_id].ready_questions}/${audioStatus[selectedPack.pack_id].total_questions} soru (${audioStatus[selectedPack.pack_id].ready}/${audioStatus[selectedPack.pack_id].total} parça)`
+                : ""}
+            </p>}
           </> : <p className="setup-summary">{availability ? `${availability.session_question_count} soruluk sesli deneme hazır.` : "Deneme bilgisi yükleniyor..."}</p>}
 
           <label htmlFor="exam-duration-preset">Süre seçimi

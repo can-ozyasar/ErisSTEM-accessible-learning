@@ -21,6 +21,7 @@ from .learning_operations import (
 from .local_tts import LocalTtsUnavailable, synthesize_history_text
 from .pipeline.learning_experience import module_catalog, read_module
 from .pipeline.prepare_ayt_history_v5_audio_manifest import _normalized, _question_ordinal
+from .prewarm_exam_audio import summarize_exam_audio_status
 
 
 def learning_router(store: LearningOperationsStore, exams: ExamStore):
@@ -83,6 +84,10 @@ def learning_router(store: LearningOperationsStore, exams: ExamStore):
     @router.get("/v1/student/exams/availability")
     def exam_availability(_: Role = student):
         return exams.availability()
+
+    @router.get("/v1/student/exams/audio-status")
+    def exam_audio_status(_: Role = student):
+        return summarize_exam_audio_status(exams)
 
     @router.get("/v1/student/exams/coach-capabilities")
     def coach_capabilities(_: Role = student):

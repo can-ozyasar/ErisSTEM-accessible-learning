@@ -96,19 +96,11 @@ def prewarm_missing_units(
     def _call_primary(txt: str) -> bytes:
         if synth_fn is not None:
             return synth_fn(tts_url, txt)
-        headers_tok = auth_token.strip()
         # Call primary V5 TTS directly (never Piper fallback) so cache slots stay 100% V5.
-        prev_timeout = os.environ.get("LOCAL_TTS_TIMEOUT_SECONDS")
-        os.environ["LOCAL_TTS_TIMEOUT_SECONDS"] = str(int(timeout_s))
-        try:
-            if headers_tok:
-                os.environ["LOCAL_TTS_AUTH_TOKEN"] = headers_tok
-            return _post_tts_wav(tts_url, txt)
-        finally:
-            if prev_timeout is None:
-                os.environ.pop("LOCAL_TTS_TIMEOUT_SECONDS", None)
-            else:
-                os.environ["LOCAL_TTS_TIMEOUT_SECONDS"] = prev_timeout
+        headers_tok = auth_token.strip()
+        if headers_tok and os.environ.get("LOCAL_TTS_AUTH_TOKEN", "").strip() != headers_tok:
+            os.environ["LOCAL_TTS_AUTH_TOKEN"] = headers_tok
+        return _post_tts_wav(tts_url, txt, include_auth=True, timeout=timeout_s)
 
     total = len(units)
     for idx, (digest, spoken) in enumerate(units, start=1):

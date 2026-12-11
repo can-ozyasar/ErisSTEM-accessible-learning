@@ -228,7 +228,7 @@ def test_local_tts_automatic_piper_fallback_preserves_v5_cache(monkeypatch, tmp_
     assert local_tts.synthesize_cached_verified_text("Deneme") == v5_wav
 
 
-def test_prewarm_missing_units_is_resumable_and_skips_cached(tmp_path):
+def test_prewarm_missing_units_is_resumable_and_skips_cached(monkeypatch, tmp_path):
     from app.prewarm_exam_audio import cache_digest, prewarm_missing_units
 
     vv = "chatterbox-v5-8ec3a331"
@@ -239,18 +239,20 @@ def test_prewarm_missing_units_is_resumable_and_skips_cached(tmp_path):
 
     calls = []
 
-    def _synth(_url, text):
-        calls.append(text)
-        return v5_wav
+    def _fake_urlopen(req, timeout=90):
+        calls.append((req.full_url, req.get_header("Authorization"), timeout, json.loads(req.data.decode("utf-8"))["text"]))
+        return FakeResponse(v5_wav, "audio/wav")
 
+    monkeypatch.setattr(local_tts, "urlopen", _fake_urlopen)
     summary = prewarm_missing_units(
         [(d1, "Birinci soru."), (d2, "İkinci soru.")],
         cache_root=tmp_path,
         tts_url="https://v5.example/",
-        synth_fn=_synth,
+        auth_token="tok-123",
+        timeout_s=75.0,
     )
     assert summary == {"total": 2, "generated": 1, "skipped": 1, "failed": 0}
-    assert calls == ["İkinci soru."]
+    assert calls == [("https://v5.example/", "Bearer tok-123", 75.0, "İkinci soru.")]
     assert (tmp_path / f"{d2}.wav").read_bytes() == v5_wav
 
 

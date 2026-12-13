@@ -17,6 +17,7 @@ contextBridge.exposeInMainWorld("eristemDesktop", {
     stopWake: () => ipcRenderer.invoke("speech:stop-wake"),
     listenOnce: () => ipcRenderer.invoke("speech:listen-once"),
     setMuted: muted => ipcRenderer.invoke("speech:set-muted", Boolean(muted)),
+    resolveIntent: payload => ipcRenderer.invoke("speech:resolve-intent", payload),
     onEvent: callback => {
       const listener = (_event, payload) => callback(payload);
       ipcRenderer.on("speech:event", listener);

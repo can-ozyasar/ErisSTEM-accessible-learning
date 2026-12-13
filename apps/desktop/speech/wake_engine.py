@@ -30,10 +30,15 @@ FRAME_SAMPLES = 1024  # 64 ms at 16 kHz
 FRAME_BYTES = FRAME_SAMPLES * 2
 PRE_ROLL_FRAMES = 22  # ~1.4 seconds pre-roll so wake start is never clipped
 MAX_UTTERANCE_FRAMES = 70  # ~4.5 seconds rolling buffer for one-breath wake+command
-SILENCE_HANGOVER_SEC = 0.85
-COMMAND_SILENCE_SEC = 0.90
+MAX_COMMAND_FRAMES = 140  # ~9.0 seconds max buffer for Whisper command transcription
+SILENCE_HANGOVER_SEC = 0.60
+COMMAND_SILENCE_SEC = 0.55
 COMMAND_TIMEOUT_SEC = 7.5
 ECHO_COOLDOWN_SEC = 0.35
+WHISPER_INITIAL_PROMPT = (
+    "ErişSTEM tarih deneme sınav soru bankası kitap şıkları oku A B C D E "
+    "koçla çözelim ipucu sonraki önceki soru yazıyı büyüt karanlık mod."
+)
 
 # Normalized Turkish wake triggers (including common acoustic variants of "Eriş")
 WAKE_PATTERNS = (
@@ -170,6 +175,70 @@ class WakeSpeechEngine:
         self.unmuted_at = 0.0
         self.running = True
         self.capture_proc: subprocess.Popen[bytes] | None = None
+        self.whisper_model: object | None = None
+        self.whisper_ready = False
+        self._whisper_lock = threading.Lock()
+        self._start_whisper_loader()
+
+    def _start_whisper_loader(self) -> None:
+        if os.environ.get("ERISTEM_DISABLE_WHISPER", "").strip() == "1":
+            return
+
+        def _load() -> None:
+            try:
+                from faster_whisper import WhisperModel
+
+                model_name = os.environ.get("ERISTEM_WHISPER_MODEL", "base").strip() or "base"
+                cache_dir = Path(__file__).resolve().parent.parent / "models" / "whisper-cache"
+                cache_dir.mkdir(parents=True, exist_ok=True)
+                threads = min(6, max(2, os.cpu_count() or 4))
+                model = WhisperModel(
+                    model_name,
+                    device="cpu",
+                    compute_type="int8",
+                    cpu_threads=threads,
+                    download_root=str(cache_dir),
+                    local_files_only=True,
+                )
+                with self._whisper_lock:
+                    self.whisper_model = model
+                    self.whisper_ready = True
+                emit("stt_upgrade", engine=f"faster-whisper-{model_name}")
+            except Exception:
+                # Gracefully stay on Vosk if faster-whisper or model weights are unavailable.
+                return
+
+        threading.Thread(target=_load, daemon=True).start()
+
+    def transcribe_command_chunks(self, chunks: list[bytes], fallback_text: str = "") -> str:
+        """Transcribe post-wake command PCM with local faster-whisper, falling back to Vosk."""
+        with self._whisper_lock:
+            model = self.whisper_model if self.whisper_ready else None
+        if model is None or not chunks:
+            return fallback_text
+        try:
+            pcm = b"".join(chunks)
+            audio = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768.0
+            if audio.size < int(SAMPLE_RATE * 0.25):
+                return fallback_text
+            segments, _ = model.transcribe(  # type: ignore[attr-defined]
+                audio,
+                language="tr",
+                beam_size=1,
+                vad_filter=False,
+                condition_on_previous_text=False,
+                initial_prompt=WHISPER_INITIAL_PROMPT,
+            )
+            raw = normalize_tr(" ".join(seg.text for seg in segments if seg.text))
+            if not raw:
+                return fallback_text
+            matched, remainder = strip_wake_prefix(raw)
+            if matched and remainder:
+                return remainder
+            cleaned = ACOUSTIC_WAKE_COUSIN_RE.sub("", raw, count=1).strip(" ,.!?:;")
+            return cleaned or raw
+        except Exception:
+            return fallback_text
 
     def make_wake_recognizer(self) -> KaldiRecognizer:
         return KaldiRecognizer(self.model, SAMPLE_RATE, WAKE_GRAMMAR)
@@ -185,14 +254,16 @@ class WakeSpeechEngine:
         for buffered in chunks:
             cmd_rec.AcceptWaveform(buffered)
         raw = normalize_tr(json.loads(cmd_rec.FinalResult()).get("text", "")).replace("[unk]", "").strip()
-        if not raw:
-            return ""
-        matched, remainder = strip_wake_prefix(raw)
-        if matched:
-            return remainder
-        # Wake grammar already confirmed "eriş"; strip common 1-word acoustic cousin if followed by a command.
-        stripped = ACOUSTIC_WAKE_COUSIN_RE.sub("", raw, count=1).strip(" ,.!?:;")
-        return stripped if stripped != raw else ""
+        vosk_result = ""
+        if raw:
+            matched, remainder = strip_wake_prefix(raw)
+            if matched:
+                vosk_result = remainder
+            else:
+                stripped = ACOUSTIC_WAKE_COUSIN_RE.sub("", raw, count=1).strip(" ,.!?:;")
+                vosk_result = stripped if stripped != raw else ""
+        whisper_result = self.transcribe_command_chunks(chunks, fallback_text=vosk_result)
+        return whisper_result or vosk_result
 
     def open_capture(self) -> subprocess.Popen[bytes]:
         cmd = find_capture_command()
@@ -241,6 +312,7 @@ class WakeSpeechEngine:
         recognizer: KaldiRecognizer | None = None
         pre_roll: collections.deque[bytes] = collections.deque(maxlen=PRE_ROLL_FRAMES)
         utterance_chunks: collections.deque[bytes] = collections.deque(maxlen=MAX_UTTERANCE_FRAMES)
+        command_chunks: collections.deque[bytes] = collections.deque(maxlen=MAX_COMMAND_FRAMES)
         decoding_active = False
         last_speech_at = 0.0
         wake_emitted_in_utterance = False
@@ -257,16 +329,20 @@ class WakeSpeechEngine:
                 with self.lock:
                     self.command_mode = False
                     wake_stage = "listening_wake" if self.wake_enabled else "idle"
+                vosk_tail = ""
                 if recognizer is not None:
                     final_json = json.loads(recognizer.FinalResult())
-                    tail_text = normalize_tr(final_json.get("text", ""))
-                    if tail_text:
-                        _, remainder = strip_wake_prefix(tail_text)
-                        emit("command", text=remainder or tail_text)
+                    vosk_tail = normalize_tr(final_json.get("text", "")).replace("[unk]", "").strip()
                     recognizer = None
+                final_cmd = self.transcribe_command_chunks(list(command_chunks), fallback_text=vosk_tail)
+                if final_cmd:
+                    _, remainder = strip_wake_prefix(final_cmd)
+                    emit("command", text=remainder or final_cmd)
+                else:
+                    emit("command_timeout")
+                command_chunks.clear()
                 decoding_active = False
                 wake_emitted_in_utterance = False
-                emit("command_timeout")
                 emit("state", wakeEnabled=self.wake_enabled, stage=wake_stage)
                 continue
 
@@ -279,6 +355,7 @@ class WakeSpeechEngine:
                 wake_emitted_in_utterance = False
                 pre_roll.clear()
                 utterance_chunks.clear()
+                command_chunks.clear()
                 time.sleep(0.08)
                 continue
 
@@ -305,6 +382,7 @@ class WakeSpeechEngine:
             if is_muted:
                 pre_roll.clear()
                 utterance_chunks.clear()
+                command_chunks.clear()
                 recognizer = None
                 decoding_active = False
                 wake_emitted_in_utterance = False
@@ -349,6 +427,7 @@ class WakeSpeechEngine:
                 text = normalize_tr(partial.get("partial", ""))
 
             if in_command_mode:
+                command_chunks.append(chunk)
                 clean_text = text.replace("[unk]", "").strip()
                 if wake_emitted_in_utterance and clean_text:
                     clean_text = ACOUSTIC_WAKE_COUSIN_RE.sub("", clean_text, count=1).strip()
@@ -361,13 +440,15 @@ class WakeSpeechEngine:
                     final_text = final_raw.replace("[unk]", "").strip()
                     if wake_emitted_in_utterance and final_text:
                         final_text = ACOUSTIC_WAKE_COUSIN_RE.sub("", final_text, count=1).strip()
-                    if final_text:
-                        _, remainder = strip_wake_prefix(final_text)
-                        emit("command", text=remainder or final_text)
+                    best_text = self.transcribe_command_chunks(list(command_chunks), fallback_text=final_text)
+                    if best_text:
+                        _, remainder = strip_wake_prefix(best_text)
+                        emit("command", text=remainder or best_text)
                     recognizer = None
                     decoding_active = False
                     wake_emitted_in_utterance = False
                     utterance_chunks.clear()
+                    command_chunks.clear()
                     with self.lock:
                         self.command_mode = False
                         next_stage = "listening_wake" if self.wake_enabled else "idle"
@@ -382,8 +463,10 @@ class WakeSpeechEngine:
                     emit("wake", phrase=text.replace("[unk]", "").strip() or text)
                     # Switch immediately to unconstrained full-vocabulary recognizer with 384ms overlap.
                     recognizer = self.make_command_recognizer()
+                    command_chunks.clear()
                     for tail_chunk in list(utterance_chunks)[-6:]:
                         recognizer.AcceptWaveform(tail_chunk)
+                        command_chunks.append(tail_chunk)
                     with self.lock:
                         self.command_mode = True
                         self.command_started_at = now

@@ -34,10 +34,12 @@ MAX_COMMAND_FRAMES = 140  # ~9.0 seconds max buffer for Whisper command transcri
 SILENCE_HANGOVER_SEC = 0.60
 COMMAND_SILENCE_SEC = 0.55
 COMMAND_TIMEOUT_SEC = 7.5
-ECHO_COOLDOWN_SEC = 0.35
+ECHO_COOLDOWN_SEC = 0.20
+COMMAND_ENERGY_SILENCE_SEC = 0.85
 WHISPER_INITIAL_PROMPT = (
-    "ErişSTEM tarih deneme sınav soru bankası kitap şıkları oku A B C D E "
-    "koçla çözelim ipucu sonraki önceki soru yazıyı büyüt karanlık mod."
+    "ErişSTEM tarih deneme sınav soru bankası kitap soruyu bir daha oku şıkları oku "
+    "A şıkkını oku B şıkkını işaretle C şıkkını seç D E evet hayır onayla "
+    "sonraki soru önceki soru 5 dakika 10 dakika 15 dakika 30 dakika deneme kitabı çıkmış sorular."
 )
 
 # Normalized Turkish wake triggers (including common acoustic variants of "Eriş")
@@ -293,6 +295,8 @@ class WakeSpeechEngine:
                     self.command_mode = False
                     emit("state", wakeEnabled=False, stage="idle")
                 elif action == "listen_once":
+                    self.muted = False
+                    self.unmuted_at = time.monotonic() + 0.08
                     self.command_mode = True
                     self.command_started_at = time.monotonic()
                     emit("state", wakeEnabled=self.wake_enabled, stage="listening_command")
@@ -314,6 +318,7 @@ class WakeSpeechEngine:
         utterance_chunks: collections.deque[bytes] = collections.deque(maxlen=MAX_UTTERANCE_FRAMES)
         command_chunks: collections.deque[bytes] = collections.deque(maxlen=MAX_COMMAND_FRAMES)
         decoding_active = False
+        command_had_speech = False
         last_speech_at = 0.0
         wake_emitted_in_utterance = False
         last_energy_emit = 0.0
@@ -342,6 +347,7 @@ class WakeSpeechEngine:
                     emit("command_timeout")
                 command_chunks.clear()
                 decoding_active = False
+                command_had_speech = False
                 wake_emitted_in_utterance = False
                 emit("state", wakeEnabled=self.wake_enabled, stage=wake_stage)
                 continue
@@ -352,6 +358,7 @@ class WakeSpeechEngine:
                     self.capture_proc = None
                 recognizer = None
                 decoding_active = False
+                command_had_speech = False
                 wake_emitted_in_utterance = False
                 pre_roll.clear()
                 utterance_chunks.clear()
@@ -385,6 +392,7 @@ class WakeSpeechEngine:
                 command_chunks.clear()
                 recognizer = None
                 decoding_active = False
+                command_had_speech = False
                 wake_emitted_in_utterance = False
                 continue
 
@@ -427,7 +435,18 @@ class WakeSpeechEngine:
                 text = normalize_tr(partial.get("partial", ""))
 
             if in_command_mode:
-                command_chunks.append(chunk)
+                if is_speech:
+                    if not command_had_speech:
+                        # Include a short pre-roll before speech onset so Whisper gets clean onset without 5s of leading silence.
+                        for buffered in list(pre_roll)[-8:]:
+                            command_chunks.append(buffered)
+                        pre_roll.clear()
+                    command_had_speech = True
+                    command_chunks.append(chunk)
+                elif command_had_speech:
+                    command_chunks.append(chunk)
+                else:
+                    pre_roll.append(chunk)
                 clean_text = text.replace("[unk]", "").strip()
                 if wake_emitted_in_utterance and clean_text:
                     clean_text = ACOUSTIC_WAKE_COUSIN_RE.sub("", clean_text, count=1).strip()
@@ -435,7 +454,9 @@ class WakeSpeechEngine:
                     _, clean_partial = strip_wake_prefix(clean_text)
                     emit("partial", text=clean_partial or clean_text)
                 silence_for = now - last_speech_at
-                if (accepted and clean_text) or (clean_text and silence_for >= COMMAND_SILENCE_SEC):
+                vosk_done = (accepted and clean_text) or (clean_text and silence_for >= COMMAND_SILENCE_SEC)
+                energy_done = command_had_speech and silence_for >= COMMAND_ENERGY_SILENCE_SEC and len(command_chunks) >= 6
+                if vosk_done or energy_done:
                     final_raw = clean_text if accepted else normalize_tr(json.loads(recognizer.FinalResult()).get("text", ""))
                     final_text = final_raw.replace("[unk]", "").strip()
                     if wake_emitted_in_utterance and final_text:
@@ -444,15 +465,21 @@ class WakeSpeechEngine:
                     if best_text:
                         _, remainder = strip_wake_prefix(best_text)
                         emit("command", text=remainder or best_text)
-                    recognizer = None
-                    decoding_active = False
-                    wake_emitted_in_utterance = False
-                    utterance_chunks.clear()
-                    command_chunks.clear()
-                    with self.lock:
-                        self.command_mode = False
-                        next_stage = "listening_wake" if self.wake_enabled else "idle"
-                    emit("state", wakeEnabled=self.wake_enabled, stage=next_stage)
+                        recognizer = None
+                        decoding_active = False
+                        command_had_speech = False
+                        wake_emitted_in_utterance = False
+                        utterance_chunks.clear()
+                        command_chunks.clear()
+                        with self.lock:
+                            self.command_mode = False
+                            next_stage = "listening_wake" if self.wake_enabled else "idle"
+                        emit("state", wakeEnabled=self.wake_enabled, stage=next_stage)
+                    else:
+                        # False energy spike (cough/click) produced no words: reset and keep listening until timeout.
+                        command_had_speech = False
+                        command_chunks.clear()
+                        recognizer = self.make_command_recognizer()
                 continue
 
             # Wake-word monitoring mode (constrained WAKE_GRAMMAR active while speech energy is recent)

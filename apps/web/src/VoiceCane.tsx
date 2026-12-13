@@ -10,12 +10,16 @@ import {
 } from "react";
 import {
   EXPLORE_ANNOUNCE_EVENT,
+  EXPLORE_TOGGLE_EVENT,
   GUIDE_SPEAK_EVENT,
   GUIDE_SPEAK_FINISHED_EVENT,
   GUIDE_STOP_EVENT,
+  MIC_LISTENING_EVENT,
   TTS_PLAYBACK_EVENT,
 } from "./ExploreSpeech";
-import { ACCESSIBILITY_COMMAND_EVENT, VOICE_TRIGGER_EVENT } from "./VoiceCommandPanel";
+import { readSpeechPreferences, saveSpeechPreferences } from "./speech_preferences";
+import { ACCESSIBILITY_COMMAND_EVENT, SETTINGS_PANEL_EVENT, VOICE_TRIGGER_EVENT } from "./VoiceCommandPanel";
+import { clarifyText, feedbackFor, kindsForLlm, resolveLocal, validateLlmIntent } from "./intent_engine";
 import { parseNaturalVoiceCommand, stripWakeWordsFromTranscript, type VoiceIntent, type VoiceKind } from "./voice_commands";
 import { playCue } from "./sound_cues";
 
@@ -172,8 +176,17 @@ export function VoiceCaneProvider({
   const assistantEnabledRef = useRef(assistantEnabled);
   const wakeEnabledRef = useRef(wakeEnabled);
 
+  const setListeningSync = useCallback((next: boolean) => {
+    listeningRef.current = next;
+    setListening(next);
+    window.dispatchEvent(new CustomEvent(MIC_LISTENING_EVENT, { detail: { active: next } }));
+  }, []);
+
   useEffect(() => { globalNavRef.current = onNavigateGlobal; }, [onNavigateGlobal]);
-  useEffect(() => { listeningRef.current = listening; }, [listening]);
+  useEffect(() => {
+    listeningRef.current = listening;
+    window.dispatchEvent(new CustomEvent(MIC_LISTENING_EVENT, { detail: { active: listening } }));
+  }, [listening]);
   useEffect(() => { assistantEnabledRef.current = assistantEnabled; }, [assistantEnabled]);
   useEffect(() => { wakeEnabledRef.current = wakeEnabled; }, [wakeEnabled]);
   useEffect(() => {
@@ -340,13 +353,44 @@ export function VoiceCaneProvider({
     if (command.kind === "help") {
       playCue("success");
       const helpText = active?.whatCanIDo() ?? "Denemeyi aç, tarih kitabı, koçla çözelim veya neredeyim diyebilirsin.";
-      speakGuide(`Burada şunları yapabilirsin: ${helpText}`);
+      speakGuide(`Burada şunları yapabilirsin: ${helpText} ${clarifyText().helpTail}`);
       return true;
     }
     if (GLOBAL_ACCESSIBILITY_KINDS.includes(command.kind)) {
       playCue("success");
       window.dispatchEvent(new CustomEvent(ACCESSIBILITY_COMMAND_EVENT, { detail: { kind: command.kind } }));
-      speakGuide(`Ayar güncellendi: ${transcript}.`);
+      speakGuide(feedbackFor(command.kind) || "Ayar güncellendi.");
+      return true;
+    }
+    if (command.kind === "open_settings" || command.kind === "close_settings") {
+      playCue("success");
+      window.dispatchEvent(new CustomEvent(SETTINGS_PANEL_EVENT, { detail: { open: command.kind === "open_settings" } }));
+      speakGuide(feedbackFor(command.kind));
+      return true;
+    }
+
+    if (command.kind === "speech_faster" || command.kind === "speech_slower" || command.kind === "speech_normal") {
+      const prefs = readSpeechPreferences();
+      const nextRate = command.kind === "speech_normal"
+        ? 1.0
+        : command.kind === "speech_faster"
+          ? Math.min(1.4, Math.round((prefs.rate + 0.15) * 100) / 100)
+          : Math.max(0.75, Math.round((prefs.rate - 0.15) * 100) / 100);
+      saveSpeechPreferences({ ...prefs, rate: nextRate });
+      playCue("success");
+      const label = command.kind === "speech_normal"
+        ? "Okuma hızı normale döndürüldü."
+        : command.kind === "speech_faster"
+          ? `Okuma hızı artırıldı, yüzde ${Math.round(nextRate * 100)}.`
+          : `Okuma hızı yavaşlatıldı, yüzde ${Math.round(nextRate * 100)}.`;
+      speakGuide(label);
+      return true;
+    }
+    if (command.kind === "enable_explore" || command.kind === "disable_explore") {
+      const enabled = command.kind === "enable_explore";
+      window.dispatchEvent(new CustomEvent(EXPLORE_TOGGLE_EVENT, { detail: { enabled } }));
+      playCue("success");
+      speakGuide(enabled ? "Ekran okuyucu açıldı." : "Ekran okuyucu kapatıldı.");
       return true;
     }
 
@@ -354,6 +398,7 @@ export function VoiceCaneProvider({
       guideStop();
       if (active?.available.includes("stop_audio")) active.onCommand(command);
       setStatus("Ses durduruldu.");
+      playCue("success");
       return true;
     }
 
@@ -361,6 +406,8 @@ export function VoiceCaneProvider({
       playCue("success");
       setStatus(`Anlaşıldı: ${transcript}.`);
       active.onCommand(command);
+      const spoken = feedbackFor(command.kind);
+      if (spoken) window.setTimeout(() => { if (live.current) speakGuide(spoken); }, 120);
       return true;
     }
 
@@ -406,77 +453,82 @@ export function VoiceCaneProvider({
     if (!clean) return;
     setStatus(`Duyulan: "${clean}"`);
 
-    // Tier 1 (0 ms): Fast local natural Turkish intent rules
-    const command = parseNaturalVoiceCommand(clean);
-    if (command && executeIntent(command, clean)) {
+    // On active exam questions, let bare "oku" resolve contextually (read choices after stem, else read stem).
+    const activeBeforeTier1 = configRef.current;
+    if (activeBeforeTier1?.screenId.startsWith("exam-q-") && activeBeforeTier1.onFreeText && /^oku(?:r|yun|sana|yalım| lütfen)?$/i.test(clean.replace(/[.,!?]+$/g, "").trim())) {
+      playCue("success");
+      activeBeforeTier1.onFreeText(clean);
       return;
     }
 
-    // Free-form spoken question directly to the Coach or contextual screen helper
+    // Tier 1 (<5 ms): typed local intent engine (scored rules + strict grammar), filtered by what this screen allows.
+    const ctxNow = { screenId: configRef.current?.screenId ?? "unknown", available: configRef.current?.available ?? [] };
+    const local = resolveLocal(clean, ctxNow);
+    if (local.intent && executeIntent(local.intent, clean)) {
+      return;
+    }
+
+    // Free-form spoken answer directly to the Exam Setup Wizard or Active Exam (single-word ok: "7", "evet", "hayır", "c") or Coach
     const active = configRef.current;
-    if (active?.supportsFreeText && active.onFreeText && clean.split(/\s+/).length >= 2) {
+    const isInteractiveExamScreen = Boolean(active?.screenId.startsWith("exam-setup-") || active?.screenId.startsWith("exam-q-"));
+    if (active?.supportsFreeText && active.onFreeText && (isInteractiveExamScreen || clean.split(/\s+/).length >= 2)) {
       playCue("success");
       active.onFreeText(clean);
       return;
     }
 
-    // Tier 2 (LLM Fallback): Try local Ollama (via Electron IPC, ~750 ms) FIRST, then backend API.
+    // Tier 2: schema-constrained local LLM (Ollama, only kinds allowed on this screen) -> typed validation.
     setStatus(`Anlamlandırılıyor: "${clean}"`);
-    const intentPayload = {
-      transcript: clean,
-      screen_id: active?.screenId ?? "unknown",
-      screen_summary: active?.whereAmI() ?? "",
-      available_kinds: active?.available ?? [],
-    };
     const bridge = desktopSpeechBridge();
-    const resolveAsync = async (): Promise<{ matched?: boolean; intent?: VoiceIntent | null; spoken_reply?: string | null } | null> => {
+    const clarify = () => {
+      playCue("select");
+      const cur = configRef.current;
+      const hint = cur?.whatCanIDo() ?? "Neredeyim veya ne yapabilirim diyebilirsin.";
+      speakGuide(`${clarifyText().prefix} ${hint}`);
+    };
+    const resolveAsync = async (): Promise<VoiceIntent | null> => {
+      const payload = {
+        transcript: clean,
+        screen_id: ctxNow.screenId,
+        screen_summary: configRef.current?.whereAmI() ?? "",
+        available_kinds: [...ctxNow.available],
+        kinds: kindsForLlm(ctxNow),
+      };
       if (bridge?.resolveIntent) {
         try {
-          const localRes = await bridge.resolveIntent(intentPayload);
-          if (localRes?.matched && localRes.intent) return localRes;
-          if (localRes?.spoken_reply) return localRes;
-        } catch { /* fall through to backend API */ }
+          const res = await bridge.resolveIntent(payload);
+          if (res?.matched && res.intent) {
+            const safe = validateLlmIntent(res.intent as { kind?: unknown; label?: unknown; number?: unknown }, ctxNow);
+            if (safe) return safe;
+          }
+          return null;
+        } catch { /* fall through to backend */ }
       }
       const controller = new AbortController();
-      const timer = window.setTimeout(() => controller.abort(), 10_000);
+      const timer = window.setTimeout(() => controller.abort(), 4_000);
       try {
         const response = await fetch("/api/v1/student/voice/intent", {
           method: "POST",
           headers: { "Content-Type": "application/json", "X-Role": "student" },
           signal: controller.signal,
-          body: JSON.stringify({ ...intentPayload, use_deepseek: false }),
+          body: JSON.stringify({ transcript: clean, screen_id: payload.screen_id, screen_summary: payload.screen_summary, available_kinds: payload.available_kinds, use_deepseek: false }),
         });
         if (!response.ok) return null;
-        return await response.json() as { matched?: boolean; intent?: VoiceIntent | null; spoken_reply?: string | null };
+        const data = await response.json() as { matched?: boolean; intent?: { kind?: unknown; label?: unknown; number?: unknown } | null };
+        return data.matched && data.intent ? validateLlmIntent(data.intent, ctxNow) : null;
       } finally {
         window.clearTimeout(timer);
       }
     };
 
     void resolveAsync()
-      .then(result => {
+      .then(intent => {
         if (!live.current) return;
-        if (result?.matched && result.intent && executeIntent(result.intent, clean)) {
-          return;
-        }
-        if (result?.spoken_reply) {
-          playCue("select");
-          speakGuide(result.spoken_reply);
-          return;
-        }
-        playCue("select");
-        const cur = configRef.current;
-        const fallbackHint = cur?.examples[0] ?? "neredeyim";
-        const secondHint = cur?.examples[1] ?? "ne diyebilirim";
-        speakGuide(`"${clean}" dedin ama eşleşmedi. "${fallbackHint}" veya "${secondHint}" diyebilirsin.`);
+        if (intent && executeIntent(intent, clean)) return;
+        clarify();
       })
       .catch(() => {
-        if (!live.current) return;
-        playCue("select");
-        const cur = configRef.current;
-        const fallbackHint = cur?.examples[0] ?? "neredeyim";
-        const secondHint = cur?.examples[1] ?? "ne diyebilirim";
-        speakGuide(`"${clean}" dedin ama eşleşmedi. "${fallbackHint}" veya "${secondHint}" diyebilirsin.`);
+        if (live.current) clarify();
       });
   }, [executeIntent, speakGuide]);
 
@@ -493,24 +545,24 @@ export function VoiceCaneProvider({
         if (typeof event.wakeEnabled === "boolean") setWakeEnabled(event.wakeEnabled);
         if (event.stage) {
           setWakeStage(event.stage);
-          setListening(event.stage === "listening_command");
+          setListeningSync(event.stage === "listening_command");
         }
       } else if (event.type === "energy") {
         setSpeechActivity(Boolean(event.speech));
       } else if (event.type === "wake") {
         guideStop();
-        setListening(true);
+        setListeningSync(true);
         setWakeStage("listening_command");
         playCue("mic_open");
         setStatus("Uyandırıldı! Komutunu söyle...");
       } else if (event.type === "partial" && event.text) {
         setStatus(`Dinleniyor: "${event.text}"`);
       } else if (event.type === "command" && event.text) {
-        setListening(false);
+        setListeningSync(false);
         playCue("mic_close");
         route(event.text);
       } else if (event.type === "command_timeout") {
-        setListening(false);
+        setListeningSync(false);
         playCue("mic_close");
         setStatus("Komut duyulmadı; tekrar 'Eriş' diyebilirsin.");
       } else if (event.type === "error" && event.message) {
@@ -530,6 +582,7 @@ export function VoiceCaneProvider({
 
     const onPlayback = (event: Event) => {
       const active = Boolean((event as CustomEvent<{ active?: boolean }>).detail?.active);
+      // Always mute mic while TTS plays so Eriş never hears its own voice and loops.
       void bridge.setMuted(active);
     };
     window.addEventListener(TTS_PLAYBACK_EVENT, onPlayback);
@@ -661,13 +714,17 @@ export function VoiceCaneProvider({
 
     const bridge = desktopSpeechBridge();
     if (bridge && desktopAvailable) {
+      setListeningSync(true);
+      setWakeStage("listening_command");
+      playCue("mic_open");
+      setStatus("Dinliyorum. Ne yapmak istediğini söyle.");
+      // Let the short mic_open beep decay so the mic never hears the cue itself.
+      await new Promise(resolve => window.setTimeout(resolve, 170));
+      if (!live.current) return;
       const res = await bridge.listenOnce();
-      if (res.ok) {
-        setListening(true);
-        setWakeStage("listening_command");
-        playCue("mic_open");
-        setStatus("Dinliyorum. Ne yapmak istediğini söyle.");
-      } else {
+      if (!res.ok) {
+        setListeningSync(false);
+        setWakeStage(wakeEnabledRef.current ? "listening_wake" : "idle");
         playCue("error");
         setStatus(res.error ?? "Mikrofon başlatılamadı.");
       }

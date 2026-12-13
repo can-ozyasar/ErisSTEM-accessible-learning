@@ -12,6 +12,7 @@ export const GUIDE_SPEAK_EVENT = "eristem:guide-speak";
 export const GUIDE_STOP_EVENT = "eristem:guide-stop";
 /** Signals that a guide phrase has finished, so the microphone never hears it. */
 export const GUIDE_SPEAK_FINISHED_EVENT = "eristem:guide-speak-finished";
+export const MIC_LISTENING_EVENT = "eristem:mic-listening";
 export const EXPLORE_TOGGLE_EVENT = "eristem:explore-toggle";
 export const TTS_PLAYBACK_EVENT = "eristem:tts-playback";
 
@@ -104,6 +105,8 @@ export function ExploreSpeech({ routeKey }: { routeKey: string }) {
   const enabledRef = useRef(enabled);
   const unlockedRef = useRef(unlocked);
   const contentActiveRef = useRef(false);
+  const guideActiveRef = useRef(false);
+  const micListeningRef = useRef(false);
   const preferencesRef = useRef<SpeechPreferences>(readSpeechPreferences());
   const speakRef = useRef<((value: string, force?: boolean) => void) | null>(null);
 
@@ -187,18 +190,20 @@ export function ExploreSpeech({ routeKey }: { routeKey: string }) {
       controller.current?.abort(); controller.current = null;
       try { source.current?.stop(); } catch { /* already stopped */ }
       source.current = null;
+      guideActiveRef.current = false;
       if (notifyPlayback && !contentActiveRef.current) {
         window.dispatchEvent(new CustomEvent(TTS_PLAYBACK_EVENT, { detail: { active: false } }));
       }
     };
     const stop = () => haltSpeech(true);
 
-    const say = async (value: string, force = false, onFinished?: () => void) => {
+    const say = async (value: string, force = false, onFinished?: () => void, isGuide = false) => {
       if (!value) return;
       if (!force && (!enabledRef.current || !unlockedRef.current)) return;
       const ctx = await ensureUnlocked();
       if (!ctx) return;
       stop();
+      if (isGuide) guideActiveRef.current = true;
       const token = serial.current;
       const request = new AbortController(); controller.current = request;
       try {
@@ -211,11 +216,13 @@ export function ExploreSpeech({ routeKey }: { routeKey: string }) {
         const buffer = await ctx.decodeAudioData(data.slice(0));
         if (token !== serial.current) return;
         const next = ctx.createBufferSource();
-        next.buffer = buffer; next.connect(ctx.destination);
+        next.buffer = buffer;
+        next.connect(ctx.destination);
         source.current = next;
         window.dispatchEvent(new CustomEvent(TTS_PLAYBACK_EVENT, { detail: { active: true } }));
         next.onended = () => {
           if (token === serial.current) {
+            guideActiveRef.current = false;
             window.dispatchEvent(new CustomEvent(TTS_PLAYBACK_EVENT, { detail: { active: false } }));
             onFinished?.();
           }
@@ -224,6 +231,7 @@ export function ExploreSpeech({ routeKey }: { routeKey: string }) {
         setStatus(value);
       } catch {
         if (!request.signal.aborted && token === serial.current) {
+          guideActiveRef.current = false;
           window.dispatchEvent(new CustomEvent(TTS_PLAYBACK_EVENT, { detail: { active: false } }));
           setStatus(value);
           onFinished?.();
@@ -234,7 +242,7 @@ export function ExploreSpeech({ routeKey }: { routeKey: string }) {
     speakRef.current = (value, force = false) => { void say(value, force); };
 
     const announce = (target: HTMLElement | null, delay: number) => {
-      if (contentActiveRef.current || !preferencesRef.current.interfaceNavigation || !enabledRef.current || !target || target === current.current) return;
+      if (contentActiveRef.current || guideActiveRef.current || micListeningRef.current || !preferencesRef.current.interfaceNavigation || !enabledRef.current || !target || target === current.current) return;
       if (!unlockedRef.current) {
         const inDesktop = Boolean((window as Window & { eristemDesktop?: unknown }).eristemDesktop);
         if (!inDesktop) return;
@@ -247,16 +255,20 @@ export function ExploreSpeech({ routeKey }: { routeKey: string }) {
     };
 
     const over = (event: PointerEvent) => {
+      if (guideActiveRef.current || micListeningRef.current || contentActiveRef.current) return;
       if (!event.pointerType || event.pointerType === "mouse" || event.pointerType === "pen") {
         announce(targetOf(event.target), 120);
       }
     };
     const mouseOver = (event: MouseEvent) => {
+      if (guideActiveRef.current || micListeningRef.current || contentActiveRef.current) return;
       announce(targetOf(event.target), 120);
     };
     const focus = (event: FocusEvent) => {
+      if (guideActiveRef.current || micListeningRef.current || contentActiveRef.current) return;
       const target = targetOf(event.target);
-      if (target) {
+      // Skip programmatic heading focus (h1/h2 tabindex=-1) so route transitions never echo Piper over V5 guide speech.
+      if (target && !target.matches("h1[tabindex='-1'], h2[tabindex='-1']")) {
         playCue("select");
         announce(target, 20);
       }
@@ -305,11 +317,23 @@ export function ExploreSpeech({ routeKey }: { routeKey: string }) {
     };
 
     const announceMessage = (event: Event) => {
-      if (contentActiveRef.current) return;
+      if (contentActiveRef.current || guideActiveRef.current || micListeningRef.current) return;
       const value = (event as CustomEvent<{ text?: string }>).detail?.text;
       if (value && preferencesRef.current.pageAnnouncements && unlockedRef.current && enabledRef.current) {
         current.current = null;
         void say(value);
+      }
+    };
+
+    const onMicListening = (event: Event) => {
+      const active = Boolean((event as CustomEvent<{ active?: boolean }>).detail?.active);
+      micListeningRef.current = active;
+      if (active) {
+        if (timer.current !== null) {
+          window.clearTimeout(timer.current);
+          timer.current = null;
+        }
+        current.current = null;
       }
     };
 
@@ -329,9 +353,14 @@ export function ExploreSpeech({ routeKey }: { routeKey: string }) {
       const value = detail?.text;
       if (value) {
         current.current = null;
-        void say(value, true, detail.listenAfter
-          ? () => window.dispatchEvent(new CustomEvent(GUIDE_SPEAK_FINISHED_EVENT))
-          : undefined);
+        void say(
+          value,
+          true,
+          detail.listenAfter
+            ? () => window.dispatchEvent(new CustomEvent(GUIDE_SPEAK_FINISHED_EVENT))
+            : undefined,
+          true,
+        );
       }
     };
 
@@ -348,6 +377,7 @@ export function ExploreSpeech({ routeKey }: { routeKey: string }) {
     };
 
     const leave = (event: PointerEvent | MouseEvent) => {
+      if (guideActiveRef.current || micListeningRef.current || contentActiveRef.current) return;
       if (current.current && !(event.relatedTarget instanceof Node && current.current.contains(event.relatedTarget))) {
         current.current = null;
         stop();
@@ -374,6 +404,7 @@ export function ExploreSpeech({ routeKey }: { routeKey: string }) {
     window.addEventListener(GUIDE_SPEAK_EVENT, guideSpeak);
     window.addEventListener(GUIDE_STOP_EVENT, stop);
     window.addEventListener(TTS_PLAYBACK_EVENT, onContentPlayback);
+    window.addEventListener(MIC_LISTENING_EVENT, onMicListening);
     document.addEventListener("touchstart", touch, { passive: true });
     document.addEventListener("touchmove", touch, { passive: true });
     document.addEventListener("pointerout", leave);
@@ -389,6 +420,7 @@ export function ExploreSpeech({ routeKey }: { routeKey: string }) {
       window.removeEventListener(GUIDE_SPEAK_EVENT, guideSpeak);
       window.removeEventListener(GUIDE_STOP_EVENT, stop);
       window.removeEventListener(TTS_PLAYBACK_EVENT, onContentPlayback);
+      window.removeEventListener(MIC_LISTENING_EVENT, onMicListening);
       document.removeEventListener("touchstart", touch);
       document.removeEventListener("touchmove", touch);
       document.removeEventListener("pointerout", leave);

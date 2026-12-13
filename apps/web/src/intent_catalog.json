@@ -1,0 +1,478 @@
+{
+  "version": 1,
+  "comment": "Tek doğruluk kaynağı: ErişSTEM yerel niyet kataloğu. Kurallar katlanmış (ASCII) Türkçe gövdeler üzerinde çalışır. Her kural = gruplar listesi; her grup = alternatif gövdeler; tüm gruplar yakalanmalı. $ad = lex sözlüğü, @letter/@number = slot.",
+  "synonyms": [["\\b(?:bir|bi) daha\\b|\\bbidaha\\b|\\bbida\\b|\\byeniden\\b|\\bbastan\\b|\\btekrardan\\b", "tekrar"], ["\\bdoneme\\w*", "deneme"], ["\\b(?:isik|cik|sik)lar\\w*", "siklar"], ["\\bokul\\w*", "kurum"], ["\\bkoc (?:ve|la|le) coz", "kocla coz"], ["\\bayt\\b", "a ye te"], ["\\bbe (?=sik)", "b "], ["\\bce (?=sik)", "c "], ["\\bde (?=sik)", "d "], ["\\bbir (?=sonraki|onceki|evvelki)", ""], ["\\bbir (?:kez|kere) daha\\b", "tekrar"]],
+  "lex": {"ac": ["ac", "acalim", "acar", "acsana", "acin", "acsin", "acmak", "acmam", "acabil", "acayim", "acmay"], "kapat": ["kapat", "kapa", "kapan", "kapatsana", "kapatalim", "kapatir", "kapatmak", "kapatabil"], "git": ["git", "gidel", "gidin", "gitsene", "gitmek", "gitme", "gidey", "gidiyorum"], "gec": ["gec", "gecel", "gecin", "gecer", "gecsen", "gecmek", "gecme", "gecis"], "oku": ["oku", "okur", "okuyal", "okuyun", "okusana", "okuyabil", "okuma", "okumak", "okuyay"], "dinle": ["dinle", "dinlet", "dinleyel", "dinlemek", "dinleyey"], "soyle": ["soyle", "soyler", "soylesen", "soylemek", "soyleyin", "soyleyel", "soyleyiver"], "goster": ["goster", "gostersen", "gostermek", "gosterir", "gorebil"], "coz": ["coz", "cozel", "cozeyim", "cozmek", "cozmem", "cozsek", "cozdur", "cozecegim", "cozmeye", "cozerim"], "don": ["don", "donel", "donsene", "donmek", "donmem", "donus", "donun", "donsek", "donmey"], "baslat": ["baslat", "basla", "baslayal", "baslayin", "baslasin", "baslama", "baslamak", "baslar", "baslay"], "bitir": ["bitir", "bitirel", "bitirin", "bitirmek", "bitirsen", "tamamla", "tamamlay", "sonlandir", "bitirdim", "bitirmey"], "sec": ["sec", "secel", "secin", "secer", "secsen", "secmek", "sectim", "secelim", "secebil", "seciyor", "seciyorum", "secersen"], "isaretle": ["isaretl", "isaret", "isaretle"], "ayar": ["ayar", "ayarlar", "ayarlari", "ayarlara", "ayarlarin", "ayarlarini", "ayarlardan", "ayarini", "ayarlarim"], "soru": ["soru", "soruya", "soruyu", "sorular", "sorunun", "soruda", "sorudayim", "sorudayiz", "sorudan", "sorulara", "sorulari"], "siklar": ["siklar", "secenek", "seceneg"], "deneme": ["deneme", "sinav", "provay", "denemey", "denemeyi", "denemeye", "denemes"], "buyut": ["buyut", "buyuk", "arttir", "artir", "irilestir", "buyutsene", "buyusun", "buyutur", "buyutul"], "kucult": ["kucult", "kucuk", "azalt", "kucultsene", "kucultur", "kucultul", "kisalt"], "buyutv": ["buyut", "arttir", "artir", "irilestir", "buyutsene", "buyutur", "buyutul", "buyutsun"], "kucultv": ["kucult", "azalt", "kucultsene", "kucultur", "kucultul", "kisalt", "kucultsun"]},
+  "global": ["where_am_i", "help", "repeat_last", "read_screen", "open_settings", "close_settings", "text_larger", "text_smaller", "toggle_dark", "toggle_contrast", "speech_faster", "speech_slower", "speech_normal", "enable_explore", "disable_explore", "enable_assistant", "disable_assistant", "enable_wake", "disable_wake", "stop_audio", "back"],
+  "nav": ["open_exam", "open_bank", "open_history", "open_writing", "enter_student"],
+  "navBlockedScreenPrefixes": ["exam-", "qbank-"],
+  "fallbacks": {"read_selected": "repeat_last"},
+  "feedback": {"open_settings": "Ayarlar açıldı. Yazı boyutu, kontrast, karanlık mod ve ses ayarlarını değiştirebilirsin. Kapatmak için ayarları kapat de.", "close_settings": "Ayarlar kapatıldı.", "text_larger": "Yazı boyutu büyütüldü.", "text_smaller": "Yazı boyutu küçültüldü.", "toggle_dark": "Karanlık mod değiştirildi.", "toggle_contrast": "Yüksek kontrast değiştirildi.", "flag_question": "Soru gözden geçirmek için işaretlendi.", "stop_audio": "Durdum."},
+  "clarify": {"prefix": "Bunu tam anlayamadım.", "help_tail": "Ayrıca neredeyim, tekrar söyle, ayarları aç veya ana menüye dön diyebilirsin."},
+  "kinds": {
+    "where_am_i": {
+      "desc": "kullanıcı hangi sayfada / ekranda / soruda olduğunu soruyor",
+      "deny": ["yapabil", "yapacag", "yapmali", "yapar", "yapilir", "yapaca", "yapsam", "yapayim"],
+      "rules": [
+        [["nerede", "nerdey", "neredey", "nerde"]],
+        [["hangi"], ["sayfa", "ekran", "bolum", "yer", "alan", "soru", "adim"]],
+        [["kacinci"], ["soru", "sayfa", "adim"]],
+        [["bulundugum", "oldugum"], ["yer", "sayfa", "ekran"]],
+        [["su", "simdi"], ["neredey", "nerdey", "yeri", "yerde", "yerdeyim", "sayfadayim", "ekrandayim"]],
+        {"g": [["buras"], ["ne", "neresi", "nedir", "neresidir"]], "w": 5},
+        {"g": [["bu"], ["sayfa", "ekran", "yer", "alan", "bolum"], ["ne", "neresi", "nedir"]], "w": 5},
+        [["neresi", "neresidir", "neresiyiz", "neredeyiz"]],
+        [["bulundugum", "oldugum"], ["yeri", "yer", "yerde"]],
+        [["kacinci"], ["$soru", "soruda", "sayfada", "adimda"]]
+      ]
+    },
+    "help": {
+      "desc": "kullanıcı bu ekranda ne yapabileceğini / hangi komutları söyleyebileceğini soruyor veya ne yapacağını bilmiyor, anlamadım diyor",
+      "rules": [
+        {"g": [["ne", "neler", "nelerim", "neleri"], ["yapabil", "yapar", "yapilir", "yapma", "yapaca", "yapsam", "yapayim", "yapmam", "yapmali", "yapmak", "yapariz", "yapilabil"]], "w": 5},
+        [["komut", "secenek", "siklar"], ["neler", "ne", "hangi", "say", "soyle", "goster", "var"]],
+        [["yardim", "yardimci", "rehberlik", "yol"]],
+        {"g": [["anlamadim", "anlayamadim", "anlasilmadi", "anlamiyorum", "karisti", "bilmiyorum", "sasirdim", "kayboldum", "takildim", "bilemedim"]], "w": 0, "deny": ["soru", "soruyu", "soruda", "cevap", "paragraf", "metin"]},
+        [["ne"], ["diyebil", "soyleyebil", "soylemeli", "demeli", "diyecegim", "soyleyecegim", "diyorum"]],
+        [["bana"], ["yol", "rehber"]],
+        [["neler"], ["var", "mumkun", "olur"]],
+        [["kullan"], ["nasil", "yardim"]],
+        {"g": [["ne"], ["demem", "soylemem", "diyecegim", "diyeyim", "soyleyeyim"]], "w": 5}
+      ]
+    },
+    "repeat_last": {
+      "desc": "kullanıcı asistanın az önce söylediğini tekrar etmesini istiyor",
+      "deny": ["yapaca", "yapabil", "yapmali", "komut", "secenek", "neler", "yardim", "siklar", "oku", "okur", "sorusunu", "cevab"],
+      "rules": [
+        [["tekrar"], ["soyle", "soyler", "soylesen", "anlat", "anlatir", "dinle", "duyma", "duymad", "anlamad", "et", "edebilir", "edin", "etsene"]],
+        [["ne"], ["dedin", "dediniz", "demistin", "dedi"]],
+        [["duymadim", "duyamadim", "duyulmadi"]],
+        [["son"], ["soyledigin", "dedigin", "soylediklerin"]],
+        [["yine", "tekrar"], ["dinleyeyim", "duyayim"]]
+      ]
+    },
+    "read_screen": {
+      "desc": "kullanıcı ekrandaki her şeyin okunmasını istiyor",
+      "deny": ["yapabil", "yapar", "yapilir", "yapaca", "yapmali", "yapsam", "yapayim", "yapmam", "yapilabil", "demem", "diyebil"],
+      "rules": [
+        {"g": [["ekran", "ekrani", "sayfa", "sayfayi", "ekranda", "sayfada"], ["oku", "okur", "okuyal", "okuyabil", "anlat", "tarif", "betimle"]], "w": 4},
+        {"g": [["ekranda", "sayfada"], ["ne", "neler", "var"]], "w": 3},
+        [["her", "hersey", "herseyi", "tum", "butun"], ["oku", "okur", "okuyal", "seyi", "hersey"]]
+      ]
+    },
+    "open_settings": {
+      "desc": "kullanıcı ayarlar panelini açmak istiyor",
+      "deny": ["kapat", "kapa", "kapan", "kapatsana", "cik", "gizle", "bitti", "kisa"],
+      "rules": [
+        [["$ayar"], ["$ac", "$git", "$gec", "$goster", "gor", "bak", "gir", "isterim", "istiyorum", "lazim", "nerede", "degistir", "duzenle"]],
+        {"g": [["$ayar"]], "w": -5},
+        [["erisilebilirlik", "gorunum"], ["ayar", "ayarlari", "ac", "menu", "menusu"]]
+      ]
+    },
+    "close_settings": {
+      "desc": "kullanıcı ayarlar panelini kapatmak istiyor",
+      "rules": [
+        [["$ayar"], ["$kapat", "cik", "cikalim", "cikayim", "cikin", "cikmak", "gizle", "bitti", "tamam", "bitir", "kaldir", "kapa"]],
+        [["ayarlardan"], ["cik", "cikalim", "don"]]
+      ]
+    },
+    "text_larger": {
+      "desc": "yazıları / harfleri büyütmek",
+      "deny": ["$kucultv"],
+      "rules": [
+        {"g": [["yazi", "yazilari", "yazilar", "harf", "harfleri", "punto", "ekran", "ekrani", "yaziyi", "puntoyu", "boyut", "boyutu", "boyutunu"], ["$buyutv"]], "w": 5},
+        [["yazi", "yazilari", "yazilar", "harf", "harfleri", "punto", "yaziyi", "boyutu"], ["buyuk"]],
+        [["daha"], ["buyuk"]],
+        [["goremiyorum", "okuyamiyorum", "gorunmuyor", "kucuk"], ["yazi", "yazilar", "ekran", "harf", "cok", "daha"]]
+      ]
+    },
+    "text_smaller": {
+      "desc": "yazıları / harfleri küçültmek",
+      "deny": ["goremiyorum", "gorunmuyor", "$buyutv"],
+      "rules": [
+        {"g": [["yazi", "yazilari", "yazilar", "harf", "harfleri", "punto", "ekran", "ekrani", "yaziyi", "puntoyu", "boyut", "boyutu", "boyutunu"], ["$kucultv"]], "w": 5},
+        [["yazi", "yazilari", "yazilar", "harf", "harfleri", "punto", "yaziyi", "boyutu"], ["kucuk"]],
+        [["daha"], ["kucuk"]]
+      ]
+    },
+    "toggle_dark": {
+      "desc": "karanlık / gece / koyu modu aç-kapat",
+      "rules": [
+        [["karanlik", "gece", "koyu", "siyah", "karart", "karartsana"], ["mod", "modu", "tema", "temay", "temayi", "$ac", "$kapat", "$gec", "yap", "yapsana", "olsun", "kullan", "moda", "temaya", "yapar", "yapalim", "yapayim", "yapabilir", "yapmanizi"]],
+        [["aydinlik", "acik"], ["mod", "modu", "tema", "temay", "temayi", "moda", "temaya"]],
+        [["ekrani"], ["karart", "karartsana", "aydinlat"]]
+      ]
+    },
+    "toggle_contrast": {
+      "desc": "yüksek kontrastı aç-kapat",
+      "rules": [
+        [["kontrast", "kontrasti", "kontrastli", "kontrastin"]]
+      ]
+    },
+    "speech_faster": {
+      "desc": "sesli okumayı hızlandırmak",
+      "deny": ["cok hizli"],
+      "rules": [
+        [["hizli", "hizlan", "hizlandir", "hizini", "hizlica", "acele", "hizlisin"], ["oku", "okur", "konus", "soyle", "ses", "okuma", "konusma", "$oku", "arttir", "artir", "yap", "biraz", "daha"]],
+        [["cok"], ["yavas"]],
+        [["hizlandir", "hizlandirsana", "hizlansana"]],
+        {"g": [["hiz", "hizi", "hizini", "hizina", "hizinizi"], ["arttir", "artir", "yukselt", "hizlandir", "artirsana"]], "w": 5}
+      ]
+    },
+    "speech_slower": {
+      "desc": "sesli okumayı yavaşlatmak",
+      "rules": [
+        [["yavas", "yavasla", "yavaslat", "yavaslatir", "yavasca", "sakin"], ["oku", "okur", "konus", "soyle", "ses", "okuma", "konusma", "$oku", "azalt", "yap", "biraz", "daha"]],
+        {"g": [["cok"], ["hizli", "hizlisin", "hizli"]], "w": 6},
+        [["yavaslat", "yavaslatsana", "yavaslasana"]],
+        {"g": [["hiz", "hizi", "hizini", "hizina", "hizinizi"], ["azalt", "dusur", "kis", "yavas", "yavaslat", "azaltsana"]], "w": 5}
+      ]
+    },
+    "speech_normal": {
+      "desc": "okuma hızını normale döndürmek",
+      "rules": [
+        {"g": [["normal", "standart", "varsayilan", "ilk"], ["hiz", "hizi", "hizina", "hizda", "hizla", "ses", "okuma", "konusma", "hizli"]], "w": 5},
+        [["hizi"], ["sifirla", "duzelt"]]
+      ]
+    },
+    "enable_explore": {
+      "desc": "fare ile üzerine gelinen öğeleri okuyan ekran okuyucuyu açmak",
+      "rules": [
+        [["ekran", "fare", "mouse", "imlec"], ["okuyucu", "okuyucuyu", "okuma", "okumayi"], ["$ac", "baslat", "etkinlestir"]]
+      ]
+    },
+    "disable_explore": {
+      "desc": "ekran okuyucuyu kapatmak",
+      "rules": [
+        [["ekran", "fare", "mouse", "imlec"], ["okuyucu", "okuyucuyu", "okuma", "okumayi"], ["$kapat", "durdur", "sustur", "iptal"]]
+      ]
+    },
+    "enable_assistant": {
+      "desc": "sesli ilerleme asistanını açmak",
+      "rules": [
+        [["asistan", "asistani", "rehber", "rehberi"], ["$ac", "baslat", "etkinlestir"]]
+      ]
+    },
+    "disable_assistant": {
+      "desc": "sesli ilerleme asistanını kapatmak",
+      "rules": [
+        [["asistan", "asistani", "rehber", "rehberi"], ["$kapat", "durdur", "duraklat"]]
+      ]
+    },
+    "enable_wake": {
+      "desc": "sürekli uyandırma / dinleme özelliğini açmak",
+      "rules": [
+        [["uyandirma", "uyandirmayi", "dinleme", "dinlemeyi"], ["$ac", "baslat", "etkinlestir"]]
+      ]
+    },
+    "disable_wake": {
+      "desc": "sürekli uyandırma / dinleme özelliğini kapatmak",
+      "rules": [
+        [["uyandirma", "uyandirmayi", "dinleme", "dinlemeyi"], ["$kapat", "durdur", "iptal"]]
+      ]
+    },
+    "stop_audio": {
+      "desc": "seslendirmeyi durdurmak, susturmak",
+      "deny": ["ayar", "yazi"],
+      "rules": [
+        [["dur", "sus", "kes", "durdur", "sustur", "yeter", "sessiz", "susar", "sessizlik"]],
+        [["sesi", "okumayi", "konusmayi", "seslendirmeyi", "okumay"], ["kes", "durdur", "kapat", "dur", "sustur", "sus"]]
+      ]
+    },
+    "back": {
+      "desc": "ana menüye / başa / geri dönmek, çıkmak",
+      "deny": ["ayar", "ayarlari", "ayarlar", "soru", "soruya", "sayfa", "sayfaya", "bolum", "bolume", "bolumu", "metne", "paragrafa"],
+      "rules": [
+        [["ana", "baslangic", "kutuphane", "kutuphaneye", "menu", "menuye", "ana"], ["menu", "menuye", "sayfa", "sayfaya", "ekran", "ekrana", "don", "git", "gec", "cik", "$don", "$git", "$gec", "kutuphane"]],
+        [["geri"], ["$don", "$git", "gel", "cik", "gidelim"]],
+        [["cik", "cikis", "vazgec", "vazgectim", "bitti", "birak"]],
+        [["basa"], ["$don", "$git", "$gec"]],
+        {"g": [["menu", "menuye", "menuyu"]], "w": -3}
+      ]
+    },
+    "open_exam": {
+      "desc": "deneme / sınav çözme bölümünü açmak",
+      "deny": ["bitir", "baslat", "basla", "sifirla", "yeni", "baska", "tekrar", "kitap", "kitabi", "banka", "bankasi", "sorunun"],
+      "rules": [
+        [["$deneme"], ["$ac", "$git", "$gec", "$coz", "yap", "bak", "girmek", "gireyim", "girelim", "calis", "isterim", "istiyorum", "lazim", "gerek", "alani", "alanina", "bolumu", "bolume", "yapmak", "yapayim", "yapalim", "yapacagim", "yapmam", "yapmaliyim"]],
+        [["kendimi"], ["dene", "denemek", "test", "olcmek", "olcelim", "sinamak"]],
+        [["bilgimi", "kendimi"], ["olc", "olcmek", "olcelim", "sinamak", "test"]],
+        {"g": [["$deneme"]], "w": -5}
+      ]
+    },
+    "start_exam": {
+      "desc": "seçili denemeyi / sınavı başlatmak",
+      "rules": [
+        [["$baslat"], ["$deneme", "test", "sinav", "provay"]],
+        [["$baslat"]],
+        [["hazirim", "hazir"]]
+      ]
+    },
+    "open_bank": {
+      "desc": "soru bankasını açmak, tek tek soru çözmek",
+      "deny": ["deneme", "kitap", "kitabi", "ayar"],
+      "rules": [
+        [["$soru"], ["banka", "bankasi", "bankasini", "bankasina", "bankaya"]],
+        [["banka", "bankasi", "bankaya"], ["$ac", "$git", "$gec", "$coz", "gir", "girelim", "girmek", "girsene"]],
+        [["$soru"], ["$coz", "bak", "calis", "pratig", "pratik", "sorelim"]],
+        [["test"], ["$coz", "yap"]]
+      ]
+    },
+    "open_history": {
+      "desc": "tarih kitabını / konu anlatımını açmak",
+      "deny": ["deneme", "soru", "banka", "ayar"],
+      "rules": [
+        [["kitap", "kitabi", "kitabin", "kitabini", "kitaba", "ders", "kitabimi"], ["$ac", "$oku", "$git", "$gec", "bak", "calis", "istiyorum", "isterim", "lazim", "dinle", "$dinle", "goster", "$goster"]],
+        [["tarih"], ["kitap", "kitabi", "kitabini", "kitaba", "konu", "dersi", "konusu", "anlatim"]],
+        {"g": [["konu"], ["anlat", "anlatim", "anlatimi", "calis", "calismak", "oku", "tekrar", "ogren", "ogrenmek"]], "w": 3}
+      ]
+    },
+    "open_writing": {
+      "desc": "not almak, yazı yazmak, Braille ile yazmak",
+      "deny": ["deneme", "banka", "kitap", "ayar", "odaklan", "odak", "kutusu", "kutusuna"],
+      "rules": [
+        [["not", "notlar", "yazi", "yaz", "yazmak", "braille", "brayl", "yazma"], ["al", "alayim", "alalim", "tut", "yaz", "$ac", "$git", "$gec", "yap", "isterim", "istiyorum", "alani", "alanina", "ekrani"]],
+        [["braille", "brayl", "brail"]]
+      ]
+    },
+    "enter_student": {
+      "desc": "öğrenci alanına giriş yapmak, devam etmek",
+      "rules": [
+        [["ogrenci", "ogrenciyim"], ["alan", "alani", "alanina", "olarak", "devam", "giris", "gir", "girmek", "girelim", "yap"]],
+        [["devam"], ["et", "edelim", "edeyim", "edin", "edebiliriz"]],
+        [["giris"], ["yap", "yapalim", "yapayim", "yapar"]],
+        [["ogrenciyim"]]
+      ]
+    },
+    "read_selected": {
+      "desc": "soruyu veya seçili metni sesli okumak (tekrar okumak dahil)",
+      "deny": ["siklar", "secenek", "ekran", "ekrani", "sayfa", "sayfayi", "yazdigim", "yazimi", "kitap", "ders", "sikki", "sikkini", "sikkin", "secenegi"],
+      "rules": [
+        [["$soru", "metni", "metin", "bolumu", "bolum", "yaziyi", "bunu", "buray", "paragraf", "paragrafi", "cumleyi", "cumle", "kok", "koku", "onculu", "oncul"], ["$oku", "dinle", "seslend", "$dinle", "okur", "seslendir"]],
+        [["tekrar"], ["$oku", "$dinle", "seslend", "dinlemek"]],
+        [["sesli"], ["$oku", "okur"]],
+        {"g": [["$oku", "seslendir", "seslendirir", "seslendirsene"]], "w": -3}
+      ]
+    },
+    "show_choices": {
+      "desc": "şıkları / seçenekleri okumak",
+      "rules": [
+        [["$siklar"], ["$oku", "$dinle", "seslend", "$soyle", "$goster", "say", "$ac", "neler", "ne", "nedir", "nelerdir", "listele"]],
+        [["tekrar"], ["$siklar"]],
+        {"g": [["$siklar"]], "w": -4}
+      ]
+    },
+    "read_choice": {
+      "desc": "belirli bir şıkkı okumak (label A-E)",
+      "slot": "letter",
+      "deny": ["$isaretle", "$sec", "olsun", "diyorum", "cevabim", "yanitim", "secimim", "evet", "tamam"],
+      "rules": [
+        {"g": [["@letter"], ["sikki", "sikkin", "secenegi", "seceneg", "sik"]], "w": 0},
+        {"g": [["@letter"], ["$oku", "$dinle", "seslend", "diyor", "neydi", "ne", "nedir", "$soyle", "tekrar"]], "w": 5},
+        {"g": [["sik", "secenek"], ["@letter"], ["$oku", "$dinle", "tekrar", "diyor"]], "w": 5},
+        {"g": [["@letter"], ["sikki", "sikkin", "sik"], ["tekrar", "$oku", "$dinle", "diyor", "neydi"]], "w": 6}
+      ]
+    },
+    "select_choice": {
+      "desc": "bir şıkkı işaretlemek / seçmek (label A-E)",
+      "slot": "letter",
+      "rules": [
+        {"g": [["@letter"], ["$isaretle", "$sec", "olsun", "diyorum", "sectim", "isaretledim", "isaretlesene", "isaretlemek"]], "w": 6},
+        {"g": [["cevabim", "yanitim", "secimim", "cevap", "yanit", "dogru", "isaretim"], ["@letter"]], "w": 6},
+        {"g": [["sik", "secenek", "sikki", "sikkini"], ["@letter"], ["$isaretle", "$sec", "olsun", "diyorum", "sectim"]], "w": 8},
+        {"g": [["@letter"], ["sikki", "sikkin", "sik"], ["$isaretle", "$sec", "olsun", "diyorum"]], "w": 8}
+      ]
+    },
+    "confirm": {
+      "desc": "evet, onaylıyorum, kaydet",
+      "deny": ["hayir", "degil", "olmasin", "anladim", "tesekkur", "sonra", "ama", "fakat"],
+      "maxTokens": 4,
+      "rules": [
+        [["evet", "onay", "onayla", "onayliyorum", "onaylarim", "tamam", "kaydet", "eminim", "olur", "tabii", "aynen", "kesinlikle", "dogru", "peki"]]
+      ]
+    },
+    "clear_answer": {
+      "desc": "işaretlenen cevabı silmek / temizlemek",
+      "rules": [
+        [["cevab", "cevabi", "yanit", "yaniti", "secim", "secimi", "isaret", "isareti", "isaretimi", "cevabimi", "yanitimi"], ["sil", "temizle", "kaldir", "iptal", "geri", "vazgec", "sifirla"]]
+      ]
+    },
+    "flag_question": {
+      "desc": "soruyu sonra bakmak üzere işaretlemek",
+      "deny": ["sil", "kaldir", "temizle"],
+      "rules": [
+        [["$soru"], ["isaretle", "isaretleyelim", "isaretler", "yildizla", "isaretlesene", "isaret"]],
+        [["gozden"], ["gecir", "gecirmek", "gecirelim"]],
+        [["sonra"], ["bakalim", "bakarim", "bakacagim", "donecegim"]],
+        [["sonra"], ["bakmak", "bakmak"]],
+        {"g": [["isaretle", "isaretlesene", "isaretleyelim", "isaretler"]], "w": -3}
+      ]
+    },
+    "read_time": {
+      "desc": "kalan süreyi söylemek",
+      "rules": [
+        [["sure", "suremi", "sureyi", "zaman", "vakit"], ["kac", "ne", "kaldi", "kalan", "$soyle", "$oku", "nekadar", "kadar", "nedir", "var"]],
+        [["kalan"], ["sure", "zaman", "dakika", "vakit"]],
+        [["kac"], ["dakika", "saat", "dakikam"]],
+        [["sure"], ["bitiyor", "doluyor", "yetecek", "yeter"]]
+      ]
+    },
+    "finish_exam": {
+      "desc": "denemeyi / sınavı bitirmek",
+      "deny": ["soru", "sayfa", "bolum"],
+      "rules": [
+        [["$deneme", "test", "testi"], ["$bitir", "bitti", "tamamla", "sonlandir", "teslim", "kapat"]],
+        [["teslim"], ["et", "edelim", "edeyim", "etmek"]],
+        [["bitirdim", "bitirelim", "bitirmek", "tamamladim", "bitti"]]
+      ]
+    },
+    "next_question": {
+      "desc": "sonraki soruya geçmek",
+      "deny": ["ayar", "sayfa", "yanlis", "onceki"],
+      "rules": [
+        [["sonraki", "siradaki", "diger", "ileri", "yeni"], ["$soru", "sonrakine"]],
+        [["sonrakine", "siradakine"], ["$gec", "$git"]],
+        [["bunu", "bu"], ["atla", "atlayal", "$gec", "bos"]],
+        [["bos"], ["gec", "$gec", "birak", "birakalim"]],
+        [["atla", "atlayal", "atlayin"]],
+        [["ilerle", "ilerleyelim", "ileri"]]
+      ]
+    },
+    "previous_question": {
+      "desc": "önceki soruya dönmek",
+      "deny": ["ayar", "sayfa"],
+      "rules": [
+        [["onceki", "evvelki", "geri", "gecen"], ["$soru", "onceki", "oncekine"]],
+        [["oncekine", "geriye"], ["$don", "$gec", "$git"]],
+        [["geri"], ["al", "alalim", "gidelim"]]
+      ]
+    },
+    "go_question": {
+      "desc": "numarası söylenen soruya gitmek (number)",
+      "slot": "number",
+      "deny": ["dakika", "sayfa", "bolum", "$isaretle", "banka", "bankasi", "yanlis", "dogru", "tekrar", "oku", "$oku"],
+      "rules": [
+        [["$soru"], ["@number"]],
+        [["@number"], ["$soru"]],
+        {"g": [["@number"], ["numarali", "nolu", "no"], ["$soru"]], "w": 2}
+      ]
+    },
+    "go_page": {
+      "desc": "numarası söylenen sayfaya gitmek (number)",
+      "slot": "number",
+      "rules": [
+        [["sayfa", "sayfaya", "sayfayi"], ["@number"]],
+        [["@number"], ["sayfa", "sayfaya", "sayfayi"]]
+      ]
+    },
+    "select_region": {
+      "desc": "numarası söylenen bölüme gitmek (number)",
+      "slot": "number",
+      "rules": [
+        [["bolum", "bolume", "bolumu", "kutu", "paragraf"], ["@number"]],
+        [["@number"], ["bolum", "bolume", "bolumu", "paragraf"]]
+      ]
+    },
+    "next_page": {
+      "desc": "sonraki sayfaya geçmek",
+      "rules": [
+        [["sonraki", "siradaki", "ileri"], ["sayfa", "sayfaya", "sayfayi"]],
+        [["sayfayi", "sayfa"], ["cevir", "cevirsene", "ilerle"]]
+      ]
+    },
+    "previous_page": {
+      "desc": "önceki sayfaya dönmek",
+      "rules": [
+        [["onceki", "geri", "evvelki"], ["sayfa", "sayfaya", "sayfayi"]],
+        [["sayfayi", "sayfa"], ["geri"]]
+      ]
+    },
+    "next_unit": {
+      "desc": "sonraki bölüme / metne geçmek",
+      "rules": [
+        [["sonraki", "siradaki", "ileri", "diger"], ["bolum", "bolume", "bolumu", "metin", "metne", "paragraf", "paragrafa", "kutu"]]
+      ]
+    },
+    "previous_unit": {
+      "desc": "önceki bölüme / metne dönmek",
+      "rules": [
+        [["onceki", "geri", "evvelki"], ["bolum", "bolume", "bolumu", "metin", "metne", "paragraf", "paragrafa", "kutu"]]
+      ]
+    },
+    "open_coach": {
+      "desc": "tarih koçuyla çözmek, açıklama / yardım istemek",
+      "deny": ["kapat", "$kapat"],
+      "rules": [
+        [["koc", "kocu", "kocla", "koca", "kocum", "kocluk"]],
+        [["birlikte", "beraber", "yardimla", "adim"], ["coz", "bak", "$coz", "cozelim", "calisalim"]],
+        {"g": [["takildim", "zorlandim", "cozemiyorum", "yapamiyorum", "bulamadim"]], "w": 5},
+        [["$soru"], ["anlamadim", "anlayamadim", "anlasilmiyor", "karisik", "zor"]],
+        [["acikla", "aciklar", "aciklasana", "aciklayabil", "anlat", "anlatir", "anlatsana", "anlatabil"], ["bunu", "soruyu", "bana", "$soru", "nasil", "biraz"]]
+      ]
+    },
+    "ask_hint": {
+      "desc": "ipucu istemek",
+      "rules": [
+        [["ipucu", "ipucunu", "ipuc", "ipucuver", "ipuclari", "ipucunun"]],
+        [["bir"], ["ipucu", "ipucunu"]],
+        [["bana"], ["ipucu"]]
+      ]
+    },
+    "explain_answer": {
+      "desc": "doğru cevabı veya açıklamayı okumak",
+      "deny": ["kocla", "koc"],
+      "rules": [
+        [["dogru", "dogrusu"], ["cevap", "cevabi", "yanit", "yaniti", "sik", "sikki", "ne", "neydi", "nedir"]],
+        [["aciklama", "aciklamayi", "cozum", "cozumu"], ["$oku", "$dinle", "$soyle", "ver", "$goster", "dinlemek", "istiyorum"]],
+        [["neden", "niye"], ["yanlis", "hata", "yanlisti", "yanlistir"]],
+        [["cevap", "cevabi"], ["neydi", "neymis", "nedir", "ne"]]
+      ]
+    },
+    "read_summary": {
+      "desc": "deneme sonucunu / özeti okumak",
+      "rules": [
+        [["sonuc", "sonuclar", "sonuclari", "sonucu", "ozet", "ozeti", "puan", "puanim", "netim", "net", "skor", "skorum"], ["$oku", "$soyle", "ne", "kac", "anlat", "$dinle", "nedir", "nasil", "$goster", "oldu"]],
+        [["kac"], ["dogru", "yanlis", "dogrum", "yanlisim", "bos", "netim"]],
+        [["durumum"], ["ne", "nedir", "nasil"]],
+        [["ne"], ["yaptim", "yaptik", "oldu", "kadar"]]
+      ]
+    },
+    "next_wrong": {
+      "desc": "sonraki yanlış / boş soruya geçmek",
+      "rules": [
+        [["sonraki", "siradaki", "diger", "baska", "bir"], ["yanlis", "hata", "yanlislar", "bos", "hataya", "yanlisa"]],
+        [["yanlis", "yanlislar", "yanlislarima", "yanlisa", "yanlislari", "hatalarima", "hatalari", "hatalarimi", "boslara"], ["bak", "$gec", "$git", "$coz", "$goster", "bakalim", "bakayim", "gorelim", "calisalim"]],
+        [["hatali", "yanlis", "hatalilar"], ["$soru", "sorulara", "sorulari"], ["bak", "bakalim", "bakayim", "$gec", "$git"]]
+      ]
+    },
+    "restart_exam": {
+      "desc": "yeni deneme başlatmak / yeniden denemek",
+      "rules": [
+        {"g": [["yeni", "baska", "tekrar", "ayri"], ["$deneme", "test", "sinav"]], "w": 4},
+        [["$deneme"], ["sifirla", "yenile", "tekrar"]],
+        [["bastan"], ["basla", "$baslat"]]
+      ]
+    },
+    "open_source": {
+      "desc": "MEB kaynak kanıtını / kitaptaki bilgiyi açmak",
+      "deny": ["ayar", "yazi", "banka"],
+      "rules": [
+        [["kaynak", "kaynakta", "kaynagi", "kaynagini", "kanit", "kaniti", "kanitlari", "kitapta", "kitabi", "kitaptan", "meb"], ["ne", "$oku", "$ac", "$goster", "yaziyor", "diyor", "bak", "goster", "$dinle", "var", "nedir"]],
+        [["kaynak", "kaynaga", "kitaba", "kanita"], ["bak", "bakalim", "bakayim", "bakabilir"]]
+      ]
+    },
+    "focus_writing": {
+      "desc": "yazı alanına geçip yazmaya başlamak",
+      "rules": [
+        {"g": [["yazi", "yazma", "yazmaya", "yazmak", "not", "notu", "braille"], ["alan", "alani", "alanina", "basla", "$gec", "odaklan", "odak", "kutusu", "kutusuna", "yazayim", "yazalim"]], "w": 4},
+        [["yazayim", "yazalim", "yazmaya", "yazacagim", "yazmak"]]
+      ]
+    },
+    "read_written": {
+      "desc": "yazdığı metni okumak",
+      "rules": [
+        [["yazdigim", "yazimi", "yazdiklarim", "yazdigimi", "metnimi", "notumu", "notlarimi", "yazdiklarimi", "yazdik", "yazilani"], ["$oku", "$dinle", "$soyle", "oku", "dinlemek", "tekrar"]]
+      ]
+    }
+  }
+}

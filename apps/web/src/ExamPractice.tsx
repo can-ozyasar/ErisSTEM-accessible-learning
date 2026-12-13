@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { MIC_LISTENING_EVENT, TTS_PLAYBACK_EVENT } from "./ExploreSpeech";
 import { useLearningSpeech } from "./useLearningSpeech";
 import { LocalDictation } from "./LocalDictation";
 import { guideSpeak, useVoiceCaneScreen } from "./VoiceCane";
 import { playCue } from "./sound_cues";
-import { normalizeVoiceText, parseTurkishNumber, type VoiceIntent } from "./voice_commands";
+import { extractTurkishNumber, normalizeVoiceText, type VoiceIntent } from "./voice_commands";
 
 type Slot = { id: string; title: string; base_minutes: number; extra_minutes: number };
 type Profile = { id: string; title: string; year: number; verified_at: string; source_url: string; source_section: string; arrangement: string; slots: Slot[] };
@@ -144,6 +145,7 @@ export function ExamPractice({ api, onBack }: { api: string; onBack: () => void 
   const [clock, setClock] = useState(Date.now);
   const [offset, setOffset] = useState(0);
   const [pendingVoiceAction, setPendingVoiceAction] = useState<"save" | "clear" | "finish" | null>(null);
+  const [examPromptPhase, setExamPromptPhase] = useState<"idle" | "after_stem" | "after_choices" | "confirm_choice" | "confirm_finish">("idle");
   const [coachReplies, setCoachReplies] = useState<Record<string, CoachReply>>({});
   const [coachResponse, setCoachResponse] = useState<Record<string, string>>({});
   const [sourceCards, setSourceCards] = useState<Record<string, SourceCard[]>>({});
@@ -427,37 +429,112 @@ export function ExamPractice({ api, onBack }: { api: string; onBack: () => void 
     };
   }, [api, exam, question]);
 
-  const readUnit = useCallback((unit: string) => {
+  const readUnit = useCallback((unit: string, onFinished?: () => void) => {
     if (!exam || !question) return;
     const asset = speechAsset(unit);
-    if (asset) speakUnit(asset.urlPath, asset.cacheKey);
+    if (asset) speakUnit(asset.urlPath, asset.cacheKey, onFinished);
   }, [exam, question, speakUnit, speechAsset]);
 
   const hoverReadTimer = useRef<number | null>(null);
+  const manualPlaybackRef = useRef(false);
+  const guideSpeakingRef = useRef(false);
+  const micListeningRef = useRef(false);
+
+  useEffect(() => {
+    const onTts = (event: Event) => {
+      const detail = (event as CustomEvent<{ active?: boolean; source?: string }>).detail;
+      if (detail?.source !== "content") {
+        guideSpeakingRef.current = Boolean(detail?.active);
+      }
+    };
+    const onMic = (event: Event) => {
+      micListeningRef.current = Boolean((event as CustomEvent<{ active?: boolean }>).detail?.active);
+      if (micListeningRef.current && hoverReadTimer.current !== null) {
+        window.clearTimeout(hoverReadTimer.current);
+        hoverReadTimer.current = null;
+      }
+    };
+    window.addEventListener(TTS_PLAYBACK_EVENT, onTts);
+    window.addEventListener(MIC_LISTENING_EVENT, onMic);
+    return () => {
+      window.removeEventListener(TTS_PLAYBACK_EVENT, onTts);
+      window.removeEventListener(MIC_LISTENING_EVENT, onMic);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!voiceStatus) manualPlaybackRef.current = false;
+  }, [voiceStatus]);
+
+  const stopAllSpeech = useCallback(() => {
+    manualPlaybackRef.current = false;
+    if (hoverReadTimer.current !== null) {
+      window.clearTimeout(hoverReadTimer.current);
+      hoverReadTimer.current = null;
+    }
+    stop();
+  }, [stop]);
 
   const cancelHoverRead = useCallback((stopPlayback = false) => {
     if (hoverReadTimer.current !== null) {
       window.clearTimeout(hoverReadTimer.current);
       hoverReadTimer.current = null;
     }
-    if (stopPlayback) stop();
+    if (stopPlayback && !manualPlaybackRef.current && !guideSpeakingRef.current && !micListeningRef.current) stop();
   }, [stop]);
 
   const scheduleHoverRead = useCallback((unit: string, delayMs = 120) => {
+    if (manualPlaybackRef.current || guideSpeakingRef.current || micListeningRef.current) return;
     cancelHoverRead(true);
     hoverReadTimer.current = window.setTimeout(() => {
       hoverReadTimer.current = null;
-      readUnit(unit);
+      if (!manualPlaybackRef.current && !guideSpeakingRef.current && !micListeningRef.current) readUnit(unit);
     }, delayMs);
   }, [cancelHoverRead, readUnit]);
 
-  const readAllChoices = useCallback(() => {
+  const readUnitManual = useCallback((unit: string, onFinished?: () => void) => {
+    cancelHoverRead(false);
+    manualPlaybackRef.current = true;
+    readUnit(unit, onFinished);
+  }, [cancelHoverRead, readUnit]);
+
+  const readAllChoices = useCallback((onFinished?: () => void) => {
     if (!question) return;
+    cancelHoverRead(false);
+    manualPlaybackRef.current = true;
     const assets = question.choices
       .map((_, i) => speechAsset(`choice-${"ABCDE"[i]}`))
       .filter((item): item is NonNullable<typeof item> => item !== null);
-    speakUnits(assets);
-  }, [question, speakUnits, speechAsset]);
+    speakUnits(assets, onFinished);
+  }, [cancelHoverRead, question, speakUnits, speechAsset]);
+
+  const askAfterStem = useCallback(() => {
+    setExamPromptPhase("after_stem");
+    guideSpeak("Şıkları okuyayım mı, yoksa soruyu bir daha mı okuyayım?", true);
+  }, []);
+
+  const askAfterChoices = useCallback(() => {
+    setExamPromptPhase("after_choices");
+    guideSpeak("Hangi şıkkı seçmek istersin? İstediğin şıkkı tekrar dinleyebilirsin.", true);
+  }, []);
+
+  // Automatically read ONLY the question stem whenever a new active question opens,
+  // then ask whether to read choices or repeat the stem.
+  const autoReadQuestionRef = useRef<string>("");
+  useEffect(() => {
+    if (!exam || exam.state !== "active" || !question) {
+      autoReadQuestionRef.current = "";
+      return;
+    }
+    const key = `${exam.id}:${question.id}`;
+    if (autoReadQuestionRef.current === key) return;
+    autoReadQuestionRef.current = key;
+    setExamPromptPhase("idle");
+    const timer = window.setTimeout(() => {
+      readUnitManual("stem", askAfterStem);
+    }, 260);
+    return () => window.clearTimeout(timer);
+  }, [askAfterStem, exam, question, readUnitManual]);
 
   const readRemaining = useCallback(() => {
     speak(`Kalan süre ${Math.floor(remaining / 60)} dakika ${remaining % 60} saniye.`);
@@ -476,7 +553,7 @@ export function ExamPractice({ api, onBack }: { api: string; onBack: () => void 
     const onShortcut = (event: KeyboardEvent) => {
       if (!event.altKey || event.ctrlKey || event.metaKey) return;
       const key = event.key.toLowerCase();
-      if (key === "r") { event.preventDefault(); readUnit("stem"); }
+      if (key === "r") { event.preventDefault(); readUnitManual("stem"); }
       else if (key === "s") { event.preventDefault(); readAllChoices(); }
       else if (key === "x") { event.preventDefault(); stop(); }
       else if (key === "t") { event.preventDefault(); readRemaining(); }
@@ -561,7 +638,7 @@ export function ExamPractice({ api, onBack }: { api: string; onBack: () => void 
     if (firstInCat) setSelectedPackId(firstInCat.pack_id);
     setSetupStep("pack");
     playCue("select");
-    guideSpeak(`${cleanSpokenPackTitle(category.title)} seçildi. Hangi denemeyi veya testi çözmek istersin? Örneğin birinci veya ikinci diyebilirsin.`, true);
+    guideSpeak("Kaynak seçildi. Hangi denemeyi veya testi çözmek istersin? Birinci, ikinci gibi bir numara söyleyebilirsin.", true);
   };
 
   const chooseWizardPack = (pack: CatalogPack) => {
@@ -569,11 +646,10 @@ export function ExamPractice({ api, onBack }: { api: string; onBack: () => void 
     setSelectedPackId(pack.pack_id);
     setSetupStep("duration");
     playCue("select");
-    guideSpeak(`${cleanSpokenPackTitle(pack.title)} seçildi. Süre olarak kaç dakika yapalım? Beş, on, on beş veya otuz dakika diyebilirsin.`, true);
+    guideSpeak("Deneme seçildi. Süre olarak kaç dakika yapalım? Beş, on, on beş veya otuz dakika diyebilirsin.", true);
   };
 
   const chooseWizardDuration = (choice: number | "full") => {
-    const fullMinutes = slot ? slot.base_minutes + slot.extra_minutes : 80;
     if (choice === "full") {
       setMode("full");
     } else {
@@ -582,9 +658,7 @@ export function ExamPractice({ api, onBack }: { api: string; onBack: () => void 
     }
     setSetupStep("confirm");
     playCue("select");
-    const packName = selectedPack ? cleanSpokenPackTitle(selectedPack.title) : "Deneme";
-    const minsLabel = choice === "full" ? fullMinutes : choice;
-    guideSpeak(`${packName}, ${minsLabel} dakika olarak hazırlandı. Onaylıyor musun, başlatayım mı?`, true);
+    guideSpeak("Süre ayarlandı. Denemen hazır. Onaylıyor musun, başlatayım mı?", true);
   };
 
   const stepBackWizard = () => {
@@ -629,6 +703,21 @@ export function ExamPractice({ api, onBack }: { api: string; onBack: () => void 
       if (command.kind === "back") { stop(); onBack(); return; }
       if (command.kind === "restart_exam" || command.kind === "start_exam") { resetToSetup(); return; }
       if (command.kind === "stop_audio") { stop(); return; }
+      if (command.kind === "open_source" && activeResult) {
+        setReviewTab("source");
+        if (activeResult.source_available) {
+          const existing = sourceCards[activeResult.question_id];
+          if (existing?.length) {
+            speak(`${existing[0].source_title}. ${existing[0].quote}`);
+          } else {
+            void openSource(activeResult.question_id);
+            speak("Kaynak kanıtı açılıyor.");
+          }
+        } else {
+          speak("Bu soru için onaylı kaynak kanıtı yok.");
+        }
+        return;
+      }
       if (command.kind === "read_summary") {
         const missedNums = resultsList.map((r, i) => (!r.correct ? i + 1 : null)).filter((n): n is number => n !== null);
         const missedHint = missedNums.length ? ` Gözden geçirebileceğin sorular: ${missedNums.join(", ")}.` : " Tüm soruları doğru yanıtladın!";
@@ -716,60 +805,89 @@ export function ExamPractice({ api, onBack }: { api: string; onBack: () => void 
       if (!unsaved || window.confirm("Kaydedilmemiş seçim var. Çıkılsın mı?")) { stop(); onBack(); }
       return;
     }
-    if (command.kind === "read_selected") { readUnit("stem"); return; }
-    if (command.kind === "show_choices") { readAllChoices(); return; }
+    if (command.kind === "read_selected") { readUnitManual("stem", askAfterStem); return; }
+    if (command.kind === "show_choices") { readAllChoices(askAfterChoices); return; }
     if (command.kind === "read_choice") {
       const item = choiceForLabel(command.label);
-      if (item) readUnit(`choice-${command.label}`);
+      if (item) readUnitManual(`choice-${command.label}`, askAfterChoices);
       return;
     }
     if (command.kind === "select_choice") {
       const item = choiceForLabel(command.label);
       if (!item) return;
-      setDraft(item.id); setPendingVoiceAction("save");
-      speak(`Şık ${command.label} seçildi. ${item.text}. Kaydetmek için onayla de.`);
+      stopAllSpeech();
+      setDraft(item.id);
+      setPendingVoiceAction("save");
+      setExamPromptPhase("confirm_choice");
+      guideSpeak(`${command.label} şıkkını işaretledim. Onaylıyor musun?`, true);
       return;
     }
     if (command.kind === "confirm") {
+      if (examPromptPhase === "after_stem" && !pendingVoiceAction) {
+        readAllChoices(askAfterChoices);
+        return;
+      }
       const action = pendingVoiceAction;
       setPendingVoiceAction(null);
-      if (action === "save") void saveAnswer(draft);
-      else if (action === "clear") void saveAnswer("");
-      else if (action === "finish") void finish(true);
-      else speak("Onay bekleyen işlem yok.");
+      setExamPromptPhase("idle");
+      if (action === "save") {
+        void saveAnswer(draft).then(() => {
+          if (index < exam.questions.length - 1) {
+            move(index + 1);
+          } else {
+            setPendingVoiceAction("finish");
+            setExamPromptPhase("confirm_finish");
+            guideSpeak("Son soruyu kaydettim. Denemeyi bitireyim mi?", true);
+          }
+        });
+      } else if (action === "clear") {
+        void saveAnswer("");
+        guideSpeak("Seçim temizlendi. Hangi şıkkı seçmek istersin?", true);
+      } else if (action === "finish") {
+        void finish(true);
+      } else {
+        guideSpeak("Onay bekleyen işlem yok. Şıkları oku veya bir şık söyleyebilirsin.", true);
+      }
       return;
     }
-    if (command.kind === "clear_answer") { setPendingVoiceAction("clear"); speak("Yanıtı temizlemek için onayla de."); return; }
-    if (command.kind === "finish_exam") { setPendingVoiceAction("finish"); speak("Denemeyi bitirmek için onayla de."); return; }
+    if (command.kind === "clear_answer") { setPendingVoiceAction("clear"); guideSpeak("Yanıtı temizlemek için onaylıyorum de.", true); return; }
+    if (command.kind === "finish_exam") { setPendingVoiceAction("finish"); setExamPromptPhase("confirm_finish"); guideSpeak("Denemeyi bitireyim mi? Onaylıyor musun?", true); return; }
     if (command.kind === "flag_question") {
-      if (unsaved) { speak("Önce seçtiğin yanıtı onayla."); return; }
+      if (unsaved) { guideSpeak("Önce seçtiğin yanıtı onayla.", true); return; }
       void saveAnswer(draft, !(exam.flags[question.id] ?? false));
       return;
     }
     if (command.kind === "read_time") { readRemaining(); return; }
     if (command.kind === "open_coach" || command.kind === "ask_hint") {
-      speak("Canlı deneme sırasında koç kopya vermemek için kilitli. İstersen soruyu oku diyebilir, denemeyi bitir dediğinde sonuçlarda bu soruyu koçla çözebilir ya da soru bankasını aç diyerek koçla hemen çalışabilirsin.");
+      guideSpeak("Deneme sırasında koç kilitli. Denemeyi bitirince tüm yanlış soruları koçla çözebilirsin.", true);
       return;
     }
     if (command.kind === "next_question") {
-      if (unsaved) { speak("Önce seçtiğin yanıtı kaydetmek için onayla de ya da yanıtı temizle de."); return; }
+      setPendingVoiceAction(null);
+      setExamPromptPhase("idle");
       if (index < exam.questions.length - 1) move(index + 1);
-      else speak("Son sorudasın. Denemeyi bitirmek için denemeyi bitir diyebilirsin.");
+      else {
+        setPendingVoiceAction("finish");
+        setExamPromptPhase("confirm_finish");
+        guideSpeak("Son sorudasın. Denemeyi bitireyim mi?", true);
+      }
       return;
     }
     if (command.kind === "previous_question") {
-      if (unsaved) { speak("Önce seçtiğin yanıtı kaydetmek için onayla de ya da yanıtı temizle de."); return; }
+      setPendingVoiceAction(null);
+      setExamPromptPhase("idle");
       if (index > 0) move(index - 1);
-      else speak("İlk sorudasın.");
+      else guideSpeak("İlk sorudasın.", true);
       return;
     }
     if (command.kind === "go_question") {
-      if (unsaved) { speak("Önce seçtiğin yanıtı kaydetmek için onayla de."); return; }
+      setPendingVoiceAction(null);
+      setExamPromptPhase("idle");
       if (command.number <= exam.questions.length) move(command.number - 1);
-      else speak(`Bu denemede ${exam.questions.length} soru var.`);
+      else guideSpeak(`Bu denemede ${exam.questions.length} soru var.`, true);
       return;
     }
-    if (command.kind === "stop_audio") stop();
+    if (command.kind === "stop_audio") stopAllSpeech();
   };
 
   const handleExamFreeText = (spokenSentence: string) => {
@@ -781,7 +899,7 @@ export function ExamPractice({ api, onBack }: { api: string; onBack: () => void 
       }
       if (setupStep === "category" && availability?.categories?.length) {
         const cats = availability.categories;
-        const num = parseTurkishNumber(norm.replace(/\b(?:kaynak|numara|seç|olsun)\b/g, "").trim());
+        const num = extractTurkishNumber(norm);
         const byNum = num && num >= 1 && num <= cats.length ? cats[num - 1] : undefined;
         const byName = cats.find(c => {
           const title = normalizeVoiceText(c.title);
@@ -798,12 +916,16 @@ export function ExamPractice({ api, onBack }: { api: string; onBack: () => void 
           chooseWizardCategory(chosen);
           return;
         }
-        speak("Hangi kaynaktan çözmek istersin? Deneme kitabı, çıkmış sorular, tarama testleri veya dört dörtlük diyebilirsin.");
+        if (num && num > cats.length) {
+          guideSpeak(`Toplam ${cats.length} kaynak var. 1 ile ${cats.length} arasında bir numara veya kaynak adı söyleyebilirsin.`, true);
+          return;
+        }
+        guideSpeak("Hangi kaynaktan çözmek istersin? Deneme kitabı, çıkmış sorular, tarama testleri veya dört dörtlük diyebilirsin.", true);
         return;
       }
       if (setupStep === "pack" && categoryPacks.length) {
-        const cleaned = norm.replace(/\b(?:deneme|denemeyi|test|testi|seç|aç|olsun|istiyorum|numara)\b/g, "").trim();
-        const num = parseTurkishNumber(cleaned) ?? (norm.match(/\b(20\d{2})\b/) ? Number(norm.match(/\b(20\d{2})\b/)![1]) : null);
+        const yearMatch = norm.match(/\b(20\d{2})\b/);
+        const num = yearMatch ? Number(yearMatch[1]) : extractTurkishNumber(norm);
         const byYear = num && num >= 2015 ? categoryPacks.find(p => p.title.includes(String(num))) : undefined;
         const byIdx = num && num >= 1 && num <= categoryPacks.length ? categoryPacks[num - 1] : undefined;
         const byTitle = categoryPacks.find(p => normalizeVoiceText(p.title).includes(norm));
@@ -812,7 +934,11 @@ export function ExamPractice({ api, onBack }: { api: string; onBack: () => void 
           chooseWizardPack(chosen);
           return;
         }
-        speak("Hangi denemeyi çözmek istersin? Birinci, ikinci, üçüncü gibi numara veya yıl söyleyebilirsin.");
+        if (num && num < 2015 && num > categoryPacks.length) {
+          guideSpeak(`Bu kaynakta toplam ${categoryPacks.length} test var. 1 ile ${categoryPacks.length} arasında bir numara söyleyebilirsin.`, true);
+          return;
+        }
+        guideSpeak(`Hangi denemeyi çözmek istersin? 1 ile ${categoryPacks.length} arasında bir numara söyleyebilirsin.`, true);
         return;
       }
       if (setupStep === "duration") {
@@ -820,21 +946,31 @@ export function ExamPractice({ api, onBack }: { api: string; onBack: () => void 
           chooseWizardDuration("full");
           return;
         }
-        const cleaned = norm.replace(/\b(?:dakika|dk|olsun|yap|yapalım|süre|istiyorum)\b/g, "").trim();
-        const num = parseTurkishNumber(cleaned);
+        const num = extractTurkishNumber(norm);
         if (num && num >= 1 && num <= 120) {
           chooseWizardDuration(num);
           return;
         }
-        speak("Süre olarak kaç dakika yapalım? Beş, on, on beş, otuz dakika veya tam süre diyebilirsin.");
+        guideSpeak("Süre olarak kaç dakika yapalım? Beş, on, on beş, otuz dakika veya tam süre diyebilirsin.", true);
         return;
       }
       if (setupStep === "confirm") {
+        if (/dakika|dakka|\bdk\b|saat/.test(norm)) {
+          const num = extractTurkishNumber(norm);
+          if (num && num >= 1 && num <= 120) {
+            chooseWizardDuration(num);
+            return;
+          }
+        }
+        if (/tam\s*(?:süre|sınav)|süresiz/.test(norm)) {
+          chooseWizardDuration("full");
+          return;
+        }
         if (/evet|onay|tamam|başla|hazır|olur|tabii/.test(norm)) {
           void startSession();
           return;
         }
-        speak("Onaylıyor musun, başlatayım mı? Başlatmak için evet, değiştirmek için geri diyebilirsin.");
+        guideSpeak("Onaylıyor musun, başlatayım mı? Başlatmak için evet, değiştirmek için geri diyebilirsin.", true);
         return;
       }
       speak("Hangi kaynaktan çözmek istersin? Deneme kitabı, çıkmış sorular, tarama testleri veya dört dörtlük diyebilirsin.");
@@ -864,7 +1000,44 @@ export function ExamPractice({ api, onBack }: { api: string; onBack: () => void 
       }
       return;
     }
-    speak(`Şu an ${index + 1}. sorudasın. Soruyu oku, şıkları oku, B şıkkını seç, onayla veya soru bankasını aç diyebilirsin.`);
+    // Active exam free-form spoken answers ("evet", "hayır", "c", "şıkları oku", "bir daha oku", "oku")
+    const activeNorm = normalizeVoiceText(spokenSentence);
+    if (exam.state === "active" && question) {
+      if (/(?:hayır|vazgeç|iptal|değiştir|olmasın)/.test(activeNorm) && pendingVoiceAction) {
+        setPendingVoiceAction(null);
+        setExamPromptPhase("after_choices");
+        setDraft(exam.answers[question.id] ?? "");
+        guideSpeak("Tamam, başka bir şık söyleyebilirsin.", true);
+        return;
+      }
+      if (pendingVoiceAction && /(?:evet|tamam|onay|olur|kaydet|eminim|doğru|tabii)/.test(activeNorm)) {
+        voiceCommand({ kind: "confirm" });
+        return;
+      }
+      if (/(?:şık|ışık|sık|çık|seçenek)/.test(activeNorm) && !/\b([a-e])\b/.test(activeNorm)) {
+        readAllChoices(askAfterChoices);
+        return;
+      }
+      if (/(?:soru|bir\s*daha|bidaha|bi\s*daha|bida|tekrar|baştan|yeniden)/.test(activeNorm)) {
+        readUnitManual("stem", askAfterStem);
+        return;
+      }
+      if (/(?:evet|tamam|olur|oku|okuyalım|tabii|lütfen|hadi)/.test(activeNorm)) {
+        if (examPromptPhase === "after_stem") {
+          readAllChoices(askAfterChoices);
+        } else {
+          readUnitManual("stem", askAfterStem);
+        }
+        return;
+      }
+      const singleLetter = activeNorm.match(/^(?:şık\s*)?([a-e])(?:\s+(?:şıkkı|olsun|seç|işaretle))?$/);
+      if (singleLetter) {
+        const letter = singleLetter[1].toUpperCase() as "A" | "B" | "C" | "D" | "E";
+        voiceCommand({ kind: "select_choice", label: letter });
+        return;
+      }
+    }
+    guideSpeak("Soruyu bir daha oku, şıkları oku, bir şık harfi veya sonraki soru diyebilirsin.", true);
   };
 
   useVoiceCaneScreen({
@@ -875,9 +1048,7 @@ export function ExamPractice({ api, onBack }: { api: string; onBack: () => void 
         : ""
       : exam.state === "finished"
         ? `Deneme tamamlandı! ${correctCount} doğru, ${wrongCount} yanlış, ${blankCount} boşun var. Yanlış sorular için koçla konuşma alanı açık.`
-        : index === 0
-          ? "Birinci soru. Dinlemek için soruyu oku, şıklar için şıkları oku diyebilirsin."
-          : `Soru ${index + 1}.`,
+        : "",
     whereAmI: () => {
       if (!exam) {
         if (setupStep === "category") return "Deneme kurulumu, birinci adım: Kaynak seçimi. Deneme kitabı, çıkmış sorular, tarama testleri veya dört dörtlük diyebilirsin.";
@@ -903,7 +1074,7 @@ export function ExamPractice({ api, onBack }: { api: string; onBack: () => void 
     available: !exam
       ? ["start_exam", "confirm", "select_pack", "read_selected", "previous_question", "open_coach", "ask_hint", "stop_audio", "back"]
       : exam.state === "finished"
-        ? ["open_coach", "ask_hint", "explain_answer", "read_summary", "next_wrong", "read_selected", "next_question", "previous_question", "go_question", "restart_exam", "start_exam", "stop_audio", "back"]
+        ? ["open_coach", "ask_hint", "explain_answer", "open_source", "read_summary", "next_wrong", "read_selected", "next_question", "previous_question", "go_question", "restart_exam", "start_exam", "stop_audio", "back"]
         : ["read_selected", "show_choices", "read_choice", "select_choice", "confirm", "clear_answer", "flag_question", "read_time", "finish_exam", "open_coach", "ask_hint", "stop_audio", "next_question", "previous_question", "go_question", "back"],
     onCommand: voiceCommand,
     onFreeText: handleExamFreeText,
@@ -1043,11 +1214,11 @@ export function ExamPractice({ api, onBack }: { api: string; onBack: () => void 
       </> : exam.state === "active" && question ? <>
         <section className="study-card clean-question-card" aria-labelledby="exam-question">
           <div className="audio-toggle-row">
-            <button type="button" className="primary-action" aria-keyshortcuts="Alt+R" onClick={() => readUnit("stem")}><span aria-hidden="true">▶ </span>Soruyu oku</button>
-            <button type="button" className="quiet-button" aria-keyshortcuts="Alt+S" onClick={readAllChoices}><span aria-hidden="true">☰ </span>Şıkları oku</button>
-            {voiceStatus && <button type="button" className="quiet-button" aria-keyshortcuts="Alt+X" onClick={stop}><span aria-hidden="true">■ </span>Durdur</button>}
+            <button type="button" className="primary-action" aria-keyshortcuts="Alt+R" onClick={() => readUnitManual("stem", askAfterStem)}><span aria-hidden="true">▶ </span>Soruyu oku</button>
+            <button type="button" className="quiet-button" aria-keyshortcuts="Alt+S" onClick={() => readAllChoices(askAfterChoices)}><span aria-hidden="true">☰ </span>Şıkları oku</button>
+            <button type="button" className="quiet-button" aria-keyshortcuts="Alt+X" disabled={!voiceStatus} onClick={stopAllSpeech}><span aria-hidden="true">■ </span>Durdur</button>
           </div>
-          {voiceStatus && <p role="status" className="focused-audio-status">{voiceStatus}</p>}
+          <span role="status" className="sr-only">{voiceStatus}</span>
 
           <div
             id="exam-question"

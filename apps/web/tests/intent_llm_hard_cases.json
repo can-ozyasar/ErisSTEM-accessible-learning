@@ -1,0 +1,28 @@
+{
+  "comment": "Kural motorunun kasıtlı olarak tanımadığı serbest anlatımlar: yalnızca yerel şema kısıtlı LLM katmanı bunları çözmeli.",
+  "cases": [
+    { "on": "exam-q", "text": "şu sorunun ne dediğini tam kavrayamadım bir daha dinleyeyim", "expect": "read_selected" },
+    { "on": "exam-q", "text": "cevap seçeneklerini baştan duymak istiyorum", "expect": "show_choices" },
+    { "on": "exam-q", "text": "bu soru bana çok zor geldi koç abla yardımcı olsun", "expect": "open_coach" },
+    { "on": "exam-q", "text": "zamanım yetecek mi acaba", "expect": "read_time" },
+    { "on": "exam-q", "text": "bunu şimdilik bırakıp bir sonrakine bakayım", "expect": "next_question" },
+    { "on": "exam-q", "text": "üçüncü seçeneği kararlaştırdım onu koy", "expect": "select_choice", "label": "C" },
+    { "on": "exam-q", "text": "ikinci şıkta ne yazıyordu hatırlayamadım", "expect": "read_choice", "label": "B" },
+    { "on": "exam-q", "text": "yeterince çalıştım artık sınavı kapatalım", "expect": "finish_exam" },
+    { "on": "exam-q", "text": "yedinci soruya atlayalım", "expect": "go_question", "number": 7 },
+    { "on": "hub", "text": "tarihle ilgili sınava hazırlanmak istiyorum önce kendimi tartayım", "expect": "open_exam" },
+    { "on": "hub", "text": "konuları okuyarak çalışmak istiyorum", "expect": "open_history" },
+    { "on": "hub", "text": "kısa notlar çıkarmak için bir yer arıyorum", "expect": "open_writing" },
+    { "on": "hub", "text": "gözlerim yoruluyor ekran çok parlak", "expect": "toggle_dark" },
+    { "on": "hub", "text": "konuşman beni yoruyor biraz sakin ol", "expect": "speech_slower" },
+    { "on": "history", "text": "bu bölümü geçip devamına bakalım", "expect": "next_unit" },
+    { "on": "history", "text": "elli üçüncü sayfaya bakmak istiyorum", "expect": "go_page", "number": 53 },
+    { "on": "exam-done", "text": "hangilerini kaçırdığıma bakalım", "expect": "next_wrong" },
+    { "on": "exam-done", "text": "bu sorunun doğrusu neymiş", "expect": "explain_answer" },
+    { "on": "exam-done", "text": "baştan yeni bir sınava başlayalım", "expect": "restart_exam" },
+    { "on": "writing", "text": "kaydettiğim notları bir dinleyeyim", "expect": "read_written" },
+    { "on": "hub", "text": "bugün hava çok güzel", "expect": "none" },
+    { "on": "exam-q", "text": "annem yemeğe çağırıyor", "expect": "none" },
+    { "on": "history", "text": "ne güzel bir kitap bu", "expect": "none" }
+  ]
+}

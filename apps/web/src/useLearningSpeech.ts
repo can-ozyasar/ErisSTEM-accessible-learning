@@ -89,14 +89,19 @@ export function useLearningSpeech(rate: number) {
     };
     void playPart(0);
   }, [cancel, rate, setPlayback]);
-  const speakUnits = useCallback((items: SpeechAsset[]) => {
+  const speakUnits = useCallback((items: SpeechAsset[], onFinished?: () => void) => {
     cancel();
     if (!items.length) { setStatus("Okunacak ses birimi bulunamadı."); return; }
     setPlayback(true);
     const current = generation.current;
     const playUnit = (index: number) => {
       if (current !== generation.current) return;
-      if (index >= items.length) { setPlayback(false); setStatus("Seslendirme tamamlandı."); return; }
+      if (index >= items.length) {
+        setPlayback(false);
+        setStatus("Seslendirme tamamlandı.");
+        onFinished?.();
+        return;
+      }
       const item = items[index];
       const controller = new AbortController();
       request.current = controller;
@@ -135,8 +140,8 @@ export function useLearningSpeech(rate: number) {
     };
     playUnit(0);
   }, [cancel, rate, setPlayback]);
-  const speakUnit = useCallback((urlPath: string, cacheKey: string) => {
-    speakUnits([{ urlPath, cacheKey }]);
+  const speakUnit = useCallback((urlPath: string, cacheKey: string, onFinished?: () => void) => {
+    speakUnits([{ urlPath, cacheKey }], onFinished);
   }, [speakUnits]);
   return { speak, speakUnit, speakUnits, stop, status };
 }

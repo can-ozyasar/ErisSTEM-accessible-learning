@@ -4,6 +4,7 @@ import { playCue } from "./sound_cues";
 
 export const VOICE_TRIGGER_EVENT = "eristem:voice-trigger";
 export const ACCESSIBILITY_COMMAND_EVENT = "eristem:accessibility-command";
+export const SETTINGS_PANEL_EVENT = "eristem:settings-panel";
 
 type RecognitionResultEvent = { results: ArrayLike<ArrayLike<{ transcript: string }>> };
 type RecognitionErrorEvent = { error: string };

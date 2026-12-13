@@ -164,6 +164,7 @@ _UI_ABBREV_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bYKS\b"), "Ye ke se"),
     (re.compile(r"\bTBMM\b"), "Te be me me"),
     (re.compile(r"\bSSCB\b"), "Se se ce be"),
+    (re.compile(r"\bHz\.\s*"), "Hazreti "),
 )
 
 
@@ -178,8 +179,28 @@ _TURKISH_ORDINALS: dict[int, str] = {
 _ORDINAL_DOT_RE = re.compile(r"\b(\d{1,2})\.\s*")
 
 
+_CARDINAL_UNIT_RE = re.compile(r"\b(\d{1,3})\s+(dakika|saniye|soru|test)\b", re.IGNORECASE)
+_ONES_TR = ("", "bir", "iki", "üç", "dört", "beş", "altı", "yedi", "sekiz", "dokuz")
+_TENS_TR = ("", "on", "yirmi", "otuz", "kırk", "elli", "altmış", "yetmiş", "seksen", "doksan")
+
+
+def _tr_number_word(n: int) -> str:
+    if n <= 0 or n >= 1000:
+        return str(n)
+    hundreds, rest = divmod(n, 100)
+    tens, ones = divmod(rest, 10)
+    parts: list[str] = []
+    if hundreds:
+        parts.append("yüz" if hundreds == 1 else f"{_ONES_TR[hundreds]} yüz")
+    if tens:
+        parts.append(_TENS_TR[tens])
+    if ones:
+        parts.append(_ONES_TR[ones])
+    return " ".join(parts)
+
+
 def normalize_interface_tts_text(text: str) -> str:
-    """Expand unambiguous Turkish exam/history acronyms and ordinals so TTS pronounces them cleanly."""
+    """Expand unambiguous Turkish exam/history acronyms, ordinals, and duration numbers for clean TTS."""
     out = text
     for pattern, replacement in _UI_ABBREV_RULES:
         out = pattern.sub(replacement, out)
@@ -189,7 +210,9 @@ def normalize_interface_tts_text(text: str) -> str:
         word = _TURKISH_ORDINALS.get(num)
         return f"{word} " if word else match.group(0)
 
-    return _ORDINAL_DOT_RE.sub(_replace_ordinal, out)
+    out = _ORDINAL_DOT_RE.sub(_replace_ordinal, out)
+    out = _CARDINAL_UNIT_RE.sub(lambda m: f"{_tr_number_word(int(m.group(1)))} {m.group(2)}", out)
+    return out
 
 
 def synthesize_fast_interface_text(text: str, *, fallback_fn=None) -> bytes:

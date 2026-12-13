@@ -14,6 +14,12 @@ SOURCE_A_OBJECT = re.compile(r"\bKaynak\s+A['’]yı\b")
 # reviewed rule rather than guessed by a broad replacement.
 SOURCE_BARE_LABEL = re.compile(r"\bKaynak\s+([A-ZÇĞİÖŞÜ])\b(?!['’])")
 BEFORE_COMMON_ERA = re.compile(r"\bMÖ\b")
+HONORIFIC_HAZRETI = re.compile(r"\bHz\.\s*")
+ABBREV_CENTURY = re.compile(r"\byy\.(?=\s|$|[.,;:])")
+_YKS_ROMAN_WORDS = {"I": "bir", "II": "iki", "III": "üç", "IV": "dört", "V": "beş"}
+YKS_ROMAN_ONLY = re.compile(r"\b(Yalnız|yalnız)\s+(I|II|III|IV|V)\b")
+YKS_ROMAN_LIST = re.compile(r"\b(I|II|III|IV|V)(?:\s*,\s*(I|II|III|IV|V))*\s+ve\s+(I|II|III|IV|V)\b")
+YKS_ROMAN_PREMISE = re.compile(r"(?:^|(?<=\n)|(?<=:\s))(I|II|III|IV|V)\.\s+(?=[A-ZÇĞİÖŞÜ])")
 ERA_YEAR = re.compile(r"\b(MÖ|MS)\s+(\d{1,4})(?:['’](dan|den|tan|ten|da|de|ta|te))?(?![\w'’]|\.\d)")
 YEAR_RANGE = re.compile(r"(?<![\w.\-/])(1\d{3}|20[0-2]\d)\s*[-–]\s*(1\d{3}|20[0-2]\d)(?![\w'’])")
 YEAR_WITH_SUFFIX = re.compile(r"(?<![\w.\-/])(\d{3,4})['’](dan|den|tan|ten|da|de|ta|te|l[ıiuü])(?![\w'’])")
@@ -126,6 +132,11 @@ def _spoken_named_span(match: re.Match[str]) -> str:
     return f"{first} {match.group(4)}"
 
 
+def _spoken_yks_roman_list(match: re.Match[str]) -> str:
+    raw = match.group(0)
+    return re.sub(r"\b(I|II|III|IV|V)\b", lambda m: _YKS_ROMAN_WORDS[m.group(1)], raw)
+
+
 def history_spoken_text(text: str) -> str:
     """Create Turkish TTS text separately from the unmodified source display."""
     text = SOURCE_A_OBJECT.sub("A kaynağını", text)
@@ -139,6 +150,11 @@ def history_spoken_text(text: str) -> str:
     text = YEAR_WITH_SUFFIX.sub(_spoken_suffixed_year, text)
     text = YEAR_BEFORE_UNIT.sub(lambda match: _year_words(int(match.group(1))), text)
     text = BEFORE_COMMON_ERA.sub("Milattan önce", text)
+    text = HONORIFIC_HAZRETI.sub("Hazreti ", text)
+    text = ABBREV_CENTURY.sub("yüzyıl", text)
     text = ROMAN_CENTURY.sub(_spoken_century, text)
     text = ROMAN_HISTORICAL_PREFIX.sub(_spoken_roman_prefix, text)
+    text = YKS_ROMAN_ONLY.sub(lambda m: f"{m.group(1)} {_YKS_ROMAN_WORDS[m.group(2)]}", text)
+    text = YKS_ROMAN_LIST.sub(_spoken_yks_roman_list, text)
+    text = YKS_ROMAN_PREMISE.sub(lambda m: f"{CENTURY_ORDINALS[['I','II','III','IV','V'].index(m.group(1)) + 1]} öncül: ", text)
     return text.replace(MUSEUM_NAME, SPOKEN_MUSEUM_NAME)

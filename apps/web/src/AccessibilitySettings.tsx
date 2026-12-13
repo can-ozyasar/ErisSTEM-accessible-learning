@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useState } from "react";
 import { readSpeechPreferences, saveSpeechPreferences, type SpeechPreferences } from "./speech_preferences";
 import { isSoundCuesEnabled, setSoundCuesEnabled } from "./sound_cues";
 import { EXPLORE_TOGGLE_EVENT, isExploreAudioEnabled } from "./ExploreSpeech";
-import { ACCESSIBILITY_COMMAND_EVENT } from "./VoiceCommandPanel";
+import { ACCESSIBILITY_COMMAND_EVENT, SETTINGS_PANEL_EVENT } from "./VoiceCommandPanel";
 import {
   VOICE_ASSISTANT_ENABLED_KEY,
   VOICE_ASSISTANT_TOGGLE_EVENT,
@@ -40,6 +40,7 @@ export function AccessibilitySettings() {
   const [voiceAssistant, setVoiceAssistant] = useState<boolean>(isVoiceAssistantEnabled);
   const [wakeWord, setWakeWord] = useState<boolean>(readWakeEnabled);
   const [notice, setNotice] = useState("");
+  const [panelOpen, setPanelOpen] = useState(false);
 
   useLayoutEffect(() => {
     const root = document.documentElement;
@@ -49,6 +50,15 @@ export function AccessibilitySettings() {
     root.dataset.motion = preferences.reduceMotion ? "reduced" : "standard";
     try { localStorage.setItem(KEY, JSON.stringify(preferences)); } catch { /* storage may be unavailable */ }
   }, [preferences]);
+
+  useEffect(() => {
+    const onPanel = (event: Event) => {
+      const open = (event as CustomEvent<{ open?: boolean }>).detail?.open;
+      if (typeof open === "boolean") setPanelOpen(open);
+    };
+    window.addEventListener(SETTINGS_PANEL_EVENT, onPanel);
+    return () => window.removeEventListener(SETTINGS_PANEL_EVENT, onPanel);
+  }, []);
 
   useEffect(() => {
     const onVoiceSetting = (event: Event) => {
@@ -104,7 +114,7 @@ export function AccessibilitySettings() {
   };
 
   return <aside className="accessibility-settings" aria-label="Erişilebilirlik tercihleri">
-    <details><summary aria-label="Erişilebilirlik ayarları">Ayarlar</summary>
+    <details open={panelOpen} onToggle={event => setPanelOpen(event.currentTarget.open)}><summary aria-label="Erişilebilirlik ayarları">Ayarlar</summary>
       <div className="accessibility-settings-panel">
         <p className="eyebrow">GÖRÜNÜM VE ERİŞİM</p>
         <label htmlFor="accessibility-text-size">Yazı boyutu</label>

@@ -224,25 +224,13 @@ function configurePermissions() {
     callback(permission === "media" && trustedOrigin(webContents.getURL()) && allowsAudioOnly(details)));
 }
 
-const SAFE_INTENT_KINDS = new Set([
-  "open_exam", "open_bank", "open_history", "open_writing", "open_coach",
-  "ask_hint", "start_exam", "restart_exam", "back", "where_am_i",
-  "read_screen", "repeat_last", "help", "read_selected", "show_choices",
-  "stop_audio", "next_question", "previous_question", "next_page",
-  "previous_page", "next_unit", "previous_unit", "read_time",
-  "explain_answer", "read_summary", "next_wrong", "flag_question",
-  "focus_writing", "read_written", "text_larger", "text_smaller",
-  "toggle_dark", "toggle_contrast", "read_choice", "select_choice",
-  "go_question", "go_page",
-]);
-
-function postLocalOllama(bodyObj, timeoutMs = 5_000) {
+function postLocalOllama(bodyObj, timeoutMs = 5_000, pathname = "/v1/chat/completions") {
   return new Promise((resolve) => {
     const data = Buffer.from(JSON.stringify(bodyObj), "utf8");
     const req = http.request({
       hostname: "127.0.0.1",
       port: 11434,
-      path: "/v1/chat/completions",
+      path: pathname,
       method: "POST",
       timeout: timeoutMs,
       headers: {
@@ -265,81 +253,17 @@ function postLocalOllama(bodyObj, timeoutMs = 5_000) {
   });
 }
 
+const intentLlm = require("./intent_llm.cjs");
+
+// Schema-constrained local LLM tier: only kinds allowed on the current screen can come back; the renderer re-validates.
 async function resolveLocalOllamaIntent(payload) {
-  const transcript = typeof payload?.transcript === "string" ? payload.transcript.trim().slice(0, 240) : "";
-  if (!transcript) return { matched: false, intent: null, provider: "none" };
-  const model = process.env.ERISTEM_LOCAL_INTENT_MODEL || "qwen2.5:1.5b";
-  const systemPrompt = [
-    "ErişSTEM görme engelli öğrenci uygulamasının Türkçe sesli komut yönlendiricisisin.",
-    "Yalnızca geçerli JSON nesnesi döndür: {\"kind\":\"<kod_veya_none>\",\"label\":\"A|B|C|D|E\",\"number\":1,\"reply\":\"\"}.",
-    "Konuşma tanıma (STT) küçük harf/kelime hatası yapabilir ('döneme'->'deneme', 'koç ve'->'koçla').",
-    "Kodlar:",
-    "- open_exam: deneme veya sınav çözmek, kendini test etmek / ölçmek",
-    "- open_bank: soru bankasını açmak, tekil soru çözmek",
-    "- open_history: tarih kitabı veya konu anlatımı okumak",
-    "- open_writing: not almak, yazmak, Braille",
-    "- back: ana menüye, başa veya geri dönmek",
-    "- start_exam: seçili denemeyi / sınavı başlatmak",
-    "- where_am_i: hangi sayfada / ekranda olduğunu sormak",
-    "- read_selected: soruyu veya metni okumak",
-    "- show_choices: şıkları veya seçenekleri okumak",
-    "- next_question / previous_question: sonraki / önceki soruya geçmek",
-    "- open_coach: koçla çözmek, yardım/açıklama istemek",
-    "- text_larger: yazılar küçükse veya büyütmek isterse",
-    "- text_smaller: yazılar büyükse veya küçültmek isterse",
-    "- toggle_dark: karanlık / gece modu",
-    "- stop_audio: okumayı durdurmak, susturmak",
-    "- select_choice / read_choice: şık seçmek veya okumak (label: A..E)",
-    "- go_question: numaralı soruya gitmek (number: 1..120)",
-    "Örnekler:",
-    "\"yazılar çok küçük okuyamıyorum\" -> {\"kind\":\"text_larger\"}",
-    "\"tarih bilgimi ölçmek istiyorum\" -> {\"kind\":\"open_exam\"}",
-    "\"döneme çözme lazım\" -> {\"kind\":\"open_exam\"}",
-    "\"ana menüye geri gitmek istiyorum\" -> {\"kind\":\"back\"}",
-    "Hiçbirine uymuyorsa kind='none' ver ve reply alanına 1 kısa, sade Türkçe yönlendirme cümlesi yaz.",
-  ].join("\n");
-
-  const data = await postLocalOllama({
-    model,
-    temperature: 0.0,
-    max_tokens: 48,
-    response_format: { type: "json_object" },
-    messages: [
-      { role: "system", content: systemPrompt },
-      { role: "user", content: `Ekran: ${payload?.screen_id || "unknown"}\nÖğrenci: "${transcript}"` },
-    ],
-  }, 5_000);
-
-  const content = data?.choices?.[0]?.message?.content;
-  if (typeof content !== "string" || !content.trim()) {
-    return { matched: false, intent: null, provider: "none" };
-  }
-  let parsed = null;
-  try { parsed = JSON.parse(content); } catch {
-    const start = content.indexOf("{");
-    const end = content.lastIndexOf("}");
-    if (start >= 0 && end > start) {
-      try { parsed = JSON.parse(content.slice(start, end + 1)); } catch { parsed = null; }
-    }
-  }
-  if (!parsed || typeof parsed !== "object") return { matched: false, intent: null, provider: "local_ollama" };
-  const kind = String(parsed.kind || "").trim();
-  const reply = typeof parsed.reply === "string" && parsed.reply.trim() ? parsed.reply.trim().slice(0, 200) : null;
-  if (!kind || kind === "none" || !SAFE_INTENT_KINDS.has(kind)) {
-    return { matched: false, intent: null, spoken_reply: reply, provider: "local_ollama" };
-  }
-  if (kind === "read_choice" || kind === "select_choice") {
-    const label = String(parsed.label || "").trim().toUpperCase();
-    if (!["A", "B", "C", "D", "E"].includes(label)) return { matched: false, intent: null, spoken_reply: reply, provider: "local_ollama" };
-    return { matched: true, intent: { kind, label }, provider: "local_ollama" };
-  }
-  if (kind === "go_question" || kind === "go_page") {
-    const num = Number(parsed.number);
-    const max = kind === "go_question" ? 120 : 300;
-    if (!Number.isInteger(num) || num < 1 || num > max) return { matched: false, intent: null, spoken_reply: reply, provider: "local_ollama" };
-    return { matched: true, intent: { kind, number: num }, provider: "local_ollama" };
-  }
-  return { matched: true, intent: { kind }, provider: "local_ollama" };
+  const model = process.env.ERISTEM_LOCAL_INTENT_MODEL || intentLlm.DEFAULT_MODEL;
+  const request = intentLlm.buildOllamaRequest(payload, model);
+  if (!request) return { matched: false, intent: null, provider: "none" };
+  const started = Date.now();
+  const data = await postLocalOllama(request, 2_800, "/api/chat");
+  const result = intentLlm.parseOllamaIntent(data, payload);
+  return { ...result, provider: "local_ollama_schema", latency_ms: Date.now() - started };
 }
 
 app.commandLine.appendSwitch("autoplay-policy", "no-user-gesture-required");

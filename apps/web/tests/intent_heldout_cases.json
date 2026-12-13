@@ -1,0 +1,576 @@
+{
+ "profiles": {
+  "entry": {
+   "screenId": "entry",
+   "available": [
+    "enter_student",
+    "start_exam",
+    "open_exam",
+    "open_bank",
+    "open_history",
+    "open_writing"
+   ]
+  },
+  "hub": {
+   "screenId": "student-hub",
+   "available": [
+    "open_exam",
+    "open_bank",
+    "open_history",
+    "open_writing"
+   ]
+  },
+  "exam-setup": {
+   "screenId": "exam-setup-duration",
+   "available": [
+    "start_exam",
+    "confirm",
+    "select_pack",
+    "read_selected",
+    "previous_question",
+    "open_coach",
+    "ask_hint",
+    "stop_audio",
+    "back"
+   ]
+  },
+  "exam-q": {
+   "screenId": "exam-q-3",
+   "available": [
+    "read_selected",
+    "show_choices",
+    "read_choice",
+    "select_choice",
+    "confirm",
+    "clear_answer",
+    "flag_question",
+    "read_time",
+    "finish_exam",
+    "open_coach",
+    "ask_hint",
+    "stop_audio",
+    "next_question",
+    "previous_question",
+    "go_question",
+    "back"
+   ]
+  },
+  "exam-done": {
+   "screenId": "exam-finished",
+   "available": [
+    "open_coach",
+    "ask_hint",
+    "explain_answer",
+    "open_source",
+    "read_summary",
+    "next_wrong",
+    "read_selected",
+    "next_question",
+    "previous_question",
+    "go_question",
+    "restart_exam",
+    "start_exam",
+    "stop_audio",
+    "back"
+   ]
+  },
+  "qbank-q": {
+   "screenId": "qbank-q12",
+   "available": [
+    "read_selected",
+    "show_choices",
+    "stop_audio",
+    "read_choice",
+    "select_choice",
+    "open_coach",
+    "ask_hint",
+    "back",
+    "previous_question",
+    "next_question"
+   ]
+  },
+  "history": {
+   "screenId": "history-p-42",
+   "available": [
+    "back",
+    "stop_audio",
+    "go_page",
+    "next_page",
+    "previous_page",
+    "select_region",
+    "read_selected",
+    "next_unit",
+    "previous_unit"
+   ]
+  },
+  "writing": {
+   "screenId": "writing",
+   "available": [
+    "focus_writing",
+    "read_written",
+    "stop_audio",
+    "back"
+   ]
+  }
+ },
+ "cases": [
+  {
+   "on": [
+    "hub",
+    "exam-q",
+    "history",
+    "writing"
+   ],
+   "expect": "where_am_i",
+   "texts": [
+    "şu an hangi sayfada olduğumu söyler misin",
+    "ben şimdi nerede bulunuyorum",
+    "hangi ekranda olduğumu bilmiyorum",
+    "bulunduğum yeri söyle",
+    "bu hangi sayfa",
+    "şimdi hangi bölümdeyiz",
+    "ekran neresi acaba",
+    "kaçıncı soruda kaldım",
+    "nerdeyiz biz"
+   ]
+  },
+  {
+   "on": [
+    "hub",
+    "exam-q",
+    "history",
+    "writing",
+    "exam-done"
+   ],
+   "expect": "help",
+   "texts": [
+    "burada ne yapabileceğimi söyler misin",
+    "hangi komutları kullanabilirim",
+    "ne diyeceğimi bilemedim",
+    "neler yapabileceğimi anlatır mısın",
+    "ben şimdi ne yapacağım",
+    "komutları say",
+    "bu ekranda neler yapılır",
+    "yardıma ihtiyacım var",
+    "ne yapacağımı şaşırdım"
+   ]
+  },
+  {
+   "on": [
+    "hub",
+    "exam-q",
+    "history",
+    "writing",
+    "exam-done"
+   ],
+   "expect": "repeat_last",
+   "texts": [
+    "az önce söylediğini tekrar eder misin",
+    "bir daha söyler misin lütfen",
+    "duyamadım yeniden söyle",
+    "dediğini anlamadım tekrar et",
+    "bidaha anlat",
+    "ne dediğini duymadım",
+    "tekrar söylesene"
+   ]
+  },
+  {
+   "on": [
+    "hub",
+    "entry",
+    "history",
+    "writing",
+    "exam-q"
+   ],
+   "expect": "back",
+   "texts": [
+    "ana menüye geri dönmek istiyorum",
+    "beni ana sayfaya götür",
+    "başlangıç ekranına dön",
+    "menüye geçelim",
+    "buradan çıkalım ana menüye gidelim",
+    "ana ekrana dönmek istiyorum"
+   ]
+  },
+  {
+   "on": [
+    "hub",
+    "exam-q",
+    "history",
+    "writing"
+   ],
+   "expect": "open_settings",
+   "texts": [
+    "ayarlara girmek istiyorum",
+    "ayarlar ekranını göster",
+    "ayarları açsana",
+    "bana ayarlar menüsünü aç",
+    "ayarlara bakmak istiyorum",
+    "ayarlar lazım"
+   ]
+  },
+  {
+   "on": [
+    "hub",
+    "exam-q",
+    "history",
+    "writing"
+   ],
+   "expect": "close_settings",
+   "texts": [
+    "ayarları kapatsana",
+    "ayarlar penceresini kapatır mısın",
+    "ayarlardan çıkalım",
+    "ayarlarla işim bitti kapatabilirsin",
+    "ayarları gizle"
+   ]
+  },
+  {
+   "on": [
+    "hub",
+    "exam-q",
+    "history"
+   ],
+   "expect": "text_larger",
+   "texts": [
+    "yazılar çok küçük kalıyor büyütür müsün",
+    "harfleri biraz daha büyük yapar mısın",
+    "yazı boyutunu büyütelim",
+    "puntoyu artırsana",
+    "yazıları büyütsene"
+   ]
+  },
+  {
+   "on": [
+    "hub",
+    "exam-q",
+    "history"
+   ],
+   "expect": "text_smaller",
+   "texts": [
+    "yazıları biraz küçültür müsün",
+    "yazı boyutunu küçültelim",
+    "harfleri küçült lütfen",
+    "puntoyu azaltsana"
+   ]
+  },
+  {
+   "on": [
+    "hub",
+    "exam-q",
+    "history"
+   ],
+   "expect": "toggle_dark",
+   "texts": [
+    "ekranı karanlık yapar mısın",
+    "gece moduna geçelim",
+    "koyu tema olsun",
+    "karanlık modu açsana"
+   ]
+  },
+  {
+   "on": [
+    "hub",
+    "exam-q",
+    "history"
+   ],
+   "expect": "speech_slower",
+   "texts": [
+    "biraz daha yavaş okur musun",
+    "çok hızlı anlayamıyorum yavaşlat",
+    "okuma hızını düşür",
+    "daha yavaş konuşsana"
+   ]
+  },
+  {
+   "on": [
+    "hub",
+    "exam-q",
+    "history"
+   ],
+   "expect": "speech_faster",
+   "texts": [
+    "biraz daha hızlı okur musun",
+    "okuma hızını yükselt",
+    "hızlandırsana biraz",
+    "çok yavaş okuyorsun hızlan"
+   ]
+  },
+  {
+   "on": [
+    "hub",
+    "entry",
+    "history",
+    "writing"
+   ],
+   "expect": "open_exam",
+   "texts": [
+    "bir deneme sınavı çözmek istiyorum",
+    "bugün deneme yapalım",
+    "denemeye başlamadan önce deneme alanına git",
+    "ayt denemesine girmek istiyorum",
+    "tarih denemesi çözeyim",
+    "deneme çözmek için sayfayı aç",
+    "sınav alanını açar mısın",
+    "kendimi sınamak istiyorum"
+   ]
+  },
+  {
+   "on": [
+    "hub",
+    "entry",
+    "history",
+    "writing"
+   ],
+   "expect": "open_bank",
+   "texts": [
+    "soru bankasına gidelim",
+    "tek tek soru çözmek istiyorum",
+    "soru bankasını açsana",
+    "bankaya gir",
+    "sorulara bakmak istiyorum soru bankası"
+   ]
+  },
+  {
+   "on": [
+    "hub",
+    "entry",
+    "history",
+    "writing"
+   ],
+   "expect": "open_history",
+   "texts": [
+    "tarih kitabını okumak istiyorum",
+    "kitabı açar mısın",
+    "konu anlatımına geçelim",
+    "ders kitabına gidelim",
+    "tarih kitabına bakacağım",
+    "kitabı dinlemek istiyorum"
+   ]
+  },
+  {
+   "on": [
+    "hub",
+    "entry",
+    "history"
+   ],
+   "expect": "open_writing",
+   "texts": [
+    "braille ile not almak istiyorum",
+    "yazı yazma bölümünü aç",
+    "not almaya geçelim",
+    "braille yazı alanına git",
+    "bir şeyler yazmak istiyorum yazma alanını aç"
+   ]
+  },
+  {
+   "on": [
+    "exam-q",
+    "qbank-q"
+   ],
+   "expect": "stop_audio",
+   "texts": [
+    "sesi durdur lütfen",
+    "okumayı bırak sus",
+    "yeter artık sus",
+    "dur dur sustur",
+    "tamam sesi kapat dur"
+   ]
+  },
+  {
+   "on": [
+    "exam-q",
+    "qbank-q"
+   ],
+   "expect": "read_selected",
+   "texts": [
+    "soruyu bir kez daha okur musun",
+    "soruyu baştan okuyalım",
+    "bu soruyu tekrar dinlemek istiyorum",
+    "soru metnini yeniden oku",
+    "soruyu bidaha okur musun lütfen",
+    "tekrar okur musun",
+    "soruyu bana bir daha seslendir"
+   ]
+  },
+  {
+   "on": [
+    "exam-q",
+    "qbank-q"
+   ],
+   "expect": "show_choices",
+   "texts": [
+    "şıkları sırayla okur musun",
+    "seçenekleri bir daha dinlemek istiyorum",
+    "şıkları bana oku",
+    "bütün seçenekleri say",
+    "ışıkları bidaha oku",
+    "şıkları tekrar okuyalım"
+   ]
+  },
+  {
+   "on": [
+    "exam-q",
+    "qbank-q"
+   ],
+   "expect": {
+    "kind": "select_choice",
+    "label": "E"
+   },
+   "texts": [
+    "e şıkkını işaretler misin",
+    "cevabım e olsun",
+    "e diyorum",
+    "e şıkkı doğru bence işaretle",
+    "e yi seçiyorum"
+   ]
+  },
+  {
+   "on": [
+    "exam-q",
+    "qbank-q"
+   ],
+   "expect": {
+    "kind": "read_choice",
+    "label": "B"
+   },
+   "texts": [
+    "b şıkkını bir kez daha okur musun",
+    "b şıkkı ne diyordu",
+    "b yi tekrar oku",
+    "b şıkkını dinleyeyim"
+   ]
+  },
+  {
+   "on": [
+    "exam-q"
+   ],
+   "expect": "finish_exam",
+   "texts": [
+    "artık denemeyi bitirmek istiyorum",
+    "sınavı bitirelim",
+    "denemeyi sonlandır",
+    "tamam testi bitir"
+   ]
+  },
+  {
+   "on": [
+    "exam-q"
+   ],
+   "expect": "read_time",
+   "texts": [
+    "ne kadar süre kaldı acaba",
+    "kalan zamanı söyler misin",
+    "kaç dakikam kaldı",
+    "süre ne durumda kaldı"
+   ]
+  },
+  {
+   "on": [
+    "exam-q",
+    "qbank-q"
+   ],
+   "expect": "next_question",
+   "texts": [
+    "sonraki soruya geçelim",
+    "bir sonraki soruya git",
+    "bunu geçelim diğer soruya bakalım",
+    "sıradaki soruyu aç"
+   ]
+  },
+  {
+   "on": [
+    "exam-q",
+    "qbank-q"
+   ],
+   "expect": "previous_question",
+   "texts": [
+    "bir önceki soruya dönelim",
+    "önceki soruya geri git",
+    "geçen soruya dön",
+    "bir önceki soruya bakmak istiyorum"
+   ]
+  },
+  {
+   "on": [
+    "exam-q",
+    "qbank-q"
+   ],
+   "expect": "open_coach",
+   "texts": [
+    "bu soruda takıldım koçla çözelim",
+    "koçla birlikte bakalım",
+    "soruyu anlayamadım koç yardım etsin",
+    "koçu çağırır mısın"
+   ]
+  },
+  {
+   "on": [
+    "exam-done"
+   ],
+   "expect": "next_wrong",
+   "texts": [
+    "yanlış yaptığım soruya geçelim",
+    "bir sonraki yanlış soruya bak",
+    "hatalı sorulara bakalım"
+   ]
+  },
+  {
+   "on": [
+    "exam-done"
+   ],
+   "expect": "read_summary",
+   "texts": [
+    "denemenin sonucunu söyler misin",
+    "kaç doğru yaptım",
+    "sonuçlarımı anlat",
+    "puanımı söyle"
+   ]
+  },
+  {
+   "on": [
+    "history"
+   ],
+   "expect": "next_page",
+   "texts": [
+    "sonraki sayfaya geçelim",
+    "bir sonraki sayfa lütfen",
+    "sayfayı ilerlet"
+   ]
+  },
+  {
+   "on": [
+    "history"
+   ],
+   "expect": {
+    "kind": "go_page",
+    "number": 15
+   },
+   "texts": [
+    "on beşinci sayfaya git",
+    "sayfa on beş",
+    "15. sayfaya geç"
+   ]
+  },
+  {
+   "on": [
+    "exam-q",
+    "hub",
+    "history",
+    "writing"
+   ],
+   "expect": null,
+   "texts": [
+    "bugün hava nasıl olacak",
+    "annem seni çağırıyor",
+    "bu çok güzel bir kitap",
+    "dün akşam film izledim",
+    "su içmem lazım",
+    "hmm şey",
+    "bir dakika bekle telefon çalıyor",
+    "sınıfta arkadaşlarım var",
+    "tamam anladım teşekkürler ama sonra konuşuruz"
+   ]
+  }
+ ]
+}

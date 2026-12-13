@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import gc
+import inspect
 import json
 import os
 import time
@@ -219,14 +220,19 @@ def train_and_eval_berturk(
 
     model_cpu = model.to("cpu").eval()
     dummy = tokenizer("[ekran: ana_menu] ayarları aç", return_tensors="pt", max_length=64, padding="max_length", truncation=True)
+    export_kwargs: dict[str, Any] = {
+        "input_names": ["input_ids", "attention_mask"],
+        "output_names": ["logits"],
+        "dynamic_axes": {"input_ids": {0: "batch", 1: "seq"}, "attention_mask": {0: "batch", 1: "seq"}, "logits": {0: "batch"}},
+        "opset_version": 17,
+    }
+    if "dynamo" in inspect.signature(torch.onnx.export).parameters:
+        export_kwargs["dynamo"] = False
     torch.onnx.export(
         model_cpu,
         (dummy["input_ids"], dummy["attention_mask"]),
         str(fp32_path),
-        input_names=["input_ids", "attention_mask"],
-        output_names=["logits"],
-        dynamic_axes={"input_ids": {0: "batch", 1: "seq"}, "attention_mask": {0: "batch", 1: "seq"}, "logits": {0: "batch"}},
-        opset_version=17,
+        **export_kwargs,
     )
 
     try:
@@ -315,19 +321,41 @@ def train_and_eval_bilge_1b(
             tokenizer.pad_token = tokenizer.eos_token or tokenizer.unk_token
 
         config = AutoConfig.from_pretrained(model_name, trust_remote_code=True)
+        if hasattr(config, "use_cache"):
+            config.use_cache = False
         base_encoder = AutoModel.from_pretrained(
             model_name,
+            config=config,
             trust_remote_code=True,
             torch_dtype=torch.float16 if device.type == "cuda" else torch.float32,
         )
         if hasattr(base_encoder, "gradient_checkpointing_enable"):
             base_encoder.gradient_checkpointing_enable()
 
+        # Auto-detect attention linear module names across Qwen/Llama/Gemma/BERT/ModernBERT architectures
+        linear_leaf_names = {
+            name.split(".")[-1]
+            for name, mod in base_encoder.named_modules()
+            if isinstance(mod, nn.Linear)
+        }
+        candidate_groups = [
+            ["q_proj", "k_proj", "v_proj", "o_proj"],
+            ["query", "key", "value", "dense"],
+            ["qkv_proj", "o_proj"],
+            ["Wqkv", "Wo"],
+            ["c_attn", "c_proj"],
+        ]
+        target_modules = next(
+            ([m for m in grp if m in linear_leaf_names] for grp in candidate_groups if any(m in linear_leaf_names for m in grp)),
+            sorted(linear_leaf_names)[:4],
+        )
+        print(f"[Bilge-1B] Auto-detected LoRA target_modules: {target_modules}")
+
         lora_cfg = LoraConfig(
             r=16,
             lora_alpha=32,
             lora_dropout=0.05,
-            target_modules=["q_proj", "k_proj", "v_proj", "o_proj"],
+            target_modules=target_modules,
             bias="none",
         )
         encoder = get_peft_model(base_encoder, lora_cfg)

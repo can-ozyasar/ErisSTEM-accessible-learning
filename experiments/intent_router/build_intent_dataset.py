@@ -49,7 +49,8 @@ SEEDS: dict[str, tuple[list[str], list[str]]] = {
     ]),
     "help": (ALL_SCREENS, [
         "yardım", "yardım et", "bana yardım eder misin", "ne yapabilirim",
-        "bu sayfada neler yapabilirim", "neler yapabilirim burada", "ne diyebilirim",
+        "bu sayfada neler yapabilirim", "bu sayfada neleri seçebilirim", "neleri seçebilirim",
+        "neler yapabilirim burada", "ne diyebilirim", "hangi seçenekleri seçebilirim",
         "komutlar neler", "hangi komutlar var", "ne yapmalıyım", "ne yapacağımı bilmiyorum",
         "anlamadım", "ben anlamadım", "kafam karıştı ne yapacağım", "şaşırdım",
         "bana yol göster", "ne söylemem gerekiyor", "burada neler yapabiliyoruz",
@@ -66,10 +67,11 @@ SEEDS: dict[str, tuple[list[str], list[str]]] = {
         "tekrarlar mısın", "ne demiştin", "en son ne söyledin", "bir kez daha söyler misin",
     ]),
     "read_screen": (ALL_SCREENS, [
-        "ekranı oku", "sayfayı oku", "ekranda ne var", "sayfada neler var",
+        "ekranı oku", "sayfayı oku", "ekranda ne var", "sayfada neler var", "bu sayfada ne var",
         "her şeyi oku", "bütün ekranı oku", "ekranı bana anlat", "ekranda neler yazıyor",
         "sayfanın tamamını oku", "burada ne yazıyor", "ekrandaki her şeyi seslendir",
         "sayfayı baştan sona oku", "ekranda görünenleri söyle", "ne yazıyor bu sayfada",
+        "ekranda ne olduğunu oku", "sayfada ne var ne yok oku",
     ]),
     "open_settings": (ALL_SCREENS, [
         "ayarları aç", "ayarlar", "ayarlara git", "ayarları göster", "ayarlar menüsünü aç",
@@ -154,10 +156,11 @@ SEEDS: dict[str, tuple[list[str], list[str]]] = {
         "konuşmayı kes", "tamam dur", "bir saniye sus", "okuma dur",
     ]),
     "back": (ALL_SCREENS, [
-        "ana menüye dön", "ana sayfaya dön", "ana menüye git", "ana ekrana geç",
-        "geri dön", "başa dön", "kütüphaneye dön", "menüye dön", "çıkış yap",
+        "ana menüye dön", "ana menüye dönmek istiyorum", "ana sayfaya dön", "ana menüye git",
+        "ana ekrana geç", "geri dön", "başa dön", "kütüphaneye dön", "menüye dön", "çıkış yap",
         "buradan çık", "ana menü", "en başa dönelim", "ana sayfaya çık",
         "ilk menüye dönmek istiyorum", "vazgeçtim geri dön", "ana ekrana götür",
+        "ana menüye geçmek istiyorum", "beni ana menüye geri al",
     ]),
     "open_exam": (NON_EXAM_SCREENS, [
         "denemeyi aç", "deneme çözmek istiyorum", "deneme çözelim", "deneme çözmem lazım",
@@ -269,8 +272,10 @@ SEEDS: dict[str, tuple[list[str], list[str]]] = {
     ]),
     "go_page": (["tarih_kitabi"], [
         "sayfa kırk iki", "kırk ikinci sayfaya git", "42. sayfaya git", "sayfa 42",
+        "sayfa kırk ikiye gidelim", "sayfa 15 e gidelim", "sayfa yirmiye gidelim",
         "onuncu sayfaya git", "sayfa yirmi beş", "sayfa 10", "sayfaya git otuz",
         "yüzüncü sayfayı aç", "sayfa on sekiz", "altmış dördüncü sayfaya geç",
+        "sayfa 8 e geçelim", "yirmi üçüncü sayfaya gidelim",
     ]),
     "select_region": (["tarih_kitabi"], [
         "bölüm üç", "üçüncü bölüme git", "bölüm 2", "ikinci bölümü seç",
@@ -293,7 +298,8 @@ SEEDS: dict[str, tuple[list[str], list[str]]] = {
         "önceki paragrafa dön", "bir önceki metne geç",
     ]),
     "open_coach": (["deneme_aktif", "soru_bankasi", "deneme_sonuc"], [
-        "koçla çözelim", "koçu aç", "koç ile çözelim", "koçla konuşmak istiyorum",
+        "koçla çözelim", "soruyu koçla beraber çözelim", "koçla beraber çözelim",
+        "koçu aç", "koç ile çözelim", "koçla konuşmak istiyorum",
         "birlikte çözelim", "takıldım", "soruyu anlamadım", "çözemiyorum yardım eder misin",
         "koça sormak istiyorum", "beraber bakalım bu soruya", "bunu açıklar mısın koç",
         "zorlandım koçla bakalım", "tarih koçunu çağır", "bu soruyu çözemiyorum",
@@ -301,9 +307,12 @@ SEEDS: dict[str, tuple[list[str], list[str]]] = {
     "ask_hint": (["soru_bankasi", "deneme_sonuc"], [
         "ipucu ver", "ipucu iste", "bana bir ipucu ver", "ilk ipucunu iste", "ipucu",
         "küçük bir ipucu verir misin", "ipucu alabilir miyim", "biraz ipucu söyle",
+        "ipucu göster", "bir ipucu daha ver", "ufak bir ipucu söyler misin",
     ]),
     "explain_answer": (["deneme_sonuc"], [
-        "doğru cevabı oku", "doğru cevap neydi", "açıklamayı oku", "neden yanlış",
+        "doğru cevabı oku", "doğru cevabı göster", "doğru cevap neydi", "açıklamayı oku",
+        "neden yanlış", "bu şık neden doğru oldu", "bu şık neden yanlış", "bu şık neden yanlış oldu",
+        "neden doğru oldu bu şık", "niye bu şık doğru", "neden benim şıkkım yanlış",
         "doğrusu ne", "çözümü oku", "doğru cevabı söyle", "cevap neydi",
         "bu sorunun açıklaması ne", "doğru şık hangisiymiş", "niye yanlış yaptım",
     ]),
@@ -318,22 +327,55 @@ SEEDS: dict[str, tuple[list[str], list[str]]] = {
         "boş bıraktığım sorulara geç", "diğer yanlışa geçelim",
     ]),
     "restart_exam": (["deneme_sonuc"], [
-        "yeni deneme", "başka deneme çözelim", "yeni deneme başlat",
-        "denemeyi yeniden başlat", "tekrar deneme yapalım", "sıfırdan yeni deneme aç",
-        "başka bir test çözelim", "denemeyi sıfırla",
+        "yeni deneme", "başka deneme çözelim", "başka deneme çözmek istiyorum",
+        "yeni deneme başlat", "denemeyi yeniden başlat", "tekrar deneme yapalım",
+        "sıfırdan yeni deneme aç", "başka bir test çözelim", "denemeyi sıfırla",
     ]),
     "open_source": (["deneme_sonuc"], [
-        "kaynakta ne diyor", "kaynağı aç", "kitapta ne yazıyor", "kanıtı oku",
-        "kaynak kartını aç", "meb kaynağını göster", "kitapta bununla ilgili ne yazıyor",
-        "ders kitabındaki kanıtı oku", "kaynağa bakalım", "kanıtları göster",
+        "kaynakta ne diyor", "kaynağı aç", "kaynak kanıtını göster", "kanıtı dinle",
+        "kitapta ne yazıyor", "kanıtı oku", "kaynak kartını aç", "meb kaynağını göster",
+        "kitapta bununla ilgili ne yazıyor", "ders kitabındaki kanıtı oku",
+        "kaynağa bakalım", "kanıtları göster", "kaynak metni dinleyeyim",
     ]),
     "focus_writing": (["yazma_alani"], [
         "yazı alanına geç", "yazmaya başla", "yazma alanına odaklan", "yazı kutusuna geç",
         "yazayım", "not yazmaya başla", "yazı kutusuna odaklan", "braille yazmaya geç",
+        "yazı yazmaya geçelim", "not alanına odaklan",
     ]),
     "read_written": (["yazma_alani"], [
         "yazdığımı oku", "yazdıklarımı oku", "yazımı oku", "notumu oku", "metnimi oku",
         "yazdığımı bir daha oku", "az önce yazdığımı dinleyeyim", "notlarımı seslendir",
+        "yazdığım metni dinle", "notlarımı oku",
+    ]),
+    "reject": (["deneme_aktif", "deneme_kurulum", "deneme_sonuc"], [
+        "hayır", "hayır istemiyorum", "vazgeç", "vazgeçtim", "iptal et", "iptal",
+        "değiştir", "olmasın", "hayır onaylamıyorum", "bunu seçme vazgeç",
+        "hayır başka şık seçeceğim", "yok kalsın iptal et", "yanlış oldu değiştir",
+        "hayır başlatma", "hayır bitirme", "geri al vazgeçtim",
+    ]),
+    "small_talk": (ALL_SCREENS, [
+        "merhaba", "merhaba eriş", "selam", "selam eriş", "günaydın", "iyi günler",
+        "iyi akşamlar", "nasılsın", "nasılsın eriş", "iyi misin", "ne haber",
+        "teşekkür ederim", "teşekkürler", "sağ ol", "çok sağ ol eriş", "eyvallah",
+        "harikasın", "süpersin", "sen kimsin", "adın ne", "ne işe yararsın",
+    ]),
+    "exam_progress": (["deneme_aktif"], [
+        "kaç soru kaldı", "geriye kaç soru kaldı", "kaç tane boşum var",
+        "kaç soruyu cevapladım", "kaçıncı sorudayım kaç soru var",
+        "bu soruda hangi şıkkı seçmiştim", "ne işaretlemiştim burada",
+        "seçili şıkkım ne", "cevabım neydi bu soruda", "kaç soru işaretlemedim",
+        "deneme durumum ne kaç soru kaldı", "boş bıraktığım kaç soru var",
+    ]),
+    "next_unanswered": (["deneme_aktif"], [
+        "boş soruya git", "boş bıraktığım soruya git", "ilk boş soruya geç",
+        "cevaplamadığım soruya git", "işaretlemediğim sorulara bakalım",
+        "boş kalan soruları aç", "boş bıraktığım ilk soruya dön",
+        "yanıtlamadığım soruya geçelim", "boşlara dönelim",
+    ]),
+    "close_coach": (["soru_bankasi", "deneme_sonuc"], [
+        "koçu kapat", "koçtan çık", "koçla işim bitti", "tamam soruya dönelim",
+        "koç penceresini kapat", "koçluğu kapat", "koçu gizle",
+        "teşekkürler koçu kapatabilirsin", "koç konuşmasını bitir",
     ]),
     "none": (ALL_SCREENS, [
         "bugün hava çok güzel", "akşam ne yesek", "arkadaşım geldi", "telefon çalıyor",
@@ -445,6 +487,16 @@ def load_heldout_and_hard() -> tuple[list[dict], list[dict], set[str]]:
         ("tarih_kitabi", "yemek hazır mı anne", "none"),
         ("deneme_aktif", "yazı boyutunu büyütme böyle kalsın", "none"),
         ("ana_menu", "telefonum çalıyor bir dakika", "none"),
+        ("deneme_aktif", "yok vazgeçtim bunu seçmeyelim", "reject"),
+        ("deneme_aktif", "hayır onaylamıyorum değiştir", "reject"),
+        ("ana_menu", "selam eriş nasılsın bugün", "small_talk"),
+        ("deneme_sonuc", "çok teşekkür ederim yardımcı oldun", "small_talk"),
+        ("deneme_aktif", "geriye kaç sorum kaldı acaba", "exam_progress"),
+        ("deneme_aktif", "bu soruda hangi cevabı işaretlemiştim", "exam_progress"),
+        ("deneme_aktif", "işaretlemediğim ilk boş soruya geç", "next_unanswered"),
+        ("deneme_sonuc", "tamam koçu kapatalım soruya dön", "close_coach"),
+        ("deneme_sonuc", "bu şıkkın neden yanlış olduğunu anlatır mısın", "explain_answer"),
+        ("deneme_sonuc", "ders kitabındaki kaynak kanıtını dinlemek istiyorum", "open_source"),
     ]
     for scr, text, label in extra_heldout:
         forbidden_texts.add(norm_key(text))
@@ -475,7 +527,8 @@ def load_heldout_and_hard() -> tuple[list[dict], list[dict], set[str]]:
 def main() -> None:
     rng = random.Random(42)
     catalog = json.loads(CATALOG_PATH.read_text(encoding="utf-8"))
-    label_list = sorted(catalog["kinds"].keys()) + ["none"]
+    extra_approved = ["reject", "small_talk", "exam_progress", "next_unanswered", "close_coach"]
+    label_list = sorted(set(catalog["kinds"].keys()) | set(extra_approved)) + ["none"]
     label2id = {lbl: idx for idx, lbl in enumerate(label_list)}
 
     heldout_rows, hard_rows, forbidden_texts = load_heldout_and_hard()
@@ -542,17 +595,36 @@ def main() -> None:
         for scr, text in extra_from_eval.get(label, []):
             add_row(scr, text, label, "eval_pool")
 
-    # Ensure balanced minimum count per class, especially `none` (~14-18%)
+    # Balance every class so even rarer commands have at least 48 diverse training examples
     by_label: dict[str, list[dict]] = collections.defaultdict(list)
     for row in all_pool:
         by_label[row["label"]].append(row)
+
+    MIN_PER_CLASS = 54
+    for label in label_list:
+        cur = by_label[label]
+        screens, base_texts = SEEDS[label]
+        attempts = 0
+        while len(cur) < MIN_PER_CLASS and attempts < 400:
+            attempts += 1
+            base = rng.choice(base_texts)
+            pref = rng.choice(["", "lütfen ", "eriş ", "hey eriş ", "bir zahmet ", "acaba ", "şimdi ", "ben "])
+            suff = rng.choice(["", " lütfen", " eriş", " acaba", " ya", " şimdi", " hemen"])
+            cand = f"{pref}{base}{suff}".strip()
+            if rng.random() < 0.35:
+                cand = apply_stt_noise(cand, rng)
+            scr = rng.choice(screens)
+            before = len(all_pool)
+            add_row(scr, cand, label, "aug_balance")
+            if len(all_pool) > before:
+                cur.append(all_pool[-1])
 
     train_rows: list[dict] = []
     val_rows: list[dict] = []
     for label in label_list:
         rows = by_label[label]
         rng.shuffle(rows)
-        n_val = max(3, int(len(rows) * 0.12))
+        n_val = max(4, int(len(rows) * 0.12))
         val_rows.extend(rows[:n_val])
         train_rows.extend(rows[n_val:])
 

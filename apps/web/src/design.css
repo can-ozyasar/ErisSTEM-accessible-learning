@@ -990,6 +990,28 @@ fieldset { border: 2px solid var(--line); border-radius: 14px; }
 }
 .exam-stat-card strong { font-size: 1.65rem; color: var(--deep); line-height: 1.1; }
 .exam-stat-card span { color: var(--muted); font-size: .9rem; font-weight: 700; }
+.review-summary-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+  padding: .75rem 1rem;
+  border: 2px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface-alt);
+  margin-bottom: 1rem;
+}
+.review-question-heading {
+  margin: 0;
+  font-size: 1.15rem;
+  text-align: center;
+}
+.coach-input-stack {
+  display: grid;
+  gap: .65rem;
+  margin-top: .75rem;
+}
 .exam-result-item {
   margin: .85rem 0;
   padding: .85rem 1rem;

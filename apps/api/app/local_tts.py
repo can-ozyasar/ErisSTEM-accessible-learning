@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import threading
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -157,15 +158,50 @@ def synthesize_cached_verified_text(text: str) -> bytes:
         return audio
 
 
+_UI_ABBREV_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"\bAYT\b"), "A ye te"),
+    (re.compile(r"\bTYT\b"), "Te ye te"),
+    (re.compile(r"\bYKS\b"), "Ye ke se"),
+    (re.compile(r"\bTBMM\b"), "Te be me me"),
+    (re.compile(r"\bSSCB\b"), "Se se ce be"),
+)
+
+
+_TURKISH_ORDINALS: dict[int, str] = {
+    1: "birinci", 2: "ikinci", 3: "üçüncü", 4: "dördüncü", 5: "beşinci",
+    6: "altıncı", 7: "yedinci", 8: "sekizinci", 9: "dokuzuncu", 10: "onuncu",
+    11: "on birinci", 12: "on ikinci", 13: "on üçüncü", 14: "on dördüncü", 15: "on beşinci",
+    16: "on altıncı", 17: "on yedinci", 18: "on sekizinci", 19: "on dokuzuncu", 20: "yirminci",
+    21: "yirmi birinci", 22: "yirmi ikinci", 23: "yirmi üçüncü", 24: "yirmi dördüncü", 25: "yirmi beşinci",
+    26: "yirmi altıncı", 27: "yirmi yedinci", 28: "yirmi sekizinci", 29: "yirmi dokuzuncu", 30: "otuzuncu",
+}
+_ORDINAL_DOT_RE = re.compile(r"\b(\d{1,2})\.\s*")
+
+
+def normalize_interface_tts_text(text: str) -> str:
+    """Expand unambiguous Turkish exam/history acronyms and ordinals so TTS pronounces them cleanly."""
+    out = text
+    for pattern, replacement in _UI_ABBREV_RULES:
+        out = pattern.sub(replacement, out)
+
+    def _replace_ordinal(match: re.Match[str]) -> str:
+        num = int(match.group(1))
+        word = _TURKISH_ORDINALS.get(num)
+        return f"{word} " if word else match.group(0)
+
+    return _ORDINAL_DOT_RE.sub(_replace_ordinal, out)
+
+
 def synthesize_fast_interface_text(text: str, *, fallback_fn=None) -> bytes:
     """Instant (<150 ms) UI speech: serve cached Chatterbox V5 if present, else local Piper + background V5 warm."""
     clean = text.strip()
     if not clean or len(clean) > MAX_SPOKEN_TEXT_CHARS:
         raise LocalTtsUnavailable("local_tts_unavailable")
+    spoken = normalize_interface_tts_text(clean)
     root = _cache_root()
     voice_version = os.getenv("LOCAL_TTS_VOICE_CACHE_VERSION", "").strip() or VOICE_CACHE_VERSION
     if root is not None:
-        digest = hashlib.sha256(f"{voice_version}\0{clean}".encode()).hexdigest()
+        digest = hashlib.sha256(f"{voice_version}\0{spoken}".encode()).hexdigest()
         target = root / f"{digest}.wav"
         try:
             cached = target.read_bytes()
@@ -177,17 +213,17 @@ def synthesize_fast_interface_text(text: str, *, fallback_fn=None) -> bytes:
     fallback = local_tts_fallback_url()
     if fallback is not None:
         try:
-            audio = _post_tts_wav(fallback, clean, include_auth=False, timeout=8.0)
+            audio = _post_tts_wav(fallback, spoken, include_auth=False, timeout=8.0)
             # Warm Chatterbox V5 in the background so future plays of this phrase use V5 in <10 ms.
             if (
                 root is not None
                 and local_tts_url() is not None
-                and len(clean) <= 220
+                and len(spoken) <= 220
                 and os.getenv("LOCAL_TTS_PREWARM", "").casefold().strip() in {"1", "true", "yes"}
             ):
                 def _warm_v5() -> None:
                     try:
-                        synthesize_cached_verified_text(clean)
+                        synthesize_cached_verified_text(spoken)
                     except Exception:
                         pass
 
@@ -197,7 +233,7 @@ def synthesize_fast_interface_text(text: str, *, fallback_fn=None) -> bytes:
             pass
     if fallback_fn is not None:
         return fallback_fn(clean)
-    return synthesize_cached_verified_text(clean)
+    return synthesize_cached_verified_text(spoken)
 
 
 def synthesize_history_text(text: str) -> bytes:

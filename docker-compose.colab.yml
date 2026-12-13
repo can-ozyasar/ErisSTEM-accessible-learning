@@ -3,6 +3,8 @@
 # to an active Colab GPU tunnel via `./baslat.sh colab-baslat`.
 services:
   api:
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     networks:
       internal: {}
       edge: {}

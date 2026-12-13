@@ -29,11 +29,13 @@ from .job_store import (
 )
 from .kaggle_llm_bridge import kaggle_llm_router
 from .kaggle_tts_bridge import kaggle_tts_router
+from .voice_intent import voice_intent_router
 from .learning_operations import LearningOperationsStore
 from .learning_routes import learning_router
 from .local_tts import (
     LocalTtsUnavailable,
     synthesize_cached_verified_text,
+    synthesize_fast_interface_text,
     synthesize_verified_text,
 )
 from .pipeline.accessibility_reader import ReadingPlan, build_reading_plan
@@ -457,6 +459,7 @@ app.include_router(question_bank_router(learning_operations_store))
 app.include_router(ayt_tutor_router())
 app.include_router(kaggle_llm_router(job_store.sessions))
 app.include_router(kaggle_tts_router(job_store.sessions))
+app.include_router(voice_intent_router())
 
 
 def job_response(job: ProcessingJob, created: bool) -> QueueJobResponse:
@@ -489,7 +492,7 @@ def interface_speech(request: InterfaceSpeechRequest, _: Role = any_role):
     if not value or any(ord(char) < 32 for char in value):
         raise HTTPException(422, "Geçersiz arayüz metni")
     try:
-        audio = resolve_demo_interface(value) or synthesize_verified_text(value)
+        audio = resolve_demo_interface(value) or synthesize_fast_interface_text(value, fallback_fn=synthesize_verified_text)
     except LocalTtsUnavailable as error:
         raise HTTPException(503, "Yerel Türkçe ses kullanılamıyor") from error
     return Response(content=audio, media_type="audio/wav", headers={"Cache-Control": "no-store"})

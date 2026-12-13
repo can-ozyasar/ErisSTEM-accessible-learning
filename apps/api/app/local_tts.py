@@ -157,6 +157,49 @@ def synthesize_cached_verified_text(text: str) -> bytes:
         return audio
 
 
+def synthesize_fast_interface_text(text: str, *, fallback_fn=None) -> bytes:
+    """Instant (<150 ms) UI speech: serve cached Chatterbox V5 if present, else local Piper + background V5 warm."""
+    clean = text.strip()
+    if not clean or len(clean) > MAX_SPOKEN_TEXT_CHARS:
+        raise LocalTtsUnavailable("local_tts_unavailable")
+    root = _cache_root()
+    voice_version = os.getenv("LOCAL_TTS_VOICE_CACHE_VERSION", "").strip() or VOICE_CACHE_VERSION
+    if root is not None:
+        digest = hashlib.sha256(f"{voice_version}\0{clean}".encode()).hexdigest()
+        target = root / f"{digest}.wav"
+        try:
+            cached = target.read_bytes()
+            if len(cached) >= 44 and cached[:4] == b"RIFF" and cached[8:12] == b"WAVE":
+                return cached
+        except OSError:
+            pass
+
+    fallback = local_tts_fallback_url()
+    if fallback is not None:
+        try:
+            audio = _post_tts_wav(fallback, clean, include_auth=False, timeout=8.0)
+            # Warm Chatterbox V5 in the background so future plays of this phrase use V5 in <10 ms.
+            if (
+                root is not None
+                and local_tts_url() is not None
+                and len(clean) <= 220
+                and os.getenv("LOCAL_TTS_PREWARM", "").casefold().strip() in {"1", "true", "yes"}
+            ):
+                def _warm_v5() -> None:
+                    try:
+                        synthesize_cached_verified_text(clean)
+                    except Exception:
+                        pass
+
+                threading.Thread(target=_warm_v5, daemon=True).start()
+            return audio
+        except LocalTtsUnavailable:
+            pass
+    if fallback_fn is not None:
+        return fallback_fn(clean)
+    return synthesize_cached_verified_text(clean)
+
+
 def synthesize_history_text(text: str) -> bytes:
     """Prepare history pronunciation and speak the entire turn in one voice."""
     from .history_speech import history_spoken_text

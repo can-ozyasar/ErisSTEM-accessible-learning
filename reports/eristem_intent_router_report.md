@@ -2,7 +2,7 @@
 
 **Tarih:** 13 Aralık 2026  
 **Proje:** ErişSTEM — Görme Engelli Öğrenciler İçin Erişilebilir YKS/AYT Tarih Öğrenme Platformu  
-**Test Donanımı (Adil Yerel CPU Kıyaslaması):** `AMD Ryzen 7 5700U` (16 mantıksal çekirdek, `onnxruntime 1.32.0`, 4 thread)  
+**Test Donanımı (Adil Eşleştirilmiş Yerel CPU Kıyaslaması):** `AMD Ryzen 7 5700U` (16 mantıksal çekirdek, `AC=1`, `scaling_governor=performance`, `onnxruntime 1.32.0`, 4 thread)  
 **Eğitim Donanımı:** Google Colab `NVIDIA L4` (24 GB VRAM)  
 **Ham Veri Kaynakları:** [intent_router_local_cpu_fair.json](file:///home/canoz/Desktop/UBUNTU_DEPO/G_project/bitirme3/reports/intent_router_local_cpu_fair.json), [intent_router_comparison_l4.json](file:///home/canoz/Desktop/UBUNTU_DEPO/G_project/bitirme3/reports/intent_router_comparison_l4.json), [intent_engine_heldout.json](file:///home/canoz/Desktop/UBUNTU_DEPO/G_project/bitirme3/reports/intent_engine_heldout.json), [intent_llm_eval.json](file:///home/canoz/Desktop/UBUNTU_DEPO/G_project/bitirme3/reports/intent_llm_eval.json)
 
@@ -17,7 +17,7 @@ Görme engelli bir öğrencinin bir uygulamayı tamamen göz temasız (eyes-free
 3. **Sıfıra yakın yanlış tetikleme (`false_actions ≈ 0`):** Ortam konuşmaları (*"annem yemeğe çağırıyor"*) ve olumsuzluklar (*"denemeyi açma"*, *"yazıyı büyütme"*) asla istemsiz aksiyon tetiklememeli.
 4. **Tamamen yerel ve hafif çalışma:** Bulut API bağımlılığı ve ek RAM yükü olmadan ortalama bir dizüstü CPU'sunda çalışmalı.
 
-İlk yaklaşımda yerel CPU üzerinde çalışan üretken bir küçük dil modeli (`qwen2.5:1.5b`, Ollama) denenmiş, ancak 23 zor serbest cümlede yalnızca **%26.1 doğruluk**, **1.624 ms `p50`** (ve `p95 = 20.009 ms`) gecikme ve `~1 GB` RAM maliyeti vermiştir. Bunun üzerine problem **metin üretimi** yerine **ekran bağlamlı 60 sınıflı niyet sınıflandırma + deterministik slot çıkarımı** olarak yeniden formüle edilmiştir.
+İlk yaklaşımda yerel CPU üzerinde çalışan üretken bir küçük dil modeli (`qwen2.5:1.5b`, Ollama) denenmiş, ancak performans modunda (`AC=1`) 23 zor serbest cümlede yalnızca **%26.1 doğruluk**, **755 ms `p50`** (`p95 = 7.123 ms`) gecikme ve `~1 GB` RAM maliyeti vermiştir. Bunun üzerine problem **metin üretimi** yerine **ekran bağlamlı 60 sınıflı niyet sınıflandırma + deterministik slot çıkarımı** olarak yeniden formüle edilmiştir.
 
 ---
 
@@ -34,7 +34,7 @@ flowchart LR
 ```
 
 - **Katman 1 (`apps/web/src/intent_engine.ts` + `intent_catalog.json`):** Tek doğruluk kaynağı katalogdan türetilen, Türkçe eklemeli gövde eşleşmesi, olumsuzluk engeli ve ekran bazlı beyaz liste uygulayan deterministik motor (`< 4 ms`).
-- **Katman 2 (`apps/desktop/speech/intent_onnx.py`):** PyTorch veya Ollama gerektirmeyen, yalnızca `tokenizers` (Rust) + `onnxruntime` (C++) ile çalışan kalıcı yerel servis. Başlangıçta 1 kez yüklenir (`611 ms`, `205.65 MB` RSS), ardından her sorguyu **34 ms** içinde çözer.
+- **Katman 2 (`apps/desktop/speech/intent_onnx.py`):** PyTorch veya Ollama gerektirmeyen, yalnızca `tokenizers` (Rust) + `onnxruntime` (C++) ile çalışan kalıcı yerel servis. Başlangıçta 1 kez yüklenir (`377.7 ms`, `204.9 MB` RSS), ardından her sorguyu **33.7 ms** içinde çözer.
 - **Tip Kilidi:** Üretilen her niyet, o ekranda izinli `VoiceIntent` kümesine ve geçerli slot aralıklarına (`A–E`, `1–300`) göre doğrulanır; izinli olmayan komut asla çalışmaz.
 
 ---
@@ -54,18 +54,18 @@ flowchart LR
 
 ## 4. Adil Kıyaslama Sonuçları
 
-### 4.1 Aynı Yerel CPU Kıyaslaması (`AMD Ryzen 7 5700U`)
+### 4.1 Aynı Yerel CPU Kıyaslaması (`AMD Ryzen 7 5700U`, `AC=1`, `scaling_governor=performance`)
 
 | Model / Katman | Çalışma Ortamı | Disk / RAM | Gecikme (`p50` / `p95`) | Held-out (519) | Zor Serbest Set (23) | Zor Set Yanlış Aksiyon |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: |
 | **Katman 1 — `intent_engine.ts`** | Yerel CPU (Node/V8) | `< 1 MB` | `~1 ms` / **`3.9 ms`** | **%99.1** *(439/443)* | `%43.5` *(kural dışı serbest set)* | **`0`** |
-| **Ham `qwen2.5:1.5b` (Ollama `Q4_K_M`)** | Yerel CPU (`Ryzen 7 5700U`) | `986 MB` / `~1.1 GB` | `1.624 ms` / `20.009 ms` | — | **%26.1** *(6/23)* | `1/3` |
-| **BERTurk 110M (Fine-tuned ONNX INT8, `th=0.55`)** | **Yerel CPU (`Ryzen 7 5700U`)** | **`106.3 MB` / `205.7 MB`** | **`34.1 ms` / `36.0 ms`** | **%97.30** (`F1: 0.9470`) | **%65.22** *(15/23)* | **`0/3`** |
-| **BERTurk 110M (Fine-tuned ONNX INT8, `th=0.35`)** | **Yerel CPU (`Ryzen 7 5700U`)** | **`106.3 MB` / `205.7 MB`** | **`34.1 ms` / `36.0 ms`** | **%97.30** (`F1: 0.9301`) | **%73.91** *(17/23)* | `1/3` |
+| **Ham `qwen2.5:1.5b` (Ollama `Q4_K_M`)** | Yerel CPU (`Ryzen 7 5700U`) | `986 MB` / `~1.1 GB` | `755 ms` / `7.123 ms` | — | **%26.1** *(6/23)* | `1/3` |
+| **BERTurk 110M (Fine-tuned ONNX INT8, `th=0.55`)** | **Yerel CPU (`Ryzen 7 5700U`)** | **`106.3 MB` / `204.9 MB`** | **`33.7 ms` / `35.6 ms`** | **%97.30** (`F1: 0.9470`) | **%65.22** *(15/23)* | **`0/3`** |
+| **BERTurk 110M (Fine-tuned ONNX INT8, `th=0.35`)** | **Yerel CPU (`Ryzen 7 5700U`)** | **`106.3 MB` / `204.9 MB`** | **`33.7 ms` / `35.6 ms`** | **%97.30** (`F1: 0.9301`) | **%73.91** *(17/23)* | `1/3` |
 
-> **Aynı Makine Kazanımı (`BERTurk ONNX INT8` vs `qwen2.5:1.5b`):**
-> - **`47.6×` daha düşük `p50` gecikme** (`1.624 ms → 34.1 ms`), **`555×` daha düşük `p95` gecikme** (`20.009 ms → 36.0 ms`)
-> - **`~5×` daha düşük RAM** (`~1.1 GB → 205.7 MB` RSS), **`9.3×` daha küçük disk boyutu** (`986 MB → 106.3 MB`)
+> **Aynı Makine + Aynı Güç Modu Kazanımı (`BERTurk ONNX INT8` vs `qwen2.5:1.5b`):**
+> - **`22.4×` daha düşük `p50` gecikme** (`755 ms → 33.7 ms`), **`200×` daha düşük `p95` gecikme** (`7.123 ms → 35.6 ms`)
+> - **`~5×` daha düşük RAM** (`~1.1 GB → 204.9 MB` RSS), **`9.3×` daha küçük disk boyutu** (`986 MB → 106.3 MB`)
 > - Zor serbest cümlelerde **`2.5× – 2.8×` daha yüksek doğruluk** (`%26.1 → %65.2 – %73.9`) ve `th=0.55` ile **`0/3` yanlış aksiyon**.
 
 ### 4.2 Yerli Model Kıyaslaması (Colab L4 Eğitim + Colab CPU Ölçümü)
@@ -95,20 +95,20 @@ Aynı 60 sınıflık sızıntısız veri setinde **BERTurk 110M** ile TÜBİTAK 
 
 ### Özgeçmiş (CV) Maddeleri — Türkçe
 - **Görme engelli öğrenciler için yerel, tip güvenli sesli komut yönlendirici tasarladı ve üretime aldı:** 60 sınıflı sızıntısız Türkçe veri seti (`4.165` eğitim / `519` held-out) oluşturarak `BERTurk 110M` modelini fine-tune edip **ONNX Dynamic INT8** (`106.3 MB`) olarak dağıttı.
-- **Aynı yerel CPU (`AMD Ryzen 7 5700U`) kıyaslamasında üretken LLM (`qwen2.5:1.5b`) yerine uzmanlaşmış encoder mimarisine geçerek** `p50` gecikmeyi **47.6×** (`1.624 ms → 34.1 ms`), `p95` gecikmeyi **555×** (`20.009 ms → 36.0 ms`) ve RAM kullanımını **~5×** (`~1.1 GB → 205.7 MB`) düşürürken zor serbest Türkçe komut doğruluğunu **%26.1'den %65.2–%73.9'a** yükseltti (`0` yanlış aksiyon, `th=0.55`).
+- **Aynı yerel CPU (`AMD Ryzen 7 5700U`, `AC=1`, performans modu) kıyaslamasında üretken LLM (`qwen2.5:1.5b`) yerine uzmanlaşmış encoder mimarisine geçerek** `p50` gecikmeyi **22.4×** (`755 ms → 33.7 ms`), `p95` gecikmeyi **200×** (`7.123 ms → 35.6 ms`) ve RAM kullanımını **~5×** (`~1.1 GB → 204.9 MB`) düşürürken zor serbest Türkçe komut doğruluğunu **%26.1'den %65.2–%73.9'a** yükseltti (`0` yanlış aksiyon, `th=0.55`).
 - **Yerli `BILGEM-AI/Bilge-embedding-1B` (LoRA) ile `BERTurk 110M` (ONNX INT8) modellerini** aynı test protokolünde doğruluk, Macro-F1, bellek ve gecikme açısından kıyaslayıp veriye dayalı model seçimi yaptı.
 
 ### Resume Bullets — English
 - **Engineered an offline, type-safe Turkish voice intent router for blind learners (ErişSTEM):** Built a leak-free 60-class Turkish dataset (`4,165` train / `519` held-out with realistic Whisper/Vosk STT noise and abstain negatives), fine-tuned **BERTurk 110M**, and deployed it via **ONNX Runtime INT8** (`106.3 MB` disk, `205.7 MB` RSS, zero cloud/Ollama dependency).
-- **Replaced a local generative 1.5B LLM (`qwen2.5:1.5b`) with a 2-tier deterministic + ONNX INT8 encoder architecture**, cutting same-CPU (`Ryzen 7 5700U`) latency by **47.6× at p50** (`1,624 ms → 34.1 ms`) and **555× at p95** (`20,009 ms → 36.0 ms`), reducing memory **~5×**, and lifting hard free-form Turkish accuracy from **26.1% to 65.2%–73.9%** with **0 false actions** (`97.3%` held-out accuracy, `0.947` Macro-F1).
+- **Replaced a local generative 1.5B LLM (`qwen2.5:1.5b`) with a 2-tier deterministic + ONNX INT8 encoder architecture**, cutting paired same-CPU (`Ryzen 7 5700U`, performance governor) latency by **22.4× at p50** (`755 ms → 33.7 ms`) and **200× at p95** (`7,123 ms → 35.6 ms`), reducing memory **~5×** (`204.9 MB` RSS), and lifting hard free-form Turkish accuracy from **26.1% to 65.2%–73.9%** with **0 false actions** (`97.3%` held-out accuracy, `0.947` Macro-F1).
 - **Benchmarked BERTurk 110M (ONNX INT8) head-to-head against TÜBİTAK's Turkish-native `BILGEM-AI/Bilge-embedding-1B` (LoRA)** under an identical zero-leakage evaluation protocol to guide latency- and memory-optimal production deployment.
 
 ### LinkedIn / GitHub Paylaşım Özeti
 > Görme engelli öğrenciler için geliştirdiğimiz **ErişSTEM** uygulamasında *"her problem için büyük/üretken LLM gerekir mi?"* sorusunu gerçek yerel CPU (`AMD Ryzen 7 5700U`) üzerinde ölçerek test ettik.
 >
 > 60 sınıflı, sıfır sızıntılı Türkçe sesli komut veri setimizde (`4.165` eğitim, `519` held-out, `23` zor serbest cümle):
-> - Yerel `qwen2.5:1.5b` (Ollama): **%26.1** zor cümle doğruluğu, `1.624 ms` p50, `~1.1 GB` RAM
+> - Yerel `qwen2.5:1.5b` (Ollama): **%26.1** zor cümle doğruluğu, `755 ms` p50 (`7.1 sn` p95), `~1.1 GB` RAM
 > - Yerli `BILGEM-AI/Bilge-embedding-1B` (LoRA): **%96.72** held-out (`F1: 0.959`), `%69.6` zor set, `~1.2 GB`
-> - Fine-tuned **BERTurk 110M (ONNX INT8)**: **%97.30** held-out (`F1: 0.947`), **%65.2–%73.9** zor set (`0` yanlış aksiyon), **`34.1 ms` p50**, **`106.3 MB` disk / `205.7 MB` RSS**!
+> - Fine-tuned **BERTurk 110M (ONNX INT8)**: **%97.30** held-out (`F1: 0.947`), **%65.2–%73.9** zor set (`0` yanlış aksiyon), **`33.7 ms` p50 (`35.6 ms` p95)**, **`106.3 MB` disk / `204.9 MB` RSS**!
 >
-> Doğru problem formülasyonu (sınıflandırma + deterministik slot çıkarımı + tip kilidi) ile **47× daha hızlı**, **5× daha hafif** ve **2.5× daha doğru**, tamamen çevrimdışı bir sesli kontrol motoru elde ettik.
+> Doğru problem formülasyonu (sınıflandırma + deterministik slot çıkarımı + tip kilidi) ile aynı CPU'da **22.4× daha hızlı (p95'te 200×)**, **5× daha hafif** ve **2.5× daha doğru**, tamamen çevrimdışı bir sesli kontrol motoru elde ettik.

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { fetchAudio } from "./audio_cache";
+import { playCue } from "./sound_cues";
 import { readSpeechPreferences, SPEECH_PREFERENCES_EVENT, type SpeechPreferences } from "./speech_preferences";
 
 const API = import.meta.env.VITE_API_URL ?? "/api";
@@ -20,8 +21,10 @@ export function emitContentPlayback(active: boolean) {
 
 const TARGETS = "button, a, input, select, textarea, summary, [role='button'], [role='link'], [role='radio'], [role='checkbox'], [tabindex='0'], h1, h2, h3, h4, p, li, img, figcaption, label, legend, td, th";
 
+const ICON_SYMBOL_RE = /[▶▸►◀◂◄≡☰→←↑↓↔✓✔✕✖×★☆•·◆◇■□●○🔊🔇🎤🎙🎧⌨📖📝🧭❓⚠ℹ]/g;
+
 function clean(value: string | null | undefined): string {
-  return (value ?? "").replace(/\s+/g, " ").trim();
+  return (value ?? "").replace(ICON_SYMBOL_RE, " ").replace(/\s+/g, " ").trim();
 }
 
 function byIds(ids: string): string {
@@ -46,8 +49,7 @@ function descriptionOf(element: HTMLElement): string {
   const tag = element.tagName.toLowerCase();
   const role = element.getAttribute("role");
   let kind = "";
-  if (tag === "button" || role === "button") kind = "düğme";
-  else if (tag === "a" || role === "link") kind = "bağlantı";
+  if (tag === "button" || role === "button" || tag === "a" || role === "link") kind = "buton";
   else if (tag === "input") {
     const input = element as HTMLInputElement;
     kind = input.type === "checkbox" ? "onay kutusu" : input.type === "radio" ? "seçenek" : input.type === "search" ? "arama alanı" : "giriş alanı";
@@ -72,7 +74,7 @@ function descriptionOf(element: HTMLElement): string {
 
 function targetOf(value: EventTarget | null): HTMLElement | null {
   const start = value instanceof HTMLElement ? value : null;
-  if (!start || start.closest("[aria-hidden='true'], [inert], .explore-control, .voice-cane-dock")) return null;
+  if (!start || start.closest("[aria-hidden='true'], [inert], [data-explore-skip='true'], .explore-control, .voice-cane-dock")) return null;
   const interactive = start.closest<HTMLElement>("button, a, input, select, textarea, summary, [role='button'], [role='link'], [role='radio'], [role='checkbox'], [tabindex='0']");
   const target = interactive ?? start.closest<HTMLElement>(TARGETS);
   if (!target || target.matches(":disabled") && !nameOf(target)) return null;
@@ -136,9 +138,13 @@ export function ExploreSpeech({ routeKey }: { routeKey: string }) {
     }
   }, []);
 
-  // Unlock AudioContext silently on the very first user gesture anywhere.
+  // Unlock AudioContext silently on the very first user gesture anywhere (or immediately in Electron desktop).
   useEffect(() => {
     if (unlocked) return;
+    const inDesktop = Boolean((window as Window & { eristemDesktop?: unknown }).eristemDesktop);
+    if (inDesktop) {
+      void ensureUnlocked();
+    }
     const unlockOnGesture = () => { void ensureUnlocked(); };
     document.addEventListener("pointerdown", unlockOnGesture, { capture: true, once: true });
     document.addEventListener("keydown", unlockOnGesture, { capture: true, once: true });
@@ -228,15 +234,75 @@ export function ExploreSpeech({ routeKey }: { routeKey: string }) {
     speakRef.current = (value, force = false) => { void say(value, force); };
 
     const announce = (target: HTMLElement | null, delay: number) => {
-      if (contentActiveRef.current || !preferencesRef.current.interfaceNavigation || !unlockedRef.current || !enabledRef.current || !target || target === current.current) return;
+      if (contentActiveRef.current || !preferencesRef.current.interfaceNavigation || !enabledRef.current || !target || target === current.current) return;
+      if (!unlockedRef.current) {
+        const inDesktop = Boolean((window as Window & { eristemDesktop?: unknown }).eristemDesktop);
+        if (!inDesktop) return;
+        void ensureUnlocked();
+      }
+      stop();
       current.current = target;
-      if (timer.current !== null) window.clearTimeout(timer.current);
       const value = descriptionOf(target);
-      if (value) timer.current = window.setTimeout(() => void say(value), delay);
+      if (value) timer.current = window.setTimeout(() => void say(value, true), delay);
     };
 
-    const over = (event: PointerEvent) => { if (event.pointerType === "mouse" || event.pointerType === "pen") announce(targetOf(event.target), 230); };
-    const focus = (event: FocusEvent) => announce(targetOf(event.target), 30);
+    const over = (event: PointerEvent) => {
+      if (!event.pointerType || event.pointerType === "mouse" || event.pointerType === "pen") {
+        announce(targetOf(event.target), 120);
+      }
+    };
+    const mouseOver = (event: MouseEvent) => {
+      announce(targetOf(event.target), 120);
+    };
+    const focus = (event: FocusEvent) => {
+      const target = targetOf(event.target);
+      if (target) {
+        playCue("select");
+        announce(target, 20);
+      }
+    };
+
+    // Arrow-key navigation across interactive buttons, links, cards, and choices
+    const onArrowKey = (event: KeyboardEvent) => {
+      if (!["ArrowRight", "ArrowLeft", "ArrowDown", "ArrowUp"].includes(event.key)) return;
+      if (event.altKey || event.ctrlKey || event.metaKey) return;
+      const activeEl = document.activeElement as HTMLElement | null;
+      if (
+        activeEl &&
+        (activeEl.tagName === "TEXTAREA" ||
+          (activeEl.tagName === "INPUT" && !["button", "submit", "radio", "checkbox"].includes((activeEl as HTMLInputElement).type)) ||
+          activeEl.tagName === "SELECT" ||
+          activeEl.isContentEditable)
+      ) {
+        return;
+      }
+      const allFocusables = Array.from(
+        document.querySelectorAll<HTMLElement>(
+          "button:not(:disabled), a[href]:not(.skip), [role='button']:not([aria-disabled='true']), [role='radio']:not([aria-disabled='true']), input[type='radio']:not(:disabled), [tabindex='0']"
+        )
+      ).filter(el => {
+        if (el.closest("[aria-hidden='true'], [inert]")) return false;
+        const rect = el.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0;
+      });
+      const mainPreferred = allFocusables.filter(el => Boolean(el.closest("main .hub-list, main fieldset, main .clean-setup-card, main .clean-question-card")));
+      const mainAll = allFocusables.filter(el => Boolean(el.closest("main")));
+      const focusables = mainAll.length ? mainAll : allFocusables;
+      if (!focusables.length) return;
+      event.preventDefault();
+      const forward = event.key === "ArrowRight" || event.key === "ArrowDown";
+      const curIdx = activeEl ? focusables.indexOf(activeEl) : -1;
+      let nextEl: HTMLElement;
+      if (curIdx < 0) {
+        const startList = mainPreferred.length ? mainPreferred : focusables;
+        nextEl = forward ? startList[0] : startList[startList.length - 1];
+      } else {
+        const nextIdx = (curIdx + (forward ? 1 : -1) + focusables.length) % focusables.length;
+        nextEl = focusables[nextIdx];
+      }
+      nextEl.focus({ preventScroll: false });
+      nextEl.scrollIntoView({ block: "nearest", inline: "nearest" });
+    };
 
     const announceMessage = (event: Event) => {
       if (contentActiveRef.current) return;
@@ -281,8 +347,11 @@ export function ExploreSpeech({ routeKey }: { routeKey: string }) {
       announce(target, 0);
     };
 
-    const leave = (event: PointerEvent) => {
-      if (event.pointerType === "mouse" && current.current && !(event.relatedTarget instanceof Node && current.current.contains(event.relatedTarget))) current.current = null;
+    const leave = (event: PointerEvent | MouseEvent) => {
+      if (current.current && !(event.relatedTarget instanceof Node && current.current.contains(event.relatedTarget))) {
+        current.current = null;
+        stop();
+      }
     };
 
     const click = (event: MouseEvent) => {
@@ -298,7 +367,9 @@ export function ExploreSpeech({ routeKey }: { routeKey: string }) {
     };
 
     document.addEventListener("pointerover", over);
+    document.addEventListener("mouseover", mouseOver);
     document.addEventListener("focusin", focus);
+    document.addEventListener("keydown", onArrowKey);
     window.addEventListener(EXPLORE_ANNOUNCE_EVENT, announceMessage);
     window.addEventListener(GUIDE_SPEAK_EVENT, guideSpeak);
     window.addEventListener(GUIDE_STOP_EVENT, stop);
@@ -306,11 +377,14 @@ export function ExploreSpeech({ routeKey }: { routeKey: string }) {
     document.addEventListener("touchstart", touch, { passive: true });
     document.addEventListener("touchmove", touch, { passive: true });
     document.addEventListener("pointerout", leave);
+    document.addEventListener("mouseout", leave);
     document.addEventListener("click", click, true);
 
     return () => {
       document.removeEventListener("pointerover", over);
+      document.removeEventListener("mouseover", mouseOver);
       document.removeEventListener("focusin", focus);
+      document.removeEventListener("keydown", onArrowKey);
       window.removeEventListener(EXPLORE_ANNOUNCE_EVENT, announceMessage);
       window.removeEventListener(GUIDE_SPEAK_EVENT, guideSpeak);
       window.removeEventListener(GUIDE_STOP_EVENT, stop);
@@ -318,6 +392,7 @@ export function ExploreSpeech({ routeKey }: { routeKey: string }) {
       document.removeEventListener("touchstart", touch);
       document.removeEventListener("touchmove", touch);
       document.removeEventListener("pointerout", leave);
+      document.removeEventListener("mouseout", leave);
       document.removeEventListener("click", click, true);
       touchSelected.current?.classList.remove("explore-selected");
       touchSelected.current = null;

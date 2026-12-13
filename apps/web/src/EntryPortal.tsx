@@ -1,7 +1,25 @@
+import { useEffect, useRef } from "react";
 import { ExploreSpeech } from "./ExploreSpeech";
 import { VoiceCaneProvider, useVoiceCaneScreen } from "./VoiceCane";
 
 function EntryPortalContent() {
+  const entryLinkRef = useRef<HTMLAnchorElement | null>(null);
+
+  useEffect(() => {
+    entryLinkRef.current?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Enter" || event.altKey || event.ctrlKey || event.metaKey) return;
+      const active = document.activeElement as HTMLElement | null;
+      if (active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA" || active.tagName === "BUTTON")) {
+        return;
+      }
+      event.preventDefault();
+      window.location.assign("?mode=student");
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
   useVoiceCaneScreen({
     screenId: "entry",
     arrivalMessage: "ErişSTEM'e hoş geldin. Devam etmek için başla veya denemeyi aç diyebilirsin.",
@@ -29,7 +47,7 @@ function EntryPortalContent() {
 
   return <><a className="skip" href="#entry-main">Ana içeriğe geç</a><main id="entry-main" className="entry-carousel" aria-label="Öğrenci girişi">
     <article className="entry-slide entry-slide-student entry-slide-single">
-      <a href="?mode=student" data-explore-summary="Öğrenci olarak devam et. Öğrenci alanını açmak için çift dokun veya Enter tuşuna bas.">
+      <a ref={entryLinkRef} href="?mode=student" data-explore-summary="Öğrenci olarak devam et. Öğrenci alanını açmak için çift dokun veya Enter tuşuna bas.">
         <span className="entry-brand">Eriş<span>STEM</span></span>
         <span className="entry-role">ÖĞRENCİ ALANI</span>
         <h1>Öğrenci olarak devam et</h1>

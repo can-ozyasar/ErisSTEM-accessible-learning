@@ -342,7 +342,7 @@ async function resolveLocalOllamaIntent(payload) {
   return { matched: true, intent: { kind }, provider: "local_ollama" };
 }
 
-app.commandLine.appendSwitch("autoplay-policy", "user-gesture-required");
+app.commandLine.appendSwitch("autoplay-policy", "no-user-gesture-required");
 app.whenReady().then(() => {
   // Warm up local Ollama small router in background so first voice fallback is <1s.
   void postLocalOllama({

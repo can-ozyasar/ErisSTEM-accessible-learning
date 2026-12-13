@@ -5,24 +5,28 @@ const DESTINATIONS = [
     view: "exam" as const,
     title: "AYT Tarih denemesi",
     description: "Denemeler, çıkmış sorular ve tarama testlerini sesle çöz.",
+    spokenLabel: "Tarih denemesi çöz",
     primary: true,
   },
   {
     view: "question-bank" as const,
     title: "Tarih soru bankası",
     description: "Konu seç, soruyu adım adım çöz ve koçla konuş.",
+    spokenLabel: "Tarih soru bankasını aç",
     primary: false,
   },
   {
     view: "history" as const,
     title: "Dokuzuncu sınıf tarih kitabı",
     description: "Sayfaları ve bölümleri sesli dinle.",
+    spokenLabel: "Dokuzuncu sınıf tarih kitabını aç",
     primary: false,
   },
   {
     view: "writing" as const,
     title: "Braille ile yaz",
     description: "Kısa notunu taslakla ve dinle.",
+    spokenLabel: "Braille ile not yaz",
     primary: false,
   },
 ] as const;
@@ -30,7 +34,7 @@ const DESTINATIONS = [
 export function StudentLibrary({ onNavigate }: { onNavigate: (view: "history" | "question-bank" | "writing" | "exam") => void }) {
   useVoiceCaneScreen({
     screenId: "student-hub",
-    arrivalMessage: "Ana menüdesin. AYT Tarih denemesi, soru bankası, tarih kitabı veya not al diyebilirsin.",
+    arrivalMessage: "Ana menüdesin. Tarih denemesi, soru bankası, tarih kitabı veya not alma açabilirsin.",
     whereAmI: () => "Ana menüdesin. Deneme, soru bankası, tarih kitabı veya not alma açabilirsin.",
     whatCanIDo: () => "Denemeyi aç, soru bankasını aç, tarih kitabını aç veya Braille ile yaz diyebilirsin.",
     examples: ["denemeyi aç", "soru bankasını aç", "tarih kitabını aç", "neredeyim"],
@@ -60,7 +64,7 @@ export function StudentLibrary({ onNavigate }: { onNavigate: (view: "history" | 
             key={item.view}
             type="button"
             className={`hub-card ${item.primary ? "hub-card-primary" : ""}`}
-            data-explore-summary={`${item.title}. ${item.description}`}
+            data-explore-summary={item.spokenLabel}
             onClick={() => onNavigate(item.view)}
           >
             <strong>{item.title}</strong>

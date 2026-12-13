@@ -18,7 +18,7 @@ export function setSoundCuesEnabled(enabled: boolean): void {
   }
 }
 
-export type CueKind = "mic_open" | "success" | "reply" | "error" | "select";
+export type CueKind = "mic_open" | "mic_close" | "success" | "reply" | "error" | "select";
 
 let sharedCtx: AudioContext | null = null;
 
@@ -57,20 +57,23 @@ export function playCue(kind: CueKind): void {
     const ctx = getAudioContext();
     if (!ctx) return;
     if (kind === "mic_open") {
-      playTone(ctx, 523.25, 0, 0.09, 0.07);
-      playTone(ctx, 659.25, 0.08, 0.12, 0.08);
+      playTone(ctx, 523.25, 0, 0.10, 0.18);
+      playTone(ctx, 698.46, 0.09, 0.14, 0.20);
+    } else if (kind === "mic_close") {
+      playTone(ctx, 659.25, 0, 0.09, 0.16);
+      playTone(ctx, 493.88, 0.08, 0.13, 0.16);
     } else if (kind === "success") {
-      playTone(ctx, 587.33, 0, 0.08, 0.07);
-      playTone(ctx, 880, 0.07, 0.14, 0.07);
+      playTone(ctx, 587.33, 0, 0.09, 0.15);
+      playTone(ctx, 880, 0.08, 0.14, 0.16);
     } else if (kind === "select") {
-      playTone(ctx, 622.25, 0, 0.07, 0.06);
+      playTone(ctx, 622.25, 0, 0.06, 0.10);
     } else if (kind === "reply") {
-      playTone(ctx, 440, 0, 0.09, 0.06);
-      playTone(ctx, 554.37, 0.09, 0.11, 0.07);
-      playTone(ctx, 659.25, 0.19, 0.15, 0.06);
+      playTone(ctx, 440, 0, 0.09, 0.14);
+      playTone(ctx, 554.37, 0.09, 0.11, 0.15);
+      playTone(ctx, 659.25, 0.19, 0.15, 0.14);
     } else if (kind === "error") {
-      playTone(ctx, 293.66, 0, 0.11, 0.07, "triangle");
-      playTone(ctx, 246.94, 0.12, 0.15, 0.07, "triangle");
+      playTone(ctx, 293.66, 0, 0.12, 0.16, "triangle");
+      playTone(ctx, 246.94, 0.12, 0.16, 0.16, "triangle");
     }
   } catch {
     /* ignore audio context errors */

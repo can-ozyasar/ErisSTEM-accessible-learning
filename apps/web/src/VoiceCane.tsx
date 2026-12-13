@@ -130,8 +130,8 @@ function recognitionConstructor(): RecognitionCtor | null {
 
 const GLOBAL_ACCESSIBILITY_KINDS: VoiceKind[] = ["text_larger", "text_smaller", "toggle_dark", "toggle_contrast"];
 
-export function guideSpeak(text: string) {
-  window.dispatchEvent(new CustomEvent(GUIDE_SPEAK_EVENT, { detail: { text } }));
+export function guideSpeak(text: string, listenAfter = false) {
+  window.dispatchEvent(new CustomEvent(GUIDE_SPEAK_EVENT, { detail: { text, listenAfter } }));
 }
 
 export function guideStop() {
@@ -157,6 +157,7 @@ export function VoiceCaneProvider({
   const [status, setStatus] = useState("Sesli rehber hazır.");
   const lastSpokenRef = useRef("ErişSTEM'e hoş geldin. Sesli rehber hazır.");
   const lastScreenIdRef = useRef("");
+  const arrivalTimerRef = useRef<number | null>(null);
   const configRef = useRef<VoiceCaneScreenConfig | null>(null);
   const globalNavRef = useRef(onNavigateGlobal);
   const recognition = useRef<RecognitionInstance | null>(null);
@@ -181,6 +182,7 @@ export function VoiceCaneProvider({
       live.current = false;
       pending.current = null;
       if (browserWakeRestartTimer.current !== null) window.clearTimeout(browserWakeRestartTimer.current);
+      if (arrivalTimerRef.current !== null) window.clearTimeout(arrivalTimerRef.current);
       recognition.current?.abort(); recognition.current = null;
       browserWakeRecognition.current?.abort(); browserWakeRecognition.current = null;
     };
@@ -202,9 +204,20 @@ export function VoiceCaneProvider({
     setConfig(next);
     if (next.screenId !== lastScreenIdRef.current) {
       lastScreenIdRef.current = next.screenId;
+      if (arrivalTimerRef.current !== null) {
+        window.clearTimeout(arrivalTimerRef.current);
+        arrivalTimerRef.current = null;
+      }
       if (next.arrivalMessage) {
-        lastSpokenRef.current = next.arrivalMessage;
-        window.dispatchEvent(new CustomEvent(EXPLORE_ANNOUNCE_EVENT, { detail: { text: next.arrivalMessage } }));
+        const msg = next.arrivalMessage;
+        lastSpokenRef.current = msg;
+        setStatus(msg);
+        // Delay slightly so ExploreSpeech finishes its routeKey transition before speaking,
+        // then automatically open the microphone so the learner can answer right away.
+        arrivalTimerRef.current = window.setTimeout(() => {
+          arrivalTimerRef.current = null;
+          if (live.current) guideSpeak(msg, true);
+        }, 220);
       }
     }
   }, []);
@@ -348,17 +361,6 @@ export function VoiceCaneProvider({
       playCue("success");
       setStatus(`Anlaşıldı: ${transcript}.`);
       active.onCommand(command);
-      if (command.kind === "back") {
-        speakGuide("Ana menüye döndün. Deneme, soru bankası veya tarih kitabı açabilirsin.");
-      } else if (command.kind === "open_exam") {
-        speakGuide("Tarih deneme ekranı açıldı. Başlat diyerek sınava başlayabilir veya ana menüye dön diyebilirsin.");
-      } else if (command.kind === "open_bank") {
-        speakGuide("Tarih soru bankası açıldı. Soruyu oku veya koçla çözelim diyebilirsin.");
-      } else if (command.kind === "open_history") {
-        speakGuide("Tarih kitabı açıldı. Bölümü oku veya sonraki sayfa diyebilirsin.");
-      } else if (command.kind === "open_writing") {
-        speakGuide("Not alma alanı açıldı. Yazmaya başla veya ana menüye dön diyebilirsin.");
-      }
       return true;
     }
 
@@ -368,31 +370,26 @@ export function VoiceCaneProvider({
       if (command.kind === "open_exam" || command.kind === "start_study") {
         playCue("success");
         nav("exam");
-        speakGuide("Tarih deneme ekranı açıldı. Başlat diyerek sınava başlayabilir veya ana menüye dön diyebilirsin.");
         return true;
       }
       if (command.kind === "open_bank") {
         playCue("success");
         nav("question-bank");
-        speakGuide("Tarih soru bankası açıldı. Soruyu oku veya koçla çözelim diyebilirsin.");
         return true;
       }
       if (command.kind === "open_history") {
         playCue("success");
         nav("history");
-        speakGuide("Tarih kitabı açıldı. Bölümü oku veya sonraki sayfa diyebilirsin.");
         return true;
       }
       if (command.kind === "open_writing") {
         playCue("success");
         nav("writing");
-        speakGuide("Not alma alanı açıldı. Yazmaya başla veya ana menüye dön diyebilirsin.");
         return true;
       }
       if (command.kind === "back" || command.kind === "enter_student") {
         playCue("success");
         nav("library");
-        speakGuide("Ana menüye döndün. Deneme, soru bankası veya tarih kitabı açabilirsin.");
         return true;
       }
       if (command.kind === "open_coach" || command.kind === "ask_hint") {
@@ -510,10 +507,11 @@ export function VoiceCaneProvider({
         setStatus(`Dinleniyor: "${event.text}"`);
       } else if (event.type === "command" && event.text) {
         setListening(false);
+        playCue("mic_close");
         route(event.text);
       } else if (event.type === "command_timeout") {
         setListening(false);
-        playCue("error");
+        playCue("mic_close");
         setStatus("Komut duyulmadı; tekrar 'Eriş' diyebilirsin.");
       } else if (event.type === "error" && event.message) {
         playCue("error");
@@ -643,6 +641,7 @@ export function VoiceCaneProvider({
         stopBrowserWake();
       } else if (wakeEnabledRef.current && assistantEnabledRef.current && !listeningRef.current) {
         if (browserWakeRestartTimer.current !== null) window.clearTimeout(browserWakeRestartTimer.current);
+      if (arrivalTimerRef.current !== null) window.clearTimeout(arrivalTimerRef.current);
         browserWakeRestartTimer.current = window.setTimeout(() => browserWakeRef.current(), 450);
       }
     };

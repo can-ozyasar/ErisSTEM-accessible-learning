@@ -65,6 +65,12 @@ type DesktopSpeechBridge = {
   stopWake: () => Promise<{ ok: boolean }>;
   listenOnce: () => Promise<{ ok: boolean; error?: string }>;
   setMuted: (muted: boolean) => Promise<{ ok: boolean }>;
+  resolveIntent?: (payload: {
+    transcript: string;
+    screen_id: string;
+    screen_summary: string;
+    available_kinds: string[];
+  }) => Promise<{ matched?: boolean; intent?: VoiceIntent | null; spoken_reply?: string | null; provider?: string }>;
   onEvent: (callback: (payload: DesktopSpeechEvent) => void) => () => void;
 };
 
@@ -249,20 +255,19 @@ export function VoiceCaneProvider({
     }
   }, [speakGuide]);
 
-  const route = useCallback((transcript: string) => {
+  const executeIntent = useCallback((command: VoiceIntent, transcript: string): boolean => {
     const active = configRef.current;
-    const command = parseNaturalVoiceCommand(transcript);
 
-    if (command?.kind === "enable_wake") {
+    if (command.kind === "enable_wake") {
       void applyWakeEnabled(true, true);
-      return;
+      return true;
     }
-    if (command?.kind === "disable_wake") {
+    if (command.kind === "disable_wake") {
       void applyWakeEnabled(false, true);
-      return;
+      return true;
     }
 
-    if (command?.kind === "disable_assistant") {
+    if (command.kind === "disable_assistant") {
       saveAssistantEnabled(false);
       setAssistantEnabled(false);
       setDrawerOpen(false);
@@ -271,17 +276,17 @@ export function VoiceCaneProvider({
       void applyWakeEnabled(false, false);
       playCue("success");
       speakGuide("Sesli ilerleme asistanı kapatıldı. Yeniden açmak için Alt artı Y tuşlarına basabilirsin.");
-      return;
+      return true;
     }
-    if (command?.kind === "enable_assistant") {
+    if (command.kind === "enable_assistant") {
       saveAssistantEnabled(true);
       setAssistantEnabled(true);
       playCue("success");
       speakGuide("Sesli ilerleme asistanı açık.");
-      return;
+      return true;
     }
 
-    if (command?.kind === "small_talk") {
+    if (command.kind === "small_talk") {
       playCue("success");
       const where = active?.whereAmI() ?? "ErişSTEM öğrenci uygulamasındasın.";
       if (command.topic === "greeting") {
@@ -293,16 +298,16 @@ export function VoiceCaneProvider({
       } else {
         speakGuide("Ben Eriş, ErişSTEM sesli çalışma arkadaşınım. Ekranı aramadan sorularını okur, şıkları seçtirir ve tarih koçunu açarım.");
       }
-      return;
+      return true;
     }
 
-    if (command?.kind === "where_am_i") {
+    if (command.kind === "where_am_i") {
       playCue("success");
       const summary = active?.whereAmI() ?? "ErişSTEM öğrenci uygulamasındasın.";
       speakGuide(summary);
-      return;
+      return true;
     }
-    if (command?.kind === "read_screen") {
+    if (command.kind === "read_screen") {
       playCue("success");
       if (active?.available.includes("read_selected")) {
         active.onCommand({ kind: "read_selected" });
@@ -312,67 +317,171 @@ export function VoiceCaneProvider({
         const actions = active?.whatCanIDo() ?? "";
         speakGuide(`${location} ${actions}`);
       }
-      return;
+      return true;
     }
-    if (command?.kind === "repeat_last") {
+    if (command.kind === "repeat_last") {
       playCue("success");
       speakGuide(lastSpokenRef.current);
-      return;
+      return true;
     }
-    if (command?.kind === "help") {
+    if (command.kind === "help") {
       playCue("success");
       const helpText = active?.whatCanIDo() ?? "Denemeyi aç, tarih kitabı, koçla çözelim veya neredeyim diyebilirsin.";
       speakGuide(`Burada şunları yapabilirsin: ${helpText}`);
-      return;
+      return true;
     }
-    if (command && GLOBAL_ACCESSIBILITY_KINDS.includes(command.kind)) {
+    if (GLOBAL_ACCESSIBILITY_KINDS.includes(command.kind)) {
       playCue("success");
       window.dispatchEvent(new CustomEvent(ACCESSIBILITY_COMMAND_EVENT, { detail: { kind: command.kind } }));
       speakGuide(`Ayar güncellendi: ${transcript}.`);
-      return;
+      return true;
     }
 
-    if (command?.kind === "stop_audio") {
+    if (command.kind === "stop_audio") {
       guideStop();
       if (active?.available.includes("stop_audio")) active.onCommand(command);
       setStatus("Ses durduruldu.");
-      return;
+      return true;
     }
 
-    if (command && active?.available.includes(command.kind)) {
+    if (active?.available.includes(command.kind)) {
       playCue("success");
       setStatus(`Anlaşıldı: ${transcript}.`);
       active.onCommand(command);
-      return;
+      if (command.kind === "back") {
+        speakGuide("Ana menüye döndün. Deneme, soru bankası veya tarih kitabı açabilirsin.");
+      } else if (command.kind === "open_exam") {
+        speakGuide("Tarih deneme ekranı açıldı. Başlat diyerek sınava başlayabilir veya ana menüye dön diyebilirsin.");
+      } else if (command.kind === "open_bank") {
+        speakGuide("Tarih soru bankası açıldı. Soruyu oku veya koçla çözelim diyebilirsin.");
+      } else if (command.kind === "open_history") {
+        speakGuide("Tarih kitabı açıldı. Bölümü oku veya sonraki sayfa diyebilirsin.");
+      } else if (command.kind === "open_writing") {
+        speakGuide("Not alma alanı açıldı. Yazmaya başla veya ana menüye dön diyebilirsin.");
+      }
+      return true;
     }
 
     // Global jump shortcuts from anywhere (even from the very first Entry screen!)
     const nav = active?.hasGlobalNavigate ? active.onGlobalNavigate : globalNavRef.current;
-    if (command && nav) {
-      if (command.kind === "open_exam" || command.kind === "start_study") { playCue("success"); nav("exam"); return; }
-      if (command.kind === "open_bank") { playCue("success"); nav("question-bank"); return; }
-      if (command.kind === "open_history") { playCue("success"); nav("history"); return; }
-      if (command.kind === "open_writing") { playCue("success"); nav("writing"); return; }
-      if (command.kind === "back" || command.kind === "enter_student") { playCue("success"); nav("library"); return; }
+    if (nav) {
+      if (command.kind === "open_exam" || command.kind === "start_study") {
+        playCue("success");
+        nav("exam");
+        speakGuide("Tarih deneme ekranı açıldı. Başlat diyerek sınava başlayabilir veya ana menüye dön diyebilirsin.");
+        return true;
+      }
+      if (command.kind === "open_bank") {
+        playCue("success");
+        nav("question-bank");
+        speakGuide("Tarih soru bankası açıldı. Soruyu oku veya koçla çözelim diyebilirsin.");
+        return true;
+      }
+      if (command.kind === "open_history") {
+        playCue("success");
+        nav("history");
+        speakGuide("Tarih kitabı açıldı. Bölümü oku veya sonraki sayfa diyebilirsin.");
+        return true;
+      }
+      if (command.kind === "open_writing") {
+        playCue("success");
+        nav("writing");
+        speakGuide("Not alma alanı açıldı. Yazmaya başla veya ana menüye dön diyebilirsin.");
+        return true;
+      }
+      if (command.kind === "back" || command.kind === "enter_student") {
+        playCue("success");
+        nav("library");
+        speakGuide("Ana menüye döndün. Deneme, soru bankası veya tarih kitabı açabilirsin.");
+        return true;
+      }
       if (command.kind === "open_coach" || command.kind === "ask_hint") {
         playCue("select");
-        speakGuide("Tarih koçuyla adım adım soru çözmek için Soru Bankası'na geçebilirsin; bunun için soru bankasını aç demen yeterli.");
-        return;
+        speakGuide("Tarih koçuyla adım adım soru çözmek için soru bankasını aç diyebilirsin.");
+        return true;
       }
     }
+    return false;
+  }, [applyWakeEnabled, speakGuide]);
 
-    // Free-form spoken question directly to the Coach or contextual screen helper
-    if (active?.supportsFreeText && active.onFreeText && transcript.trim().split(/\s+/).length >= 2) {
-      playCue("success");
-      active.onFreeText(transcript.trim());
+  const route = useCallback((transcript: string) => {
+    const clean = transcript.trim();
+    if (!clean) return;
+    setStatus(`Duyulan: "${clean}"`);
+
+    // Tier 1 (0 ms): Fast local natural Turkish intent rules
+    const command = parseNaturalVoiceCommand(clean);
+    if (command && executeIntent(command, clean)) {
       return;
     }
 
-    playCue("select");
-    const fallbackHint = active?.examples[0] ?? "neredeyim";
-    const secondHint = active?.examples[1] ?? "ne diyebilirim";
-    speakGuide(`Seni tam anlayamadım ama yanındayım. "${fallbackHint}" veya "${secondHint}" diyebilirsin.`);
-  }, [applyWakeEnabled, speakGuide]);
+    // Free-form spoken question directly to the Coach or contextual screen helper
+    const active = configRef.current;
+    if (active?.supportsFreeText && active.onFreeText && clean.split(/\s+/).length >= 2) {
+      playCue("success");
+      active.onFreeText(clean);
+      return;
+    }
+
+    // Tier 2 (LLM Fallback): Try local Ollama (via Electron IPC, ~750 ms) FIRST, then backend API.
+    setStatus(`Anlamlandırılıyor: "${clean}"`);
+    const intentPayload = {
+      transcript: clean,
+      screen_id: active?.screenId ?? "unknown",
+      screen_summary: active?.whereAmI() ?? "",
+      available_kinds: active?.available ?? [],
+    };
+    const bridge = desktopSpeechBridge();
+    const resolveAsync = async (): Promise<{ matched?: boolean; intent?: VoiceIntent | null; spoken_reply?: string | null } | null> => {
+      if (bridge?.resolveIntent) {
+        try {
+          const localRes = await bridge.resolveIntent(intentPayload);
+          if (localRes?.matched && localRes.intent) return localRes;
+          if (localRes?.spoken_reply) return localRes;
+        } catch { /* fall through to backend API */ }
+      }
+      const controller = new AbortController();
+      const timer = window.setTimeout(() => controller.abort(), 10_000);
+      try {
+        const response = await fetch("/api/v1/student/voice/intent", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Role": "student" },
+          signal: controller.signal,
+          body: JSON.stringify({ ...intentPayload, use_deepseek: false }),
+        });
+        if (!response.ok) return null;
+        return await response.json() as { matched?: boolean; intent?: VoiceIntent | null; spoken_reply?: string | null };
+      } finally {
+        window.clearTimeout(timer);
+      }
+    };
+
+    void resolveAsync()
+      .then(result => {
+        if (!live.current) return;
+        if (result?.matched && result.intent && executeIntent(result.intent, clean)) {
+          return;
+        }
+        if (result?.spoken_reply) {
+          playCue("select");
+          speakGuide(result.spoken_reply);
+          return;
+        }
+        playCue("select");
+        const cur = configRef.current;
+        const fallbackHint = cur?.examples[0] ?? "neredeyim";
+        const secondHint = cur?.examples[1] ?? "ne diyebilirim";
+        speakGuide(`"${clean}" dedin ama eşleşmedi. "${fallbackHint}" veya "${secondHint}" diyebilirsin.`);
+      })
+      .catch(() => {
+        if (!live.current) return;
+        playCue("select");
+        const cur = configRef.current;
+        const fallbackHint = cur?.examples[0] ?? "neredeyim";
+        const secondHint = cur?.examples[1] ?? "ne diyebilirim";
+        speakGuide(`"${clean}" dedin ama eşleşmedi. "${fallbackHint}" veya "${secondHint}" diyebilirsin.`);
+      });
+  }, [executeIntent, speakGuide]);
 
   // Connect to Desktop Offline Vosk Wake-Word Engine when running inside Electron
   useEffect(() => {

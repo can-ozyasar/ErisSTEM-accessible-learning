@@ -19,7 +19,7 @@ function EmptyQuestionBankNotice({ onBack }: { onBack: () => void }) {
   useVoiceCaneScreen({
     screenId: "question-bank-empty",
     arrivalMessage: "Soru bankası henüz hazırlanıyor. Denemeyi aç veya ana menüye dön diyebilirsin.",
-    whereAmI: () => "Tarih soru bankasındasın ama henüz onaylı soru yok. AYT Tarih denemesi veya tarih kitabı açık.",
+    whereAmI: () => "Soru bankasındasın. Henüz onaylı soru yok; denemeyi aç veya ana menüye dön diyebilirsin.",
     whatCanIDo: () => "Denemeyi aç, tarih kitabını aç veya ana menüye dön diyebilirsin.",
     examples: ["denemeyi aç", "ana menüye dön", "neredeyim"],
     available: ["back"],

@@ -722,23 +722,29 @@ export function ExamPractice({ api, onBack }: { api: string; onBack: () => void 
   useVoiceCaneScreen({
     screenId: !exam ? "exam-setup" : exam.state === "finished" ? "exam-finished" : `exam-q-${index + 1}`,
     arrivalMessage: !exam
-      ? "AYT Tarih denemesi. Başlamak için başlat ya da deneme adı söyleyebilirsin."
+      ? "Tarih deneme ekranı. Başlamak için başlat veya ana menüye dön diyebilirsin."
       : exam.state === "finished"
         ? `Deneme tamamlandı! ${correctCount} doğru, ${wrongCount} yanlış, ${blankCount} boşun var. Sonuçları oku veya koçla çözelim diyebilirsin.`
         : index === 0
-          ? "Soru 1. Dinlemek için soruyu oku, şıklar için şıkları oku diyebilirsin."
+          ? "Birinci soru. Dinlemek için soruyu oku, şıklar için şıkları oku diyebilirsin."
           : `Soru ${index + 1}.`,
     whereAmI: () => {
       if (!exam) {
         if (availability?.catalog_enabled && selectedPack) {
-          return `AYT Tarih denemesi başlangıç ekranındasın. Seçili paket: ${selectedPack.title}, ${selectedPack.question_count} soru hazır. Başlamak için başlat veya örneğin beşinci deneme diyebilirsin.`;
+          const cleanTitle = selectedPack.title
+            .replace(/\bAYT\b/gi, "")
+            .replace(/\bMEB\b/gi, "")
+            .replace(/[—–\-]+/g, " ")
+            .replace(/\s+/g, " ")
+            .trim();
+          return `Tarih deneme ekranındasın. Şu an ${cleanTitle} seçili. Başlat diyerek sınava başlayabilir veya ana menüye dön diyebilirsin.`;
         }
-        return `AYT Tarih denemesi başlangıç ekranındasın. ${availability?.session_question_count ?? 81} soru hazır. Başlamak için başlat diyebilirsin.`;
+        return "Tarih deneme ekranındasın. Başlat diyerek sınava başlayabilir veya ana menüye dön diyebilirsin.";
       }
       if (exam.state === "finished") {
-        return `Deneme sonuçlarındasın. ${correctCount} doğru, ${wrongCount} yanlış, ${blankCount} boş var. Şu an ${reviewIndex + 1}. sorudasın.`;
+        return `Deneme sonuçlarındasın. ${correctCount} doğru, ${wrongCount} yanlış, ${blankCount} boş var.`;
       }
-      return `${exam.questions.length} soruluk denemenin ${index + 1}. sorusundasın. Kalan süre ${Math.floor(remaining / 60)} dakika ${remaining % 60} saniye. ${selectedChoiceLetter ? `Şu an ${selectedChoiceLetter} şıkkı seçili.` : "Henüz şık seçmedin."}`;
+      return `Tarih denemesinde ${index + 1}. sorudasın. ${selectedChoiceLetter ? `Şu an ${selectedChoiceLetter} şıkkı seçili.` : "Henüz şık seçmedin."}`;
     },
     whatCanIDo: () => {
       if (!exam) return "Başlat, sekizinci deneme, çıkmış sorular, soru bankasını aç veya ana menüye dön diyebilirsin.";

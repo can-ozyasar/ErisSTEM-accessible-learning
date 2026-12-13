@@ -31,7 +31,7 @@ export function StudentLibrary({ onNavigate }: { onNavigate: (view: "history" | 
   useVoiceCaneScreen({
     screenId: "student-hub",
     arrivalMessage: "Ana menüdesin. AYT Tarih denemesi, soru bankası, tarih kitabı veya not al diyebilirsin.",
-    whereAmI: () => "Öğrenci ana menüsündesin. Dört alan var: AYT Tarih denemesi, tarih soru bankası, tarih kitabı ve Braille ile yaz.",
+    whereAmI: () => "Ana menüdesin. Deneme, soru bankası, tarih kitabı veya not alma açabilirsin.",
     whatCanIDo: () => "Denemeyi aç, soru bankasını aç, tarih kitabını aç veya Braille ile yaz diyebilirsin.",
     examples: ["denemeyi aç", "soru bankasını aç", "tarih kitabını aç", "neredeyim"],
     available: ["open_exam", "open_bank", "open_history", "open_writing"],

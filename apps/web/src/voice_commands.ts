@@ -162,13 +162,14 @@ export function parseNaturalVoiceCommand(transcript: string): VoiceIntent | null
   if (/ekran[ıi] oku|ekranda ne var|sayfay[ıi] oku|her şeyi oku/.test(text)) return { kind: "read_screen" };
   if (/^(?:öğrenci|öğrenci alanı|öğrenci olarak devam et|öğrenci alanını aç|devam et|giriş yap)$/.test(text)) return { kind: "enter_student" };
 
-  // Global navigation
-  if (/^(?:çık|çıkış|ana menü|ana menüye dön|menüye dön|başa dön)$/.test(text)) return { kind: "back" };
-  if (/kitab[ıi]?(?:n[ıi])? aç|kitaba git|tarih kitab[ıi]?/.test(text)) return { kind: "open_history" };
-  if (/soru bankas[ıi]?|bankaya git|soru çözmek istiyorum|soru bankasında çöz/.test(text)) return { kind: "open_bank" };
-  if (/deneme(?:yi|ye)? (?:aç|geç|git)|deneme çöz|ayt tarih denemesi/.test(text)) return { kind: "open_exam" };
-  if (/provay[ıi] başlat|denemey[ie] başlat|sınav[ıi] başlat|başlat|başla/.test(text)) return { kind: "start_exam" };
-  if (/not al|not tut|yazma|braille/.test(text)) return { kind: "open_writing" };
+  // Global navigation (flexible Turkish stem/keyword matching so minor STT suffix slips never fail)
+  if (/ana\s*menü|menüye\s*(?:dön|git|geç|çık)|ana\s*(?:ekran|sayfa)|kütüphane(?:ye)?\s*(?:dön|git|geç)|başa\s*dön|^(?:çık|çıkış|geri\s*dön)$/.test(text)) return { kind: "back" };
+  if (/(?:tarih\s+kitab|ders\s+kitab|konu\s+(?:anlatım|çalış|oku|tekrar))|\bkitab/.test(text) && /(?:aç|git|geç|bak|oku|istiyorum|lazım|çalış|tarih|ders|konu)/.test(text)) return { kind: "open_history" };
+  if (/soru\s*banka|banka(?:ya|yı)\s*(?:git|aç|geç)|soru\s+(?:çözmek|çözelim|çözmem|bakalım|pratiği|çalış)|test\s+çöz/.test(text)) return { kind: "open_bank" };
+  if (/(?:deneme|döneme|sınav\s+pratiği)/.test(text) && !/(?:bitir|sıfırla|yeni|başka|yeniden|başlat|başla)/.test(text) && /(?:aç|geç|git|çöz|yap|bak|isterim|istiyorum|lazım|gerek|pratiği|tarih)/.test(text)) return { kind: "open_exam" };
+  if (/kendimi\s+(?:dene|test\s+et)|ayt\s+tarih\s+deneme/.test(text)) return { kind: "open_exam" };
+  if (/provay[ıi] başlat|denemey?[ie]?\s*(?:başlat|başla)|sınav[ıi]?\s*(?:başlat|başla)|^(?:başlat|başla)$/.test(text)) return { kind: "start_exam" };
+  if (/not (?:al|tut|yaz|defter)|yazma (?:alan|ekran|mod)|braille/.test(text)) return { kind: "open_writing" };
   if (/yeni deneme|başka deneme|denemeyi (?:sıfırla|yeniden başlat)|tekrar dene/.test(text)) return { kind: "restart_exam" };
 
   // Deneme/test catalog selection by voice: "8. deneme", "çıkmış sorular", "2022 ayt", "tarama testi 3", "dört dörtlük"
@@ -191,9 +192,9 @@ export function parseNaturalVoiceCommand(transcript: string): VoiceIntent | null
   if (/yanlış(?:lara|larıma| soruya|a)? (?:bak|geç|git)|sonraki yanlış|boşlara bak/.test(text)) return { kind: "next_wrong" };
 
   // Reading & stopping
-  if (/^(?:sus|sessiz|sesi kes|sustur|okumayı kes|dur lütfen)$/.test(text)) return { kind: "stop_audio" };
-  if (/soruyu (?:tekrar |baştan |yeniden )?(?:oku|dinle|seslendir|okur musun)|tekrar oku|baştan oku|metni dinle|soruyu okur musun/.test(text)) return { kind: "read_selected" };
-  if (/(?:tüm |bütün )?şıkları (?:oku|dinle|seslendir|okur musun|söyle)|seçenekleri (?:oku|dinle|seslendir)|şıklar neler/.test(text)) return { kind: "show_choices" };
+  if (/^(?:sus|sessiz|sesi kes|sustur|okumayı kes|dur lütfen|yeter|tamam dur|kapat sesi)$/.test(text)) return { kind: "stop_audio" };
+  if (/(?:soruyu|metni|bunu|yazıyı)\s*(?:tekrar |baştan |yeniden |bana )?(?:oku|dinle|seslendir|okur musun)|tekrar oku|baştan oku|sesli oku/.test(text)) return { kind: "read_selected" };
+  if (/(?:tüm |bütün )?(?:şıkları|seçenekleri)\s*(?:oku|dinle|seslendir|okur musun|söyle|göster|aç|say)|(?:şıklar|seçenekler) (?:neler|ne)/.test(text)) return { kind: "show_choices" };
 
   // Natural choice reading & selection: "a şıkkını oku", "b şıkkını seç", "cevabım c", "d olsun"
   const readChoiceNat = text.match(/^(?:([a-e]) (?:şıkkı|seçeneği)(?:nı|ni|nu|nü)?(?: oku| dinle| seslendir)?|(?:şık|seçenek) ([a-e])(?: yı| yi| yu| yü)? dinle)$/);
@@ -208,8 +209,8 @@ export function parseNaturalVoiceCommand(transcript: string): VoiceIntent | null
   }
 
   // Question / page stepping
-  if (/diğer soru|sıradaki soru|sonraki soruya|ileri git|sonraki soruyu aç|sonraki soruya geçelim/.test(text)) return { kind: "next_question" };
-  if (/bir önceki soru|önceki soruya|geri git|önceki soruyu aç/.test(text)) return { kind: "previous_question" };
+  if (/(?:diğer|sıradaki|bir sonraki|sonraki) soru|ileri (?:git|geç)|geç bunu|sonrakine geç/.test(text)) return { kind: "next_question" };
+  if (/(?:bir )?önceki soru|geri (?:git|dön)|öncekine (?:dön|geç)/.test(text)) return { kind: "previous_question" };
   if (/kaç dakika|süreyi söyle|ne kadar süre|süre kaç/.test(text)) return { kind: "read_time" };
   if (/^(?:evet|tamam|onaylıyorum|kaydet|eminim)$/.test(text)) return { kind: "confirm" };
   if (/cevabı sil|yanıtı sil|seçimi kaldır/.test(text)) return { kind: "clear_answer" };
@@ -222,7 +223,7 @@ export function parseNaturalVoiceCommand(transcript: string): VoiceIntent | null
   }
 
   // Coach & hints
-  if (/koç(?:la| la| ile| ve|a|u)?\s*(?:çöz|sor|konuş|bağlan|aç|çağır|gidelim)|birlikte çöz|beraber çöz|takıldım|zorlandım|çözemiyorum|anlamadım|soruyu anlamadım|yardımcı ol|bunu açıkla|nasıl çöz/.test(text)) {
+  if (/koç(?:la| la| ile| ve|a|u)?\s*(?:çöz|sor|konuş|bağlan|aç|çağır|gidelim|bakalım)|birlikte (?:çöz|bak)|beraber (?:çöz|bak)|takıldım|zorlandım|çözemiyorum|anlamadım|soruyu anlamadım|yardımcı ol|bunu açıkla|nasıl çöz|anlatır mısın/.test(text)) {
     return { kind: "open_coach" };
   }
   if (/ipucu/.test(text)) return { kind: "ask_hint" };

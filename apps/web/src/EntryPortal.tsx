@@ -43,7 +43,15 @@ function EntryPortalContent() {
 export function EntryPortal() {
   // The public entry point is deliberately student-only. Teacher workflows keep
   // their direct ?mode=teacher route and are not exposed in a learner's menu.
-  return <VoiceCaneProvider><EntryPortalContent /></VoiceCaneProvider>;
+  return (
+    <VoiceCaneProvider
+      onNavigateGlobal={target => {
+        window.location.assign(target === "library" ? "?mode=student" : `?mode=student&view=${target}`);
+      }}
+    >
+      <EntryPortalContent />
+    </VoiceCaneProvider>
+  );
 }
 
 export function TeacherHome() {

@@ -1,0 +1,92 @@
+{
+  "hardware": "Google Colab NVIDIA L4 (24GB VRAM) + CPU ONNX INT8 benchmark",
+  "dataset": {
+    "train": 4165,
+    "val": 534,
+    "test_heldout": 519,
+    "test_hard_freeform": 23
+  },
+  "num_labels": 60,
+  "baselines": {
+    "intent_engine_ts_tier1": {
+      "heldout_acc": 0.991,
+      "false_actions": 0,
+      "cpu_p95_ms": 3.9
+    },
+    "ollama_qwen2_5_1_5b_base": {
+      "hard_freeform_acc": 0.261,
+      "false_actions": 1,
+      "cpu_p50_ms": 1624.0
+    }
+  },
+  "berturk_110m": {
+    "model_name": "dbmdz/bert-base-turkish-cased",
+    "train_seconds": 89.6,
+    "best_val_macro_f1": 0.9981,
+    "tuned_threshold": 0.35,
+    "fp32_heldout": {
+      "threshold": 0.35,
+      "accuracy": 0.9788,
+      "positive_accuracy": 0.9854,
+      "macro_f1": 0.9379,
+      "abstain_ok": "37/41",
+      "false_actions": 4
+    },
+    "fp32_hard_freeform": {
+      "threshold": 0.35,
+      "accuracy": 0.7391,
+      "positive_accuracy": 0.75,
+      "macro_f1": 0.6869,
+      "abstain_ok": "2/3",
+      "false_actions": 1
+    },
+    "onnx_int8_size_mb": 106.3,
+    "onnx_int8_cpu_ms": {
+      "p50": 7.53,
+      "p95": 8.55
+    },
+    "onnx_int8_heldout": {
+      "threshold": 0.35,
+      "accuracy": 0.9769,
+      "positive_accuracy": 0.9854,
+      "macro_f1": 0.9336,
+      "abstain_ok": "36/41",
+      "false_actions": 5
+    },
+    "onnx_int8_hard_freeform": {
+      "threshold": 0.35,
+      "accuracy": 0.7391,
+      "positive_accuracy": 0.75,
+      "macro_f1": 0.7175,
+      "abstain_ok": "2/3",
+      "false_actions": 1
+    }
+  },
+  "bilge_embedding_1b": {
+    "model_name": "BILGEM-AI/Bilge-embedding-1B",
+    "train_seconds": 282.7,
+    "best_val_macro_f1": 0.9951,
+    "tuned_threshold": 0.35,
+    "fp16_heldout": {
+      "threshold": 0.35,
+      "accuracy": 0.9672,
+      "positive_accuracy": 0.9665,
+      "macro_f1": 0.9588,
+      "abstain_ok": "40/41",
+      "false_actions": 1
+    },
+    "fp16_hard_freeform": {
+      "threshold": 0.35,
+      "accuracy": 0.6957,
+      "positive_accuracy": 0.65,
+      "macro_f1": 0.641,
+      "abstain_ok": "3/3",
+      "false_actions": 0
+    },
+    "est_int8_size_mb": 1212.7,
+    "cpu_fp32_ms": {
+      "p50": 345.95,
+      "p95": 514.52
+    }
+  }
+}

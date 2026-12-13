@@ -255,7 +255,89 @@ function postLocalOllama(bodyObj, timeoutMs = 5_000, pathname = "/v1/chat/comple
 
 const intentLlm = require("./intent_llm.cjs");
 
-// Schema-constrained local LLM tier: only kinds allowed on the current screen can come back; the renderer re-validates.
+let intentProc = null;
+let intentReady = false;
+let intentSeq = 0;
+const intentPending = new Map();
+
+function startOnnxIntentWorker() {
+  if (intentProc) return true;
+  const pythonBin = path.join(__dirname, ".venv", "bin", "python");
+  const scriptPath = path.join(__dirname, "speech", "intent_onnx.py");
+  const modelPath = path.join(__dirname, "models", "intent-router", "model_int8.onnx");
+  if (!fs.existsSync(pythonBin) || !fs.existsSync(scriptPath) || !fs.existsSync(modelPath)) {
+    return false;
+  }
+  intentProc = spawn(pythonBin, ["-u", scriptPath], {
+    stdio: ["pipe", "pipe", "ignore"],
+    env: { ...process.env, PYTHONUNBUFFERED: "1" },
+  });
+  let buf = "";
+  intentProc.stdout.setEncoding("utf8");
+  intentProc.stdout.on("data", chunk => {
+    buf += chunk;
+    let idx;
+    while ((idx = buf.indexOf("\n")) >= 0) {
+      const line = buf.slice(0, idx).trim();
+      buf = buf.slice(idx + 1);
+      if (!line) continue;
+      try {
+        const msg = JSON.parse(line);
+        if (msg.type === "ready") {
+          intentReady = true;
+          continue;
+        }
+        if (msg.id && intentPending.has(msg.id)) {
+          const resolver = intentPending.get(msg.id);
+          intentPending.delete(msg.id);
+          resolver(msg);
+        }
+      } catch { /* ignore malformed stdout line */ }
+    }
+  });
+  intentProc.on("exit", () => {
+    intentProc = null;
+    intentReady = false;
+    for (const resolver of intentPending.values()) resolver(null);
+    intentPending.clear();
+  });
+  return true;
+}
+
+function stopOnnxIntentWorker() {
+  if (!intentProc) return;
+  try { intentProc.kill(); } catch { /* already stopped */ }
+  intentProc = null;
+  intentReady = false;
+}
+
+function resolveOnnxIntent(payload, timeoutMs = 1_200) {
+  if (!startOnnxIntentWorker() || !intentProc || !intentProc.stdin || !intentProc.stdin.writable) {
+    return Promise.resolve(null);
+  }
+  return new Promise(resolve => {
+    const id = ++intentSeq;
+    const timer = setTimeout(() => {
+      if (intentPending.has(id)) {
+        intentPending.delete(id);
+        resolve(null);
+      }
+    }, timeoutMs);
+    intentPending.set(id, result => {
+      clearTimeout(timer);
+      resolve(result);
+    });
+    try {
+      intentProc.stdin.write(JSON.stringify({ id, ...payload }) + "\n");
+    } catch {
+      clearTimeout(timer);
+      intentPending.delete(id);
+      resolve(null);
+    }
+  });
+}
+
+// Schema-constrained local LLM fallback (only used if ONNX INT8 model is not present).
 async function resolveLocalOllamaIntent(payload) {
   const model = process.env.ERISTEM_LOCAL_INTENT_MODEL || intentLlm.DEFAULT_MODEL;
   const request = intentLlm.buildOllamaRequest(payload, model);
@@ -268,12 +350,14 @@ async function resolveLocalOllamaIntent(payload) {
 
 app.commandLine.appendSwitch("autoplay-policy", "no-user-gesture-required");
 app.whenReady().then(() => {
-  // Warm up local Ollama small router in background so first voice fallback is <1s.
-  void postLocalOllama({
-    model: process.env.ERISTEM_LOCAL_INTENT_MODEL || "qwen2.5:1.5b",
-    max_tokens: 4,
-    messages: [{ role: "user", content: "hi" }],
-  }, 15_000);
+  // Prefer ultra-fast local BERTurk ONNX INT8 (~34 ms CPU); only warm Ollama if ONNX model is absent.
+  if (!startOnnxIntentWorker()) {
+    void postLocalOllama({
+      model: process.env.ERISTEM_LOCAL_INTENT_MODEL || "qwen2.5:1.5b",
+      max_tokens: 4,
+      messages: [{ role: "user", content: "hi" }],
+    }, 15_000);
+  }
   configurePermissions();
   ipcMain.handle("pilot:retry", async () => { await startAndOpen(); });
   ipcMain.handle("pilot:choose-project", async () => {
@@ -328,6 +412,8 @@ app.whenReady().then(() => {
   });
   ipcMain.handle("speech:resolve-intent", async (event, payload) => {
     if (!isTrustedWebFrame(event)) return { matched: false, intent: null, provider: "none" };
+    const onnxRes = await resolveOnnxIntent(payload);
+    if (onnxRes) return onnxRes;
     return await resolveLocalOllamaIntent(payload);
   });
 
@@ -335,8 +421,9 @@ app.whenReady().then(() => {
   app.on("activate", () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 });
 
-app.on("before-quit", () => { stopSpeechProcess(); });
+app.on("before-quit", () => { stopSpeechProcess(); stopOnnxIntentWorker(); });
 app.on("window-all-closed", () => {
   stopSpeechProcess();
+  stopOnnxIntentWorker();
   if (process.platform !== "darwin") app.quit();
 });

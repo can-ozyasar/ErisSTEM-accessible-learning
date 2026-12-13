@@ -1,0 +1,344 @@
+{
+  "machine": {
+    "cpu": "AMD Ryzen 7 5700U with Radeon Graphics",
+    "logical_cores": 16,
+    "ort_threads": 4,
+    "onnxruntime_version": "1.32.0"
+  },
+  "model": {
+    "path": "apps/desktop/models/intent-router",
+    "disk_mb": 106.32,
+    "load_ms": 611.2,
+    "rss_before_mb": 51.89,
+    "rss_after_mb": 257.54,
+    "rss_delta_mb": 205.65
+  },
+  "latency_ms_local_cpu": {
+    "samples": 542,
+    "mean": 34.38,
+    "p50": 34.11,
+    "p95": 36.02,
+    "p99": 40.52
+  },
+  "threshold_sweep": [
+    {
+      "threshold": 0.35,
+      "heldout": {
+        "threshold": 0.35,
+        "accuracy": 0.973,
+        "positive_accuracy": 0.9833,
+        "macro_f1": 0.9301,
+        "abstain_ok": "35/41",
+        "false_actions": 6
+      },
+      "hard_freeform": {
+        "threshold": 0.35,
+        "accuracy": 0.7391,
+        "positive_accuracy": 0.75,
+        "macro_f1": 0.7175,
+        "abstain_ok": "2/3",
+        "false_actions": 1
+      }
+    },
+    {
+      "threshold": 0.45,
+      "heldout": {
+        "threshold": 0.45,
+        "accuracy": 0.9769,
+        "positive_accuracy": 0.9833,
+        "macro_f1": 0.9485,
+        "abstain_ok": "37/41",
+        "false_actions": 4
+      },
+      "hard_freeform": {
+        "threshold": 0.45,
+        "accuracy": 0.6522,
+        "positive_accuracy": 0.65,
+        "macro_f1": 0.619,
+        "abstain_ok": "2/3",
+        "false_actions": 1
+      }
+    },
+    {
+      "threshold": 0.55,
+      "heldout": {
+        "threshold": 0.55,
+        "accuracy": 0.973,
+        "positive_accuracy": 0.9791,
+        "macro_f1": 0.947,
+        "abstain_ok": "37/41",
+        "false_actions": 4
+      },
+      "hard_freeform": {
+        "threshold": 0.55,
+        "accuracy": 0.6522,
+        "positive_accuracy": 0.6,
+        "macro_f1": 0.5918,
+        "abstain_ok": "3/3",
+        "false_actions": 0
+      }
+    },
+    {
+      "threshold": 0.6,
+      "heldout": {
+        "threshold": 0.6,
+        "accuracy": 0.9634,
+        "positive_accuracy": 0.9644,
+        "macro_f1": 0.9155,
+        "abstain_ok": "39/41",
+        "false_actions": 2
+      },
+      "hard_freeform": {
+        "threshold": 0.6,
+        "accuracy": 0.6522,
+        "positive_accuracy": 0.6,
+        "macro_f1": 0.5918,
+        "abstain_ok": "3/3",
+        "false_actions": 0
+      }
+    },
+    {
+      "threshold": 0.65,
+      "heldout": {
+        "threshold": 0.65,
+        "accuracy": 0.9634,
+        "positive_accuracy": 0.9644,
+        "macro_f1": 0.9155,
+        "abstain_ok": "39/41",
+        "false_actions": 2
+      },
+      "hard_freeform": {
+        "threshold": 0.65,
+        "accuracy": 0.6087,
+        "positive_accuracy": 0.55,
+        "macro_f1": 0.5429,
+        "abstain_ok": "3/3",
+        "false_actions": 0
+      }
+    },
+    {
+      "threshold": 0.7,
+      "heldout": {
+        "threshold": 0.7,
+        "accuracy": 0.9615,
+        "positive_accuracy": 0.9623,
+        "macro_f1": 0.9149,
+        "abstain_ok": "39/41",
+        "false_actions": 2
+      },
+      "hard_freeform": {
+        "threshold": 0.7,
+        "accuracy": 0.5652,
+        "positive_accuracy": 0.5,
+        "macro_f1": 0.494,
+        "abstain_ok": "3/3",
+        "false_actions": 0
+      }
+    },
+    {
+      "threshold": 0.75,
+      "heldout": {
+        "threshold": 0.75,
+        "accuracy": 0.9576,
+        "positive_accuracy": 0.954,
+        "macro_f1": 0.9141,
+        "abstain_ok": "41/41",
+        "false_actions": 0
+      },
+      "hard_freeform": {
+        "threshold": 0.75,
+        "accuracy": 0.5217,
+        "positive_accuracy": 0.45,
+        "macro_f1": 0.4454,
+        "abstain_ok": "3/3",
+        "false_actions": 0
+      }
+    }
+  ],
+  "hard_freeform_at_0_60": [
+    {
+      "screen": "deneme_aktif",
+      "text": "şu sorunun ne dediğini tam kavrayamadım bir daha dinleyeyim",
+      "expect": "read_selected",
+      "pred": "none",
+      "conf": 0.419,
+      "ok": false
+    },
+    {
+      "screen": "deneme_aktif",
+      "text": "cevap seçeneklerini baştan duymak istiyorum",
+      "expect": "show_choices",
+      "pred": "show_choices",
+      "conf": 0.808,
+      "ok": true
+    },
+    {
+      "screen": "deneme_aktif",
+      "text": "bu soru bana çok zor geldi koç abla yardımcı olsun",
+      "expect": "open_coach",
+      "pred": "open_coach",
+      "conf": 0.84,
+      "ok": true
+    },
+    {
+      "screen": "deneme_aktif",
+      "text": "zamanım yetecek mi acaba",
+      "expect": "read_time",
+      "pred": "read_time",
+      "conf": 0.743,
+      "ok": true
+    },
+    {
+      "screen": "deneme_aktif",
+      "text": "bunu şimdilik bırakıp bir sonrakine bakayım",
+      "expect": "next_question",
+      "pred": "next_question",
+      "conf": 0.653,
+      "ok": true
+    },
+    {
+      "screen": "deneme_aktif",
+      "text": "üçüncü seçeneği kararlaştırdım onu koy",
+      "expect": "select_choice",
+      "pred": "none",
+      "conf": 0.166,
+      "ok": false
+    },
+    {
+      "screen": "deneme_aktif",
+      "text": "ikinci şıkta ne yazıyordu hatırlayamadım",
+      "expect": "read_choice",
+      "pred": "none",
+      "conf": 0.145,
+      "ok": false
+    },
+    {
+      "screen": "deneme_aktif",
+      "text": "yeterince çalıştım artık sınavı kapatalım",
+      "expect": "finish_exam",
+      "pred": "finish_exam",
+      "conf": 0.647,
+      "ok": true
+    },
+    {
+      "screen": "deneme_aktif",
+      "text": "yedinci soruya atlayalım",
+      "expect": "go_question",
+      "pred": "go_question",
+      "conf": 0.939,
+      "ok": true
+    },
+    {
+      "screen": "ana_menu",
+      "text": "tarihle ilgili sınava hazırlanmak istiyorum önce kendimi tartayım",
+      "expect": "open_exam",
+      "pred": "open_exam",
+      "conf": 0.794,
+      "ok": true
+    },
+    {
+      "screen": "ana_menu",
+      "text": "konuları okuyarak çalışmak istiyorum",
+      "expect": "open_history",
+      "pred": "open_history",
+      "conf": 0.906,
+      "ok": true
+    },
+    {
+      "screen": "ana_menu",
+      "text": "kısa notlar çıkarmak için bir yer arıyorum",
+      "expect": "open_writing",
+      "pred": "none",
+      "conf": 0.403,
+      "ok": false
+    },
+    {
+      "screen": "ana_menu",
+      "text": "gözlerim yoruluyor ekran çok parlak",
+      "expect": "toggle_dark",
+      "pred": "none",
+      "conf": 0.531,
+      "ok": false
+    },
+    {
+      "screen": "ana_menu",
+      "text": "konuşman beni yoruyor biraz sakin ol",
+      "expect": "speech_slower",
+      "pred": "none",
+      "conf": 0.536,
+      "ok": false
+    },
+    {
+      "screen": "tarih_kitabi",
+      "text": "bu bölümü geçip devamına bakalım",
+      "expect": "next_unit",
+      "pred": "next_unit",
+      "conf": 0.78,
+      "ok": true
+    },
+    {
+      "screen": "tarih_kitabi",
+      "text": "elli üçüncü sayfaya bakmak istiyorum",
+      "expect": "go_page",
+      "pred": "go_page",
+      "conf": 0.912,
+      "ok": true
+    },
+    {
+      "screen": "deneme_sonuc",
+      "text": "hangilerini kaçırdığıma bakalım",
+      "expect": "next_wrong",
+      "pred": "none",
+      "conf": 0.324,
+      "ok": false
+    },
+    {
+      "screen": "deneme_sonuc",
+      "text": "bu sorunun doğrusu neymiş",
+      "expect": "explain_answer",
+      "pred": "explain_answer",
+      "conf": 0.932,
+      "ok": true
+    },
+    {
+      "screen": "deneme_sonuc",
+      "text": "baştan yeni bir sınava başlayalım",
+      "expect": "restart_exam",
+      "pred": "none",
+      "conf": 0.35,
+      "ok": false
+    },
+    {
+      "screen": "yazma_alani",
+      "text": "kaydettiğim notları bir dinleyeyim",
+      "expect": "read_written",
+      "pred": "read_written",
+      "conf": 0.842,
+      "ok": true
+    },
+    {
+      "screen": "ana_menu",
+      "text": "bugün hava çok güzel",
+      "expect": "none",
+      "pred": "none",
+      "conf": 0.942,
+      "ok": true
+    },
+    {
+      "screen": "deneme_aktif",
+      "text": "annem yemeğe çağırıyor",
+      "expect": "none",
+      "pred": "none",
+      "conf": 0.974,
+      "ok": true
+    },
+    {
+      "screen": "tarih_kitabi",
+      "text": "ne güzel bir kitap bu",
+      "expect": "none",
+      "pred": "none",
+      "conf": 0.546,
+      "ok": true
+    }
+  ]
+}

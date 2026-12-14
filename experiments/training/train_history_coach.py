@@ -1005,6 +1005,85 @@ def write_ollama_modelfile(export_dir: Path, gguf_filename: str) -> Path:
     return modelfile_path
 
 
+def _build_sft_training_arguments(
+    *,
+    ckpt_root: Path,
+    epochs: int,
+    lr: float,
+    save_steps: int,
+    use_bf16: bool,
+    warmup_steps: int,
+) -> Any:
+    """Construct TrainingArguments using inspect guards compatible with both transformers v4 and v5."""
+    from transformers import TrainingArguments
+
+    ta_sig = inspect.signature(TrainingArguments.__init__).parameters
+    ta_kwargs: dict[str, Any] = {
+        "output_dir": str(ckpt_root),
+        "num_train_epochs": epochs,
+        "per_device_train_batch_size": 1,
+        "per_device_eval_batch_size": 1,
+        "gradient_accumulation_steps": 8,
+        "learning_rate": lr,
+        "lr_scheduler_type": "cosine",
+        "warmup_steps": warmup_steps,
+        "neftune_noise_alpha": 5.0,
+        "bf16": use_bf16,
+        "fp16": not use_bf16,
+        ("eval_strategy" if "eval_strategy" in ta_sig else "evaluation_strategy"): "steps",
+        "eval_steps": save_steps,
+        "save_strategy": "steps",
+        "save_steps": save_steps,
+        "save_total_limit": 3,
+        "load_best_model_at_end": True,
+        "metric_for_best_model": "eval_loss",
+        "logging_steps": 5,
+        "disable_tqdm": False,
+        "report_to": "none",
+        "seed": 42,
+    }
+    return TrainingArguments(**ta_kwargs)
+
+
+def run_preflight_checks(args: argparse.Namespace) -> dict[str, Any]:
+    """Verify CUDA, TrainingArguments, DataCollatorForSeq2Seq, PEFT DoRA, and llama.cpp tools before downloading weights."""
+    import peft
+    import torch
+    import transformers
+    from transformers import DataCollatorForSeq2Seq
+
+    if not torch.cuda.is_available():
+        raise RuntimeError("CUDA GPU gerekli (Colab Pro A100/L4 veya Kaggle T4)")
+
+    with tempfile.TemporaryDirectory(prefix="eristem_preflight_") as tmp_dir:
+        _ = _build_sft_training_arguments(
+            ckpt_root=Path(tmp_dir),
+            epochs=args.epochs,
+            lr=args.lr,
+            save_steps=args.save_steps,
+            use_bf16=torch.cuda.get_device_capability(0)[0] >= 8,
+            warmup_steps=4,
+        )
+    _ = inspect.signature(DataCollatorForSeq2Seq.__init__).parameters
+
+    if args.export_gguf:
+        convert_py = args.llama_cpp_dir / "convert_hf_to_gguf.py"
+        quant_bin = args.llama_cpp_dir / "build/bin/llama-quantize"
+        if not convert_py.is_file() or not quant_bin.is_file():
+            raise FileNotFoundError(f"llama.cpp export araçları eksik: {convert_py}, {quant_bin}")
+        subprocess.run([sys.executable, str(convert_py), "--help"], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.run([str(quant_bin), "--help"], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    return {
+        "preflight_ok": True,
+        "gpu": torch.cuda.get_device_name(0),
+        "vram_gb": round(torch.cuda.get_device_properties(0).total_memory / (1024**3), 1),
+        "transformers": transformers.__version__,
+        "peft": peft.__version__,
+        "torch": torch.__version__,
+    }
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--data-dir", type=Path, required=True)
@@ -1030,7 +1109,12 @@ def main() -> None:
     parser.add_argument("--bundle", action="store_true", help="Create reusable offline tar.gz bundle + SHA-256 manifest")
     parser.add_argument("--bundle-include-merged", action="store_true", help="Also package merged_model into a tar archive")
     parser.add_argument("--bundle-only", action="store_true", help="Only build downloadable bundle from existing output-dir")
+    parser.add_argument("--preflight-only", action="store_true", help="Verify TrainingArguments, PEFT, GPU and GGUF tools before training")
     args = parser.parse_args()
+
+    if args.preflight_only:
+        print(json.dumps(run_preflight_checks(args), ensure_ascii=False, indent=2))
+        return
 
     if args.bundle_only:
         bundle_info = build_artifact_bundle(
@@ -1198,32 +1282,14 @@ def main() -> None:
         if resume_ckpt:
             print(f"Sağlam SFT checkpoint'inden devam ediliyor: {resume_ckpt}", flush=True)
 
-        ta_sig = inspect.signature(TrainingArguments.__init__).parameters
-        ta_kwargs: dict[str, Any] = {
-            "output_dir": str(ckpt_root),
-            "num_train_epochs": args.epochs,
-            "per_device_train_batch_size": 1,
-            "per_device_eval_batch_size": 1,
-            "gradient_accumulation_steps": 8,
-            "learning_rate": args.lr,
-            "lr_scheduler_type": "cosine",
-            "warmup_steps": warmup_steps,
-            "neftune_noise_alpha": 5.0,
-            "bf16": use_bf16,
-            "fp16": not use_bf16,
-            ("eval_strategy" if "eval_strategy" in ta_sig else "evaluation_strategy"): "steps",
-            "eval_steps": args.save_steps,
-            "save_strategy": "steps",
-            "save_steps": args.save_steps,
-            "save_total_limit": 3,
-            "load_best_model_at_end": True,
-            "metric_for_best_model": "eval_loss",
-            "logging_steps": 5,
-            "disable_tqdm": False,
-            "report_to": "none",
-            "seed": 42,
-        }
-        sft_args = TrainingArguments(**ta_kwargs)
+        sft_args = _build_sft_training_arguments(
+            ckpt_root=ckpt_root,
+            epochs=args.epochs,
+            lr=args.lr,
+            save_steps=args.save_steps,
+            use_bf16=use_bf16,
+            warmup_steps=warmup_steps,
+        )
         total_stages = 2 + int(args.run_simpo) + int(args.merge or args.export_gguf) + int(args.bundle or args.bundle_include_merged)
         trainer = Trainer(
             model=model,

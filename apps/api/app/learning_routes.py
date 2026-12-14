@@ -124,7 +124,8 @@ def learning_router(store: LearningOperationsStore, exams: ExamStore):
             index = "ABCDE".index(unit[-1])
             if index >= len(task["choices"]):
                 raise HTTPException(404, "Ses birimi bulunamadı")
-            text = f"{unit[-1]} şıkkı. {task['choices'][index]}"
+            spoken_letter = {"A": "A", "B": "Be", "C": "Ce", "D": "De", "E": "E"}[unit[-1]]
+            text = f"{spoken_letter} şıkkı. {task['choices'][index]}"
         else:
             raise HTTPException(404, "Ses birimi bulunamadı")
         text = _normalized(text)

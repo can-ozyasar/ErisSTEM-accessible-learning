@@ -199,8 +199,24 @@ def _tr_number_word(n: int) -> str:
     return " ".join(parts)
 
 
+def _tr_year_word(n: int) -> str:
+    if n < 1000 or n > 2099:
+        return str(n)
+    thousands, rest = divmod(n, 1000)
+    prefix = "bin" if thousands == 1 else f"{_ONES_TR[thousands]} bin"
+    if rest == 0:
+        return prefix
+    return f"{prefix} {_tr_number_word(rest)}"
+
+
+_YEAR_RE = re.compile(r"\b(1\d{3}|20\d{2})\b")
+_TARIH_PAPER_RE = re.compile(r"\b(Tarih|tarih)[\s\-]+([12])\b")
+_CHOICE_LETTER_SPOKEN = {"B": "Be", "C": "Ce", "D": "De"}
+_CHOICE_LABEL_RE = re.compile(r"\b([BCD])\s+(şıkkı(?:nı|n[ıi]|nda|ndan)?|seçeneği(?:ni|nde|nden)?)\b")
+
+
 def normalize_interface_tts_text(text: str) -> str:
-    """Expand unambiguous Turkish exam/history acronyms, ordinals, and duration numbers for clean TTS."""
+    """Expand unambiguous Turkish exam/history acronyms, ordinals, years, and duration numbers for clean TTS."""
     out = text
     for pattern, replacement in _UI_ABBREV_RULES:
         out = pattern.sub(replacement, out)
@@ -211,6 +227,9 @@ def normalize_interface_tts_text(text: str) -> str:
         return f"{word} " if word else match.group(0)
 
     out = _ORDINAL_DOT_RE.sub(_replace_ordinal, out)
+    out = _TARIH_PAPER_RE.sub(lambda m: f"{m.group(1)} {'bir' if m.group(2) == '1' else 'iki'}", out)
+    out = _CHOICE_LABEL_RE.sub(lambda m: f"{_CHOICE_LETTER_SPOKEN[m.group(1)]} {m.group(2)}", out)
+    out = _YEAR_RE.sub(lambda m: _tr_year_word(int(m.group(1))), out)
     out = _CARDINAL_UNIT_RE.sub(lambda m: f"{_tr_number_word(int(m.group(1)))} {m.group(2)}", out)
     return out
 

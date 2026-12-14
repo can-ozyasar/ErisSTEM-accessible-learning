@@ -32,6 +32,8 @@ ROMAN_CENTURY = re.compile(r"\b([IVXLCDM]+)\.\s*(yüzyıl(?:[a-zçğıöşü]+)?
 ROMAN_HISTORICAL_PREFIX = re.compile(
     r"\b([IVXLCDM]+)\.\s+(?=(?:Dünya|İnönü|Meşrutiyet|Balkan|Kosova|Mehmet|Murat|Murad|Selim|Kök|Göktürk|Ordu|TBMM|Alaaddin|Kılıçarslan|Romanos)\b)"
 )
+_CHOICE_SPOKEN_LETTERS = {"B": "Be", "C": "Ce", "D": "De"}
+CHOICE_LABEL_PREFIX = re.compile(r"\b([BCD])\s+(şıkkı(?:nı|n[ıi]|nda|ndan)?|seçeneği(?:ni|nde|nden)?)\b")
 MUSEUM_NAME = "Metropolitan Art Museum"
 SPOKEN_MUSEUM_NAME = "Metropoliten Art Müziyum"
 CENTURY_ORDINALS = {
@@ -157,4 +159,5 @@ def history_spoken_text(text: str) -> str:
     text = YKS_ROMAN_ONLY.sub(lambda m: f"{m.group(1)} {_YKS_ROMAN_WORDS[m.group(2)]}", text)
     text = YKS_ROMAN_LIST.sub(_spoken_yks_roman_list, text)
     text = YKS_ROMAN_PREMISE.sub(lambda m: f"{CENTURY_ORDINALS[['I','II','III','IV','V'].index(m.group(1)) + 1]} öncül: ", text)
+    text = CHOICE_LABEL_PREFIX.sub(lambda m: f"{_CHOICE_SPOKEN_LETTERS[m.group(1)]} {m.group(2)}", text)
     return text.replace(MUSEUM_NAME, SPOKEN_MUSEUM_NAME)

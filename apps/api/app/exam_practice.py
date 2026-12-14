@@ -871,15 +871,25 @@ class ExamStore:
         provider = "local"
         external_requested = bool(request.external_coach_consent)
         external_fallback_reason: str | None = None
+        from .deepseek_exam_coach import hint, teach, wants_explanation
+        # Real-teacher switch: exam is already finished, so a stuck learner is taught, not quizzed again.
+        explain_mode = wants_explanation(learner_response) or request.turn >= 4
+        correct_letter = "ABCDE"[task["correct"]]
+        provider_detail_override: str | None = None
         if external_requested:
-            from .deepseek_exam_coach import hint
-            generated = hint(context, learner_response, task["choices"][task["correct"]])
+            generated = (teach(context, learner_response, task["correct"]) if explain_mode
+                         else hint(context, learner_response, task["choices"][task["correct"]]))
             if generated:
                 text = generated
                 provider = "deepseek"
             else:
                 external_fallback_reason = "deepseek_unavailable_or_rejected"
-        provider_detail = "deepseek" if provider == "deepseek" else reply.provider
+        if explain_mode and provider != "deepseek" and (task.get("explanation") or "").strip():
+            # Reviewed, source-bound explanation: never the same riddle again.
+            text = (f"Doğru cevap {correct_letter} şıkkı: {task['choices'][task['correct']]}. "
+                    f"{task['explanation'].strip()} İstersen Kaynak kanıtı sekmesinden MEB metnini dinleyebilirsin.")
+            provider_detail_override = "reviewed_explanation"
+        provider_detail = "deepseek" if provider == "deepseek" else (provider_detail_override or reply.provider)
         coach_selections = dict(record.get("coach_selections", {}))
         next_history = [*prior_history]
         if learner_response.strip():
@@ -889,6 +899,9 @@ class ExamStore:
         updated = self.records.save(exam_id, "exam", "exam-procedure",
                                     {**record, "coach_turns": {**record.get("coach_turns", {}),
                                                                question_id: request.turn},
+                                     # A taught answer is a revealed answer: retry stays blocked, first score untouched.
+                                     "answer_revealed": ({**record.get("answer_revealed", {}), question_id: True}
+                                                         if explain_mode else record.get("answer_revealed", {})),
                                      "coach_selections": coach_selections,
                                      "coach_histories": coach_histories,
                                      "coach_messages": {**record.get("coach_messages", {}),

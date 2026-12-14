@@ -37,6 +37,7 @@ type CoachReply = {
 function providerTagLabel(provider?: string): string {
   if (provider === "deepseek") return "DeepSeek API (Manuel)";
   if (provider === "local_llm") return "Yerel 14B Model";
+  if (provider === "reviewed_explanation") return "Onaylı Açıklama";
   return "Yerel Güvenli Şablon";
 }
 
@@ -1663,7 +1664,8 @@ export function ExamPractice({ api, onBack }: { api: string; onBack: () => void 
                   {result.coach_turns < 8 ? (
                     <div className="coach-input-stack">
                       <div className="quick-chips" role="group" aria-label="Hızlı sorular">
-                        <button type="button" disabled={busy} onClick={() => setCoachResponse(current => ({ ...current, [result.question_id]: "İki seçeneği karıştırdım, farkını açıklar mısın?" }))}>İki şıkkı karıştırdım</button>
+                        <button type="button" disabled={busy} onClick={() => setCoachResponse(current => ({ ...current, [result.question_id]: "Bilmiyorum, bu soruyu adım adım açıklar mısın?" }))}>Bilmiyorum, açıkla</button>
+                        <button type="button" disabled={busy} onClick={() => setCoachResponse(current => ({ ...current, [result.question_id]: "İki şıkkı karıştırdım, farkını açıklar mısın?" }))}>İki şıkkı karıştırdım</button>
                         <button type="button" disabled={busy} onClick={() => setCoachResponse(current => ({ ...current, [result.question_id]: "Bu dönemdeki olayı hatırlayamadım, ipucu verir misin?" }))}>İpucu ver</button>
                         <button type="button" disabled={busy} onClick={() => setCoachResponse(current => ({ ...current, [result.question_id]: "Sorunun kökünde neye dikkat etmeliyim?" }))}>Neye dikkat etmeliyim?</button>
                       </div>

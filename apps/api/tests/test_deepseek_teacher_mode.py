@@ -96,3 +96,51 @@ def test_v3_prompt_contract_and_semantic_leak_audit():
         correct_choice="Göç ederken yanlarında taşıyabilme kolaylığı",
         question_text="Türk sanatı hakkında ne söylenebilir?",
     ) is False
+
+
+def test_tutor_coach_v3_runtime_prompt_parity(monkeypatch):
+    from app import tutor_coach
+    from app.tutor_prompting import extract_prompt_context
+
+    ctx = tutor_coach.CoachContext(
+        question_id="q-v3",
+        question_text="Aşağıdakilerden hangisi bu dönemde yer almaz?",
+        choice_text="Seçenek A",
+        section_title="Deneme",
+        source_ids=["inkilap.pdf"],
+        evidence="1924 yılında önemli bir düzenleme yapıldı.",
+        error_type="knowledge_gap",
+        choices=["Seçenek A", "Seçenek B", "Seçenek C"],
+        correct_letter="C",
+        response_mode="guided_retry",
+    )
+
+    monkeypatch.delenv("LOCAL_TUTOR_PROMPT_VERSION", raising=False)
+    v2_msgs = tutor_coach._context_messages(ctx, "Neden böyle?", pedagogical_move="Kavrama odaklan")
+    assert "Soru yönü:" not in v2_msgs[0]["content"]
+    assert "Pedagojik hamle:" in v2_msgs[0]["content"]
+
+    monkeypatch.setenv("LOCAL_TUTOR_PROMPT_VERSION", "v3")
+    v3_msgs = tutor_coach._context_messages(ctx, "Neden böyle?", pedagogical_move="Kavrama odaklan")
+    assert "Soru yönü: OLUMSUZ" in v3_msgs[0]["content"]
+    assert "Doğru şık C" in v3_msgs[0]["content"]
+    assert "Pedagojik hamle:" not in v3_msgs[0]["content"]
+    q_ext, choices_ext, ev_ext = extract_prompt_context(v3_msgs)
+    assert "yer almaz" in q_ext
+    assert choices_ext == ["Seçenek A", "Seçenek B", "Seçenek C"]
+    assert "1924 yılında" in ev_ext
+
+    direct_ctx = tutor_coach.CoachContext(
+        question_id="q-v3-direct",
+        question_text="Aşağıdakilerden hangisi bu dönemde yer almaz?",
+        choice_text="Seçenek A",
+        section_title="Deneme",
+        source_ids=["inkilap.pdf"],
+        evidence="1924 yılında önemli bir düzenleme yapıldı.",
+        error_type="knowledge_gap",
+        choices=["Seçenek A", "Seçenek B", "Seçenek C"],
+        correct_letter="C",
+        response_mode="direct_explanation",
+    )
+    direct_msgs = tutor_coach._context_messages(direct_ctx, "açıkla")
+    assert "Mod: direct_explanation" in direct_msgs[0]["content"]

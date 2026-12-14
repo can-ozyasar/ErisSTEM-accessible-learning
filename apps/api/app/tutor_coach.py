@@ -16,8 +16,10 @@ from urllib.request import Request, urlopen
 from pydantic import BaseModel, Field
 
 from .tutor_prompting import (
+    audit_semantic_answer_leak,
     build_self_repair_messages,
     build_tutor_messages,
+    build_tutor_messages_v3,
     classify_pedagogical_situation,
     pop_complete_sentences,
     socra_gate_check,
@@ -72,7 +74,7 @@ class CoachReply(BaseModel):
     error_type: str
     learner_signal: str = "no_signal"
     strategy: str = "focus_question"
-    student_prompt: str = Field(min_length=1, max_length=600)
+    student_prompt: str = Field(min_length=1, max_length=1200)
     short_spoken_text: str = Field(min_length=1, max_length=240)
     source_ids: list[str] = Field(default_factory=list, max_length=4)
     abstain_reason: str | None = Field(default=None, max_length=240)
@@ -98,6 +100,8 @@ class CoachContext:
     conversation: list[dict[str, str]] = field(default_factory=list)
     choices: tuple[str, ...] | list[str] = ()
     contrast_evidence: str | None = None
+    correct_letter: str | None = None
+    response_mode: str = "guided_retry"
 
 
 def next_stage(previous: str | None, submit_answer: bool) -> str:
@@ -398,6 +402,10 @@ def _call_openai_once(
     return str(((decoded.get("choices") or [{}])[0].get("message") or {}).get("content", "") or "")
 
 
+def _use_v3_prompt() -> bool:
+    return os.getenv("LOCAL_TUTOR_PROMPT_VERSION", "v2").casefold().strip() == "v3"
+
+
 def _context_messages(
     context: CoachContext,
     learner_message: str,
@@ -410,6 +418,18 @@ def _context_messages(
         for t in context.conversation[-6:]
         if t.get("role") in {"Öğrenci", "Koç"} and str(t.get("content", "")).strip()
     ]
+    if _use_v3_prompt():
+        clean_evidence = re.sub(r"(?m)^(primary|contrast):\s*", "", context.evidence or "")
+        return build_tutor_messages_v3(
+            question_text=context.question_text,
+            choices=context.choices,
+            evidence=clean_evidence,
+            response_mode=context.response_mode,
+            correct_letter=context.correct_letter,
+            history=history,
+            learner_message=learner_message,
+            selected_choice_text=context.choice_text,
+        )
     return build_tutor_messages(
         question_text=context.question_text,
         choices=context.choices,
@@ -547,14 +567,16 @@ def _llm_hint(stage: str, context: CoachContext, learner_message: str) -> tuple[
     health = probe_local_llm_health(force=False)
     if not health.get("online"):
         return None, {"llm": 0, "first_token": 0}
-    dialogue_v2 = os.getenv("LOCAL_TUTOR_DIALOGUE_V2", "").casefold() in {"1", "true", "yes"}
-    bridge_enabled = os.getenv("LOCAL_TUTOR_BRIDGE_HINTS", "").casefold() in {"1", "true", "yes"}
+    v3_mode = _use_v3_prompt()
+    active_mode = context.response_mode if v3_mode else "guided_retry"
+    dialogue_v2 = v3_mode or os.getenv("LOCAL_TUTOR_DIALOGUE_V2", "").casefold() in {"1", "true", "yes"}
+    bridge_enabled = (not v3_mode) and os.getenv("LOCAL_TUTOR_BRIDGE_HINTS", "").casefold() in {"1", "true", "yes"}
     situation, move_hint = classify_pedagogical_situation(
         learner_message,
         choice_text=context.choice_text,
         question_text=context.question_text,
     )
-    max_tokens = 280 if dialogue_v2 else 96
+    max_tokens = 380 if active_mode == "direct_explanation" else (280 if dialogue_v2 else 96)
     started = time.monotonic()
     first_token_ms: int | None = None
     self_repaired = 0
@@ -598,29 +620,28 @@ def _llm_hint(stage: str, context: CoachContext, learner_message: str) -> tuple[
             if not isinstance(candidate, str):
                 return False, ("non_string_output",)
             if dialogue_v2:
-                if not _safe_dialogue_reply(candidate, has_evidence=has_evidence):
-                    gate = socra_gate_check(
-                        candidate,
-                        response_mode="guided_retry",
-                        has_evidence=has_evidence,
-                        check_groundedness=True,
-                        question_text=context.question_text,
-                        choices=context.choices,
-                        evidence_text=context.evidence,
-                        conversation_text=conversation_text,
-                    )
-                    return False, gate.reasons or ("answer_label_or_format",)
+                corr_choice = ""
+                if context.correct_letter and context.correct_letter in "ABCDE":
+                    idx = "ABCDE".index(context.correct_letter)
+                    if idx < len(context.choices):
+                        corr_choice = context.choices[idx]
                 gate = socra_gate_check(
                     candidate,
-                    response_mode="guided_retry",
+                    response_mode=active_mode,
                     has_evidence=has_evidence,
+                    forbidden_phrases=(corr_choice,) if active_mode == "guided_retry" and corr_choice else (),
                     check_groundedness=True,
                     question_text=context.question_text,
                     choices=context.choices,
                     evidence_text=context.evidence,
                     conversation_text=conversation_text,
                 )
-                return gate.ok, gate.reasons
+                reasons_list = list(gate.reasons)
+                if active_mode == "guided_retry" and corr_choice and audit_semantic_answer_leak(
+                    candidate, correct_choice=corr_choice, question_text=context.question_text
+                ):
+                    reasons_list.append("semantic_answer_leak")
+                return (not reasons_list), tuple(reasons_list)
             return _safe_early_question(candidate), (() if _safe_early_question(candidate) else ("single_question_gate",))
 
         is_safe, reasons = _passes(text)
@@ -690,12 +711,12 @@ def coach(context: CoachContext, previous_stage: str | None, learner_message: st
 
     # Serving starts deterministic. A locally evaluated adapter can be enabled
     # only explicitly; all non-final adapter output must still be one safe question.
-    dialogue_v2 = os.getenv("LOCAL_TUTOR_DIALOGUE_V2", "").casefold() in {"1", "true", "yes"}
+    dialogue_v2 = _use_v3_prompt() or os.getenv("LOCAL_TUTOR_DIALOGUE_V2", "").casefold() in {"1", "true", "yes"}
     use_llm = local_llm_serving_accepted()
     model_text, model_timings = (_llm_hint(stage, context, learner_message)
-                                 if use_llm and stage != "gerekceli_aciklama"
+                                 if use_llm and (_use_v3_prompt() or stage != "gerekceli_aciklama")
                                  else (None, {"llm": 0, "first_token": 0}))
-    if model_text and not (_safe_dialogue_reply(model_text) if dialogue_v2 else _safe_early_question(model_text)):
+    if model_text and not dialogue_v2 and not _safe_early_question(model_text):
         model_text = None
     text = model_text or _fallback(
         stage, context, submitted_choice,

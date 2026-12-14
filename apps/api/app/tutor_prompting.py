@@ -405,7 +405,7 @@ def extract_prompt_context(messages: list[dict[str, str]]) -> tuple[str, list[st
     evidence_text = ""
 
     q_match = re.search(
-        r"Soru:\n(.*?)(?=\n\n(?:Şıklar:|Öğretmen MEB kanıtı:|Çeldirici karşıt kanıtı:|Öğrencinin|Pedagojik hamle:)|\Z)",
+        r"Soru:\n(.*?)(?=\n\n(?:Şıklar:|Öğretmen anahtarı|Öğretmen MEB kanıtı:|Çeldirici karşıt kanıtı:|Öğrencinin|Pedagojik hamle:)|\Z)",
         sys_content,
         re.S,
     )
@@ -413,7 +413,7 @@ def extract_prompt_context(messages: list[dict[str, str]]) -> tuple[str, list[st
         question_text = q_match.group(1).strip()
 
     c_match = re.search(
-        r"Şıklar:\n(.*?)(?=\n\n(?:Öğretmen MEB kanıtı:|Çeldirici karşıt kanıtı:|Öğrencinin|Pedagojik hamle:)|\Z)",
+        r"Şıklar:\n(.*?)(?=\n\n(?:Öğretmen anahtarı|Öğretmen MEB kanıtı:|Çeldirici karşıt kanıtı:|Öğrencinin|Pedagojik hamle:)|\Z)",
         sys_content,
         re.S,
     )

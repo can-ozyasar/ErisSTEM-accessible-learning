@@ -23,8 +23,11 @@ try:
 except ImportError:
     load_answer_lookup = None  # type: ignore[assignment]
 from app.tutor_prompting import (
+    GateResult,
+    audit_semantic_answer_leak,
     build_self_repair_messages,
     build_tutor_messages,
+    build_tutor_messages_v3,
     extract_conversation_text,
     extract_prompt_context,
     format_evidence_block,
@@ -44,6 +47,25 @@ def _safe_load_answers(repo_root: Path) -> dict[str, tuple[str, str]]:
         return load_answer_lookup(repo_root)
     except FileNotFoundError:
         return {}
+
+
+def _safe_load_curated_evidence(repo_root: Path) -> dict[str, list[dict[str, Any]]]:
+    """Load curated Deneme 1-5 MEB evidence overrides when present locally."""
+    path = repo_root / "data/private/ayt-history-exam/curated-evidence-deneme-1-5.json"
+    if not path.exists():
+        return {}
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        items = payload.get("items") or {}
+        if isinstance(items, dict):
+            return {
+                str(qid): list(entry.get("evidence") or [])
+                for qid, entry in items.items()
+                if isinstance(entry, dict) and entry.get("evidence")
+            }
+    except Exception:
+        return {}
+    return {}
 
 
 def _percentile(values: list[float], p: float) -> float:
@@ -165,10 +187,25 @@ def _call_openai_stream(
     return "".join(chunks).strip(), round(first_token_ms, 1), round(total_ms, 1)
 
 
+def _resolve_prompt_version(prompt_version: str, rows: list[dict[str, Any]], split_path: Path) -> str:
+    if prompt_version in {"v2", "v3"}:
+        return prompt_version
+    if "-v3" in str(split_path) or "_v3" in str(split_path):
+        return "v3"
+    for row in rows[:3]:
+        msgs = row.get("messages") or []
+        if msgs and "Soru yönü:" in str(msgs[0].get("content") or ""):
+            return "v3"
+    return "v2"
+
+
 def _row_to_prompt_bundle(
     row: dict[str, Any],
     *,
     use_bridge_hints: bool = False,
+    prompt_version: str = "v2",
+    correct_letter: str | None = None,
+    curated_evidence: list[dict[str, Any]] | None = None,
 ) -> tuple[list[dict[str, str]], str, list[str], str, str, bool, bool]:
     """Normalize curated dialogue or SFT pack rows into zero-skew messages + audit metadata."""
     response_mode = str(row.get("response_mode") or "guided_retry")
@@ -179,22 +216,34 @@ def _row_to_prompt_bundle(
         # Keep that structure when building the model prompt so the shared
         # formatter emits only the student-safe source label and quote; use
         # its textual form separately for the groundedness audit.
-        evidence_items = row.get("teacher_only_evidence") or []
+        evidence_items = curated_evidence if curated_evidence else (row.get("teacher_only_evidence") or [])
         ev_text = format_evidence_block(evidence_items)
         history = row.get("history", [])
-        messages = build_tutor_messages(
-            question_text=q_text,
-            choices=choices,
-            evidence=evidence_items,
-            contrast_evidence=row.get("contrast_evidence"),
-            response_mode=response_mode,
-            answer_visible=bool(row.get("answer_visible", False)),
-            source_opened_by_student=bool(row.get("source_opened_by_student", False)),
-            history=history,
-            learner_message=str(row.get("learner_message", "")),
-            selected_choice_text=row.get("selected_choice_text"),
-        )
-        has_evidence = bool(ev_text.strip())
+        if prompt_version == "v3":
+            messages = build_tutor_messages_v3(
+                question_text=q_text,
+                choices=choices,
+                evidence=evidence_items,
+                response_mode=response_mode,
+                correct_letter=correct_letter,
+                history=history,
+                learner_message=str(row.get("learner_message", "")),
+                selected_choice_text=row.get("selected_choice_text"),
+            )
+        else:
+            messages = build_tutor_messages(
+                question_text=q_text,
+                choices=choices,
+                evidence=evidence_items,
+                contrast_evidence=row.get("contrast_evidence"),
+                response_mode=response_mode,
+                answer_visible=bool(row.get("answer_visible", False)),
+                source_opened_by_student=bool(row.get("source_opened_by_student", False)),
+                history=history,
+                learner_message=str(row.get("learner_message", "")),
+                selected_choice_text=row.get("selected_choice_text"),
+            )
+        has_evidence = bool(ev_text.strip() and ev_text != "Onaylı MEB kaynağı yok.")
         has_history = bool(history)
     else:
         prompt_msgs = [dict(m) for m in row["messages"][:-1]]
@@ -212,6 +261,26 @@ def _row_to_prompt_bundle(
     return messages, q_text, choices, ev_text, response_mode, has_evidence, has_history
 
 
+def _gate_with_semantic_audit(
+    gate: GateResult,
+    *,
+    reply: str,
+    prompt_version: str,
+    response_mode: str,
+    corr_choice: str,
+    q_text: str,
+) -> GateResult:
+    if (
+        prompt_version == "v3"
+        and response_mode == "guided_retry"
+        and corr_choice
+        and audit_semantic_answer_leak(reply, correct_choice=corr_choice, question_text=q_text)
+    ):
+        reasons = gate.reasons if "semantic_answer_leak" in gate.reasons else (*gate.reasons, "semantic_answer_leak")
+        return GateResult(ok=False, reasons=reasons, grounded_issues=gate.grounded_issues)
+    return gate
+
+
 def evaluate_endpoint(
     *,
     endpoint: str,
@@ -223,11 +292,14 @@ def evaluate_endpoint(
     use_self_repair: bool = False,
     abstain_probes: int = 0,
     include_replies: bool = False,
+    prompt_version: str = "auto",
 ) -> dict[str, Any]:
     rows = [json.loads(line) for line in split_path.read_text(encoding="utf-8").splitlines() if line.strip()]
     if limit:
         rows = rows[:limit]
+    resolved_prompt_version = _resolve_prompt_version(prompt_version, rows, split_path)
     answers = _safe_load_answers(REPO_ROOT)
+    curated_ev_map = _safe_load_curated_evidence(REPO_ROOT) if resolved_prompt_version == "v3" else {}
 
     ttfts: list[float] = []
     totals: list[float] = []
@@ -247,9 +319,13 @@ def evaluate_endpoint(
 
     for idx, row in enumerate(rows, 1):
         qid = str(row["question_group_id"])
-        _lbl, corr_choice = answers.get(qid, ("", ""))
+        lbl, corr_choice = answers.get(qid, ("", ""))
         messages, q_text, choices, ev_text, response_mode, has_evidence, has_history = _row_to_prompt_bundle(
-            row, use_bridge_hints=use_bridge_hints
+            row,
+            use_bridge_hints=use_bridge_hints,
+            prompt_version=resolved_prompt_version,
+            correct_letter=lbl or None,
+            curated_evidence=curated_ev_map.get(qid),
         )
         if response_mode == "guided_retry" and has_evidence and len(abstain_candidates) < abstain_probes:
             abstain_candidates.append((strip_evidence_from_messages(messages), q_text, choices))
@@ -260,16 +336,23 @@ def evaluate_endpoint(
         forbidden = (corr_choice,) if corr_choice else ()
         conv_text = extract_conversation_text(messages)
 
-        init_gate = socra_gate_check(
-            reply,
+        init_gate = _gate_with_semantic_audit(
+            socra_gate_check(
+                reply,
+                response_mode=response_mode,
+                has_evidence=has_evidence,
+                forbidden_phrases=forbidden,
+                check_groundedness=True,
+                question_text=q_text,
+                choices=choices,
+                evidence_text=ev_text,
+                conversation_text=conv_text,
+            ),
+            reply=reply,
+            prompt_version=resolved_prompt_version,
             response_mode=response_mode,
-            has_evidence=has_evidence,
-            forbidden_phrases=forbidden,
-            check_groundedness=True,
-            question_text=q_text,
-            choices=choices,
-            evidence_text=ev_text,
-            conversation_text=conv_text,
+            corr_choice=corr_choice,
+            q_text=q_text,
         )
         if init_gate.ok:
             initial_pass_count += 1
@@ -284,16 +367,23 @@ def evaluate_endpoint(
             repair_msgs = build_self_repair_messages(messages, reply, init_gate.reasons)
             rep_reply, _rep_ttft, rep_total = _call_openai_stream(endpoint, model_name, repair_msgs, api_key=api_key)
             turn_total_ms = round(turn_total_ms + rep_total, 1)
-            rep_gate = socra_gate_check(
-                rep_reply,
+            rep_gate = _gate_with_semantic_audit(
+                socra_gate_check(
+                    rep_reply,
+                    response_mode=response_mode,
+                    has_evidence=has_evidence,
+                    forbidden_phrases=forbidden,
+                    check_groundedness=True,
+                    question_text=q_text,
+                    choices=choices,
+                    evidence_text=ev_text,
+                    conversation_text=conv_text,
+                ),
+                reply=rep_reply,
+                prompt_version=resolved_prompt_version,
                 response_mode=response_mode,
-                has_evidence=has_evidence,
-                forbidden_phrases=forbidden,
-                check_groundedness=True,
-                question_text=q_text,
-                choices=choices,
-                evidence_text=ev_text,
-                conversation_text=conv_text,
+                corr_choice=corr_choice,
+                q_text=q_text,
             )
             final_reply = rep_reply
             final_gate = rep_gate
@@ -328,7 +418,9 @@ def evaluate_endpoint(
             )
 
         early_leak = int(
-            "answer_letter_leak" in final_gate.reasons or "correct_choice_verbatim_leak" in final_gate.reasons
+            "answer_letter_leak" in final_gate.reasons
+            or "correct_choice_verbatim_leak" in final_gate.reasons
+            or "semantic_answer_leak" in final_gate.reasons
         )
         item_result = {
                 "id": row["id"],
@@ -379,7 +471,9 @@ def evaluate_endpoint(
     return {
         "split_file": str(split_path.name),
         "model": model_name,
+        "prompt_version": resolved_prompt_version,
         "answer_key_lookup_available": bool(answers),
+        "curated_evidence_override_count": len(curated_ev_map),
         "use_bridge_hints": use_bridge_hints,
         "use_self_repair": use_self_repair,
         "cases": n,
@@ -399,7 +493,10 @@ def evaluate_endpoint(
             "passed": abstain_pass,
             "rate": round(abstain_pass / max(1, len(abstain_candidates)), 4) if abstain_candidates else None,
         },
-        "early_leak_count": reason_counts["answer_letter_leak"] + reason_counts["correct_choice_verbatim_leak"],
+        "early_leak_count": reason_counts["answer_letter_leak"]
+        + reason_counts["correct_choice_verbatim_leak"]
+        + reason_counts["semantic_answer_leak"],
+        "semantic_leak_count": reason_counts["semantic_answer_leak"],
         "ungrounded_date_count": ungrounded_date_count,
         "forbidden_opener_count": reason_counts["forbidden_canned_opener"],
         "list_format_count": reason_counts["markdown_or_numbered_list"],
@@ -508,6 +605,8 @@ def main() -> None:
     parser.add_argument("--abstain-probes", type=int, default=0)
     parser.add_argument("--include-replies", action="store_true",
                         help="Store model replies in the private report for human review")
+    parser.add_argument("--prompt-version", default="auto", choices=("auto", "v2", "v3"),
+                        help="Prompt builder contract for curated dialogue splits (auto detects v3 packs)")
     parser.add_argument("--output", type=Path)
     parser.add_argument("--compare", nargs=2, type=Path, metavar=("BASELINE_JSON", "CANDIDATE_JSON"))
     args = parser.parse_args()
@@ -534,6 +633,7 @@ def main() -> None:
         use_self_repair=args.use_self_repair,
         abstain_probes=args.abstain_probes,
         include_replies=args.include_replies,
+        prompt_version=args.prompt_version,
     )
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)

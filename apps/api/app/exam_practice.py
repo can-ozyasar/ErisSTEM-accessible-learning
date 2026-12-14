@@ -879,6 +879,10 @@ class ExamStore:
         learner_response = request.learner_response or (record.get("review_attempts", {}).get(question_id) or {}).get("reason", "")
         coach_histories = dict(record.get("coach_histories", {}))
         prior_history = list(coach_histories.get(question_id, []))
+        from .deepseek_exam_coach import hint, teach, wants_explanation
+        # Real-teacher switch: exam is already finished, so a stuck learner is taught, not quizzed again.
+        explain_mode = wants_explanation(learner_response) or request.turn >= 4
+        correct_letter = "ABCDE"[task["correct"]]
         context = CoachContext(
             question_id=question_id,
             question_text=task["question"],
@@ -892,6 +896,8 @@ class ExamStore:
             conversation=prior_history,
             choices=tuple(task.get("choices") or ()),
             contrast_evidence=evidence_by_role.get("contrast"),
+            correct_letter=correct_letter,
+            response_mode="direct_explanation" if explain_mode else "guided_retry",
         )
         stage_prev = None if request.turn == 1 else "ipucu_ver"
         reply = build_coach_reply(
@@ -905,7 +911,7 @@ class ExamStore:
         )
         text = reply.student_prompt
         # Prevent deterministic fallback from repeating the exact same prompt on turns 2..8
-        if request.turn >= 2 and prior_history:
+        if request.turn >= 2 and prior_history and reply.provider != "local_llm":
             prev_coach_texts = {item.get("content", "").strip() for item in prior_history if item.get("role") == "Koç"}
             if text.strip() in prev_coach_texts:
                 primary_quote = (evidence_by_role.get("primary") or next((item["quote"] for item in evidence), "")).strip()
@@ -920,10 +926,6 @@ class ExamStore:
         provider = "local"
         external_requested = bool(request.external_coach_consent)
         external_fallback_reason: str | None = None
-        from .deepseek_exam_coach import hint, teach, wants_explanation
-        # Real-teacher switch: exam is already finished, so a stuck learner is taught, not quizzed again.
-        explain_mode = wants_explanation(learner_response) or request.turn >= 4
-        correct_letter = "ABCDE"[task["correct"]]
         provider_detail_override: str | None = None
         if external_requested:
             generated = (teach(context, learner_response, task["correct"]) if explain_mode
@@ -933,7 +935,7 @@ class ExamStore:
                 provider = "deepseek"
             else:
                 external_fallback_reason = "deepseek_unavailable_or_rejected"
-        if explain_mode and provider != "deepseek" and (task.get("explanation") or "").strip():
+        if explain_mode and provider != "deepseek" and reply.provider != "local_llm" and (task.get("explanation") or "").strip():
             # Reviewed, source-bound explanation: never the same riddle again.
             text = (f"Doğru cevap {correct_letter} şıkkı: {task['choices'][task['correct']]}. "
                     f"{task['explanation'].strip()} İstersen Kaynak kanıtı sekmesinden MEB metnini dinleyebilirsin.")

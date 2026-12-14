@@ -55,6 +55,24 @@ export function parseTurkishNumber(text: string): number | null {
   return index === words.length && total > 0 ? total : null;
 }
 
+const SPOKEN_CHOICE_MAP: Record<string, "A" | "B" | "C" | "D" | "E"> = {
+  a: "A", aa: "A",
+  b: "B", be: "B",
+  c: "C", ce: "C", ç: "C", çe: "C",
+  d: "D", de: "D",
+  e: "E", ee: "E",
+};
+
+export function extractTurkishChoiceLetter(text: string): "A" | "B" | "C" | "D" | "E" | null {
+  const norm = normalizeVoiceText(text);
+  if (!norm) return null;
+  if (SPOKEN_CHOICE_MAP[norm]) return SPOKEN_CHOICE_MAP[norm];
+  const m = norm.match(/\b(aa|a|be|b|ce|çe|ç|c|de|d|ee|e)\s+(?:şıkkı|seçeneği|şık|seçenek|olsun|seç|işaretle|diyorum|oku|dinle|ne|yı|yi|yu|yü)\b/)
+    ?? norm.match(/\b(?:şık|seçenek|cevabım|yanıtım|seçimim)\s+(aa|a|be|b|ce|çe|ç|c|de|d|ee|e)\b/);
+  if (m) return SPOKEN_CHOICE_MAP[m[1]] ?? null;
+  return null;
+}
+
 /**
  * Extracts a Turkish number from anywhere inside a natural spoken phrase
  * (e.g. "otuz dakika falan" -> 30, "on beş dakka olsun" -> 15, "yarım saat" -> 30, "12. olsun" -> 12).
@@ -64,8 +82,21 @@ export function extractTurkishNumber(text: string): number | null {
   if (!norm) return null;
   const direct = parseTurkishNumber(norm);
   if (direct !== null) return direct;
+  const yearDigit = norm.match(/\b(20\d{2})\b/);
+  if (yearDigit) return Number(yearDigit[1]);
+  // Whisper/Turkish locale often splits 4-digit years as "2.022" -> "2 022" or "20 22"
+  const splitYear = norm.match(/\b(?:2\s+0([12]\d)|20\s+([12]\d))\b/);
+  if (splitYear) return 2000 + Number(splitYear[1] ?? splitYear[2]);
+  const spokenYear = norm.match(/\b(?:iki\s*bin|2\s*bin)\s+([a-zçğıöşü0-9]+(?:\s+[a-zçğıöşü0-9]+)?)\b/);
+  if (spokenYear) {
+    const tail = parseTurkishNumber(spokenYear[1]);
+    if (tail !== null && tail >= 10 && tail <= 30) return 2000 + tail;
+  }
   const digitMatch = norm.match(/\b(\d{1,3})\b/);
   if (digitMatch) return Number(digitMatch[1]);
+  const gluedDigit = norm.match(/\b(\d{1,3})(?:dakika|dakka|dk)\b/);
+  if (gluedDigit) return Number(gluedDigit[1]);
+  if (/çeyrek\s+saat/.test(norm)) return 15;
   if (/yarım\s+saat/.test(norm)) return 30;
   if (/bir\s+buçuk\s+saat/.test(norm)) return 90;
   if (/\bbir\s+saat\b/.test(norm)) return 60;
@@ -78,6 +109,36 @@ export function extractTurkishNumber(text: string): number | null {
     }
   }
   return null;
+}
+
+/**
+ * Extracts exam duration in minutes from phrases like "30 dakika", "otuz dakika",
+ * "bir 30 dakika", "30dk", or "yarım saat", prioritizing the number directly before "dakika/dk".
+ */
+export function extractDurationMinutes(text: string): number | null {
+  const norm = normalizeVoiceText(text);
+  if (!norm) return null;
+  if (/çeyrek\s+saat/.test(norm)) return 15;
+  if (/yarım\s+saat/.test(norm)) return 30;
+  if (/bir\s+buçuk\s+saat/.test(norm)) return 90;
+  if (/\bbir\s+saat\b/.test(norm)) return 60;
+
+  // Prefer digits immediately preceding dakika/dakka/dk (so "bir 30 dakika" -> 30, not 1)
+  const digitBeforeUnit = norm.match(/(\d{1,3})\s*(?:dakika|dakka|dk)\b/);
+  if (digitBeforeUnit) return Number(digitBeforeUnit[1]);
+
+  // Prefer Turkish number words immediately preceding dakika/dakka/dk (so "bi otuz dakika" -> 30, not 1)
+  const wordsBeforeUnit = norm.match(/([a-zçğıöşü]+(?:\s+[a-zçğıöşü]+){0,2})\s+(?:dakika|dakka|dk)\b/);
+  if (wordsBeforeUnit) {
+    const tokens = wordsBeforeUnit[1].split(" ");
+    for (let len = Math.min(3, tokens.length); len >= 1; len--) {
+      const tail = tokens.slice(tokens.length - len).join(" ");
+      const parsed = parseTurkishNumber(tail);
+      if (parsed !== null) return parsed;
+    }
+  }
+
+  return extractTurkishNumber(norm);
 }
 
 /** Strict parser preserved for deterministic benchmark testing. */
@@ -207,12 +268,12 @@ export function parseNaturalVoiceCommand(transcript: string): VoiceIntent | null
   if (/soru\s*banka|banka(?:ya|yı)\s*(?:git|aç|geç)|soru\s+(?:çözmek|çözelim|çözmem|bakalım|pratiği|çalış)|test\s+çöz/.test(text)) return { kind: "open_bank" };
   if (/(?:deneme|döneme|sınav\s+pratiği)/.test(text) && !/(?:bitir|sıfırla|yeni|başka|yeniden|başlat|başla)/.test(text) && /(?:aç|geç|git|çöz|yap|bak|isterim|istiyorum|lazım|gerek|pratiği|tarih)/.test(text)) return { kind: "open_exam" };
   if (/kendimi\s+(?:dene|test\s+et)|ayt\s+tarih\s+deneme/.test(text)) return { kind: "open_exam" };
-  if (/provay[ıi] başlat|denemey?[ie]?\s*(?:başlat|başla)|sınav[ıi]?\s*(?:başlat|başla)|^(?:başlat|başla)$/.test(text)) return { kind: "start_exam" };
+  if (/provay[ıi] başlat|denemey?[ie]?\s*(?:başlat|başla)|sınav[ıi]?\s*(?:başlat|başla)|^(?:hadi\s+)?(?:başlat|başla|başlayalım|başlar|başta)$/.test(text)) return { kind: "start_exam" };
   if (/not (?:al|tut|yaz|defter)|yazma (?:alan|ekran|mod)|braille/.test(text)) return { kind: "open_writing" };
   if (/yeni deneme|başka deneme|denemeyi (?:sıfırla|yeniden başlat)|tekrar dene/.test(text)) return { kind: "restart_exam" };
 
-  // Deneme/test catalog selection by voice: "8. deneme", "çıkmış sorular", "2022 ayt", "tarama testi 3", "dört dörtlük"
-  const packMatch = text.match(/^(?:(\d{1,2}|[a-zçğıöşü]+)\s*(?:inci|ıncı|uncu|üncü)?\s*)?(denemey?[ie]?|deneme kitab[ıi]?|çıkmış(?: sorular)?|tarama(?: testi)?|dört dörtlük)(?:\s*(\d{1,2}|[a-zçğıöşü]+))?(?:(?:y[ıi]|n[ıi]|n[iu])?\s*(?:aç|seç|geç))?$/);
+  // Deneme/test catalog selection by voice: "8. deneme", "8. denemeyi çözelim", "çıkmış sorular", "2022 ayt", "tarama testi 3", "dört dörtlük"
+  const packMatch = text.match(/^(?:(\d{1,2}|[a-zçğıöşü]+)\s*(?:inci|ıncı|uncu|üncü)?\s*)?(denemey?[ie]?|deneme kitab[ıi]?|çıkmış(?: sorular)?|tarama(?: testi)?|dört dörtlük)(?:\s*(\d{1,2}|[a-zçğıöşü]+))?(?:(?:y[ıi]|n[ıi]|n[iu])?\s*(?:aç|seç|geç|çöz|çözelim|çözmek istiyorum|olsun|istiyorum))?$/);
   if (packMatch && !/denemeyi (?:bitir|başlat|sıfırla)/.test(text)) {
     const rawNum = packMatch[1] ?? packMatch[3];
     const parsedNum = rawNum ? parseTurkishNumber(rawNum) : null;
@@ -238,16 +299,18 @@ export function parseNaturalVoiceCommand(transcript: string): VoiceIntent | null
   if (/(?:tüm |bütün )?(?:şıklar[ıi]?|ışıklar[ıi]?|sıklar[ıi]?|çıklar[ıi]?|seçenekler[iı]?)\s*(?:oku(?:r|yun|sana|yalım|yabilir)?|dinle|seslendir|söyle|göster|aç|say|neler|ne)?$/.test(text)) return { kind: "show_choices" };
   if (/(?:şıklar[ıi]?|ışıklar[ıi]?|sıklar[ıi]?|seçenekler[iı]?)\s*(?:oku|dinle|seslendir|okur|okusana|okuyalım|söyle|göster|aç|say)/.test(text)) return { kind: "show_choices" };
 
-  // Natural choice reading & selection: "a şıkkını bir daha oku", "b ne diyor", "c şıkkını işaretle", "d olsun"
-  const readChoiceNat = text.match(/^(?:([a-e]) (?:şıkkı|seçeneği)(?:nı|ni|nu|nü)?(?: (?:bir daha|bi daha|bidaha|tekrar))?(?: oku(?:r|yun|sana)?| dinle| seslendir| ne diyor| neydi)?|([a-e])(?: yi| yı)? (?:(?:bir daha|bi daha|bidaha|tekrar) )?(?:oku(?:r|yun|sana)?|dinle|ne diyor|neydi)|(?:şık|seçenek) ([a-e])(?: yı| yi| yu| yü)? (?:(?:bir daha|bi daha|bidaha|tekrar) )?(?:dinle|oku(?:r|yun|sana)?))$/);
+  // Natural choice reading & selection: "a şıkkını bir daha oku", "ce şıkkını seç", "b ne diyor", "c şıkkını işaretle", "d olsun"
+  const readChoiceNat = text.match(/^(?:(aa|a|be|b|ce|çe|ç|c|de|d|ee|e) (?:şıkkı|seçeneği)(?:nı|ni|nu|nü)?(?: (?:bir daha|bi daha|bidaha|tekrar))?(?: oku(?:r|yun|sana)?| dinle| seslendir| ne diyor| neydi)|(aa|a|be|b|ce|çe|ç|c|de|d|ee|e)(?: yi| yı)? (?:(?:bir daha|bi daha|bidaha|tekrar) )?(?:oku(?:r|yun|sana)?|dinle|ne diyor|neydi)|(?:şık|seçenek) (aa|a|be|b|ce|çe|ç|c|de|d|ee|e)(?: yı| yi| yu| yü)? (?:(?:bir daha|bi daha|bidaha|tekrar) )?(?:dinle|oku(?:r|yun|sana)?))$/);
   if (readChoiceNat) {
-    const letter = (readChoiceNat[1] ?? readChoiceNat[2] ?? readChoiceNat[3]).toUpperCase() as "A" | "B" | "C" | "D" | "E";
-    return { kind: "read_choice", label: letter };
+    const rawL = readChoiceNat[1] ?? readChoiceNat[2] ?? readChoiceNat[3];
+    const letter = SPOKEN_CHOICE_MAP[rawL];
+    if (letter) return { kind: "read_choice", label: letter };
   }
-  const selectChoiceNat = text.match(/^(?:([a-e]) (?:şıkkı|seçeneği)(?:nı|ni|nu|nü)? (?:seç|işaretle|olsun|seçer misin|işaretler misin)|([a-e])(?: yi| yı)? işaretle|(?:cevabım|yanıtım|seçimim) ([a-e])|([a-e]) (?:olsun|diyorum)|şık ([a-e]))$/);
+  const selectChoiceNat = text.match(/^(?:(aa|a|be|b|ce|çe|ç|c|de|d|ee|e) (?:şıkkı|seçeneği)(?:nı|ni|nu|nü)? (?:seç|işaretle|olsun|seçer misin|işaretler misin|seçelim|işaretleyelim)|(aa|a|be|b|ce|çe|ç|c|de|d|ee|e)(?: yi| yı)? (?:seç|işaretle)|(?:cevabım|yanıtım|seçimim) (aa|a|be|b|ce|çe|ç|c|de|d|ee|e)|(aa|a|be|b|ce|çe|ç|c|de|d|ee|e) (?:olsun|diyorum)|şık (aa|a|be|b|ce|çe|ç|c|de|d|ee|e))$/);
   if (selectChoiceNat) {
-    const letter = (selectChoiceNat[1] ?? selectChoiceNat[2] ?? selectChoiceNat[3] ?? selectChoiceNat[4] ?? selectChoiceNat[5]).toUpperCase() as "A" | "B" | "C" | "D" | "E";
-    return { kind: "select_choice", label: letter };
+    const rawL = selectChoiceNat[1] ?? selectChoiceNat[2] ?? selectChoiceNat[3] ?? selectChoiceNat[4] ?? selectChoiceNat[5];
+    const letter = SPOKEN_CHOICE_MAP[rawL];
+    if (letter) return { kind: "select_choice", label: letter };
   }
 
   // Question / page stepping

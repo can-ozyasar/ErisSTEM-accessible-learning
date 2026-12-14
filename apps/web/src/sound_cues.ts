@@ -57,8 +57,8 @@ export function playCue(kind: CueKind): void {
     const ctx = getAudioContext();
     if (!ctx) return;
     if (kind === "mic_open") {
-      playTone(ctx, 523.25, 0, 0.10, 0.18);
-      playTone(ctx, 698.46, 0.09, 0.14, 0.20);
+      playTone(ctx, 523.25, 0, 0.07, 0.13);
+      playTone(ctx, 698.46, 0.06, 0.09, 0.14);
     } else if (kind === "mic_close") {
       playTone(ctx, 659.25, 0, 0.09, 0.16);
       playTone(ctx, 493.88, 0.08, 0.13, 0.16);

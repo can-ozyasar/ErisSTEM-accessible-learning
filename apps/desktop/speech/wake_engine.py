@@ -37,9 +37,10 @@ COMMAND_TIMEOUT_SEC = 7.5
 ECHO_COOLDOWN_SEC = 0.20
 COMMAND_ENERGY_SILENCE_SEC = 0.85
 WHISPER_INITIAL_PROMPT = (
-    "ErişSTEM tarih deneme sınav soru bankası kitap soruyu bir daha oku şıkları oku "
+    "ErişSTEM başla devam et tarih deneme sınav soru bankası kitap soruyu bir daha oku şıkları oku "
     "A şıkkını oku B şıkkını işaretle C şıkkını seç D E evet hayır onayla "
-    "sonraki soru önceki soru 5 dakika 10 dakika 15 dakika 30 dakika deneme kitabı çıkmış sorular."
+    "sonraki soru önceki soru 5 dakika 10 dakika 15 dakika 30 dakika tam süre "
+    "deneme kitabı çıkmış sorular 2018 2019 2020 2021 2022 2023 2024 2025 2026 Tarih 1 Tarih 2."
 )
 
 # Normalized Turkish wake triggers (including common acoustic variants of "Eriş")
@@ -173,6 +174,7 @@ class WakeSpeechEngine:
         self.wake_enabled = False
         self.command_mode = False
         self.command_started_at = 0.0
+        self.reset_command_state = False
         self.muted = False
         self.unmuted_at = 0.0
         self.running = True
@@ -221,7 +223,7 @@ class WakeSpeechEngine:
         try:
             pcm = b"".join(chunks)
             audio = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768.0
-            if audio.size < int(SAMPLE_RATE * 0.25):
+            if audio.size < int(SAMPLE_RATE * 0.16):
                 return fallback_text
             segments, _ = model.transcribe(  # type: ignore[attr-defined]
                 audio,
@@ -296,9 +298,10 @@ class WakeSpeechEngine:
                     emit("state", wakeEnabled=False, stage="idle")
                 elif action == "listen_once":
                     self.muted = False
-                    self.unmuted_at = time.monotonic() + 0.08
+                    self.unmuted_at = time.monotonic() + 0.04
                     self.command_mode = True
                     self.command_started_at = time.monotonic()
+                    self.reset_command_state = True
                     emit("state", wakeEnabled=self.wake_enabled, stage="listening_command")
                 elif action == "set_muted":
                     next_muted = bool(cmd.get("muted"))
@@ -329,6 +332,18 @@ class WakeSpeechEngine:
                 is_muted = self.muted or (time.monotonic() < self.unmuted_at)
                 in_command_mode = self.command_mode
                 cmd_elapsed = time.monotonic() - self.command_started_at if in_command_mode else 0.0
+                do_reset_cmd = self.reset_command_state
+                if do_reset_cmd:
+                    self.reset_command_state = False
+
+            if do_reset_cmd:
+                pre_roll.clear()
+                utterance_chunks.clear()
+                command_chunks.clear()
+                recognizer = None
+                decoding_active = False
+                command_had_speech = False
+                wake_emitted_in_utterance = False
 
             if in_command_mode and cmd_elapsed > COMMAND_TIMEOUT_SEC:
                 with self.lock:
@@ -455,7 +470,7 @@ class WakeSpeechEngine:
                     emit("partial", text=clean_partial or clean_text)
                 silence_for = now - last_speech_at
                 vosk_done = (accepted and clean_text) or (clean_text and silence_for >= COMMAND_SILENCE_SEC)
-                energy_done = command_had_speech and silence_for >= COMMAND_ENERGY_SILENCE_SEC and len(command_chunks) >= 6
+                energy_done = command_had_speech and silence_for >= COMMAND_ENERGY_SILENCE_SEC and len(command_chunks) >= 4
                 if vosk_done or energy_done:
                     final_raw = clean_text if accepted else normalize_tr(json.loads(recognizer.FinalResult()).get("text", ""))
                     final_text = final_raw.replace("[unk]", "").strip()

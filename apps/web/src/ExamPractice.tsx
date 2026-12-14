@@ -4,7 +4,7 @@ import { useLearningSpeech } from "./useLearningSpeech";
 import { LocalDictation } from "./LocalDictation";
 import { guideSpeak, useVoiceCaneScreen } from "./VoiceCane";
 import { playCue } from "./sound_cues";
-import { extractTurkishNumber, normalizeVoiceText, type VoiceIntent } from "./voice_commands";
+import { extractDurationMinutes, extractTurkishChoiceLetter, extractTurkishNumber, normalizeVoiceText, type VoiceIntent } from "./voice_commands";
 
 type Slot = { id: string; title: string; base_minutes: number; extra_minutes: number };
 type Profile = { id: string; title: string; year: number; verified_at: string; source_url: string; source_section: string; arrangement: string; slots: Slot[] };
@@ -165,6 +165,7 @@ export function ExamPractice({ api, onBack }: { api: string; onBack: () => void 
   const [audioStatus, setAudioStatus] = useState<Record<string, PackAudioProgress>>({});
   const [selectedCategoryId, setSelectedCategoryId] = useState("");
   const [selectedPackId, setSelectedPackId] = useState("");
+  const [pendingExamYear, setPendingExamYear] = useState<number | null>(null);
   const [setupStep, setSetupStep] = useState<"category" | "pack" | "duration" | "confirm">("category");
   const [resultFilter, setResultFilter] = useState<"all" | "missed">("missed");
   const [reviewIndex, setReviewIndex] = useState(0);
@@ -626,29 +627,33 @@ export function ExamPractice({ api, onBack }: { api: string; onBack: () => void 
     setStatus("");
   };
 
-  const selectPackByVoice = (query: string, num?: number) => {
+  const selectPackByVoice = (query: string, num?: number, silent = false): CatalogPack | null => {
     if (!availability?.catalog_enabled || !availability.packs?.length) {
-      speak("Şu anda tek deneme paketi hazır. Başlatmak için başlat diyebilirsin.");
-      return;
+      if (!silent) guideSpeak("Deneme seçildi. Süre olarak kaç dakika yapalım? Beş, on, on beş veya otuz dakika diyebilirsin.", true);
+      return null;
     }
     let catFilter = "";
     if (/çıkmış|2018|2019|2020|2021|2022|2023|2024|2025|2026/.test(query)) catFilter = "cikmis_sorular";
     else if (/tarama/.test(query)) catFilter = "tarama_testleri";
     else if (/dört dörtlük/.test(query)) catFilter = "dort_dortluk";
-    else if (/deneme/.test(query)) catFilter = "deneme_kitabi";
+    else if (/deneme kitab/.test(query)) catFilter = "deneme_kitabi";
+    else if (selectedCategoryId) catFilter = selectedCategoryId;
 
     const pool = catFilter ? availability.packs.filter(p => p.category_id === catFilter) : availability.packs;
     let chosen = pool[0] ?? availability.packs[0];
     if (num) {
-      const byNum = pool.find(p => p.title.includes(`${num}.`) || p.title.includes(String(num)) || p.pack_id.includes(String(num)));
-      if (byNum) chosen = byNum;
+      const byYearOrTitle = pool.find(p => p.title.includes(`${num}.`) || p.title.includes(String(num)) || p.pack_id.includes(String(num)));
+      const byIndex = num >= 1 && num <= pool.length ? pool[num - 1] : undefined;
+      if (byYearOrTitle) chosen = byYearOrTitle;
+      else if (byIndex) chosen = byIndex;
     }
-    if (chosen) {
+    if (chosen && !silent) {
       setSelectedCategoryId(chosen.category_id);
       setSelectedPackId(chosen.pack_id);
       playCue("select");
-      speak(`${chosen.title} seçildi, ${chosen.question_count} soru hazır. Başlamak için başlat diyebilirsin.`);
+      guideSpeak("Deneme seçildi. Süre olarak kaç dakika yapalım? Beş, on, on beş veya otuz dakika diyebilirsin.", true);
     }
+    return chosen ?? null;
   };
 
   const cleanSpokenPackTitle = (title: string) =>
@@ -662,31 +667,39 @@ export function ExamPractice({ api, onBack }: { api: string; onBack: () => void 
 
   const chooseWizardCategory = (category: CatalogCategory) => {
     setSelectedCategoryId(category.id);
+    setPendingExamYear(null);
     const firstInCat = availability?.packs?.find(item => item.category_id === category.id);
     if (firstInCat) setSelectedPackId(firstInCat.pack_id);
     setSetupStep("pack");
     playCue("select");
-    guideSpeak("Kaynak seçildi. Hangi denemeyi veya testi çözmek istersin? Birinci, ikinci gibi bir numara söyleyebilirsin.", true);
+    if (category.id === "cikmis_sorular") {
+      guideSpeak("Çıkmış sorular seçildi. Hangi yılın denemesini çözmek istersin? 2018 ile 2026 arasında bir yıl söyleyebilirsin.", true);
+    } else {
+      guideSpeak("Kaynak seçildi. Hangi denemeyi veya testi çözmek istersin? Birinci, ikinci gibi bir numara söyleyebilirsin.", true);
+    }
   };
 
   const chooseWizardPack = (pack: CatalogPack) => {
     setSelectedCategoryId(pack.category_id);
     setSelectedPackId(pack.pack_id);
+    setPendingExamYear(null);
     setSetupStep("duration");
     playCue("select");
     guideSpeak("Deneme seçildi. Süre olarak kaç dakika yapalım? Beş, on, on beş veya otuz dakika diyebilirsin.", true);
   };
 
   const chooseWizardDuration = (choice: number | "full") => {
-    if (choice === "full") {
+    let spokenDuration = "Tam sınav süresi";
+    if (choice === "full" || choice > 60) {
       setMode("full");
     } else {
       setMode("short");
       setMinutes(choice);
+      spokenDuration = `${choice} dakika`;
     }
     setSetupStep("confirm");
     playCue("select");
-    guideSpeak("Süre ayarlandı. Denemen hazır. Onaylıyor musun, başlatayım mı?", true);
+    guideSpeak(`${spokenDuration} ayarlandı. Denemen hazır. Onaylıyor musun, başlatayım mı?`, true);
   };
 
   const stepBackWizard = () => {
@@ -712,8 +725,39 @@ export function ExamPractice({ api, onBack }: { api: string; onBack: () => void 
         if (setupStep === "confirm" || command.kind === "start_exam") void startSession();
         else speak("Önce seçimi tamamla, ardından başlat diyebilirsin.");
       } else if (command.kind === "select_pack") {
-        selectPackByVoice(command.query, command.number);
-        setSetupStep("duration");
+        if (!command.number && availability?.categories?.length) {
+          let catId = "";
+          if (/çıkmış/.test(command.query)) catId = "cikmis_sorular";
+          else if (/tarama/.test(command.query)) catId = "tarama_testleri";
+          else if (/dört dörtlük/.test(command.query)) catId = "dort_dortluk";
+          else if (/deneme/.test(command.query)) catId = "deneme_kitabi";
+          const cat = availability.categories.find(c => c.id === catId);
+          if (cat) {
+            chooseWizardCategory(cat);
+            return;
+          }
+        }
+        // If user said a year like "2018" without specifying Tarih 1 vs Tarih 2, ask which paper!
+        if (command.number && command.number >= 2015) {
+          const yearMatches = (availability?.packs ?? []).filter(p => p.title.includes(String(command.number)));
+          const wantsTwo = /\b(2|iki|ikinci)\b/.test(command.query.replace(String(command.number), ""));
+          const wantsOne = /\b(1|bir|birinci)\b/.test(command.query.replace(String(command.number), ""));
+          if (yearMatches.length > 1 && !wantsOne && !wantsTwo) {
+            setSelectedCategoryId("cikmis_sorular");
+            setSetupStep("pack");
+            setPendingExamYear(command.number);
+            playCue("select");
+            guideSpeak("Bu yıl için Tarih 1 ve Tarih 2 var. Hangisini çözmek istersin? Tarih 1 veya Tarih 2 diyebilirsin.", true);
+            return;
+          }
+          if (yearMatches.length > 1 && (wantsOne || wantsTwo)) {
+            const targetPaper = wantsTwo ? "2" : "1";
+            const exact = yearMatches.find(p => p.title.includes(`Tarih-${targetPaper}`) || p.title.includes(`Tarih ${targetPaper}`)) ?? yearMatches[wantsTwo ? 1 : 0];
+            if (exact) { chooseWizardPack(exact); return; }
+          }
+        }
+        const chosenPack = selectPackByVoice(command.query, command.number, true);
+        if (chosenPack) chooseWizardPack(chosenPack);
       } else if (command.kind === "read_selected") {
         if (setupStep === "category") speak("Adım bir: Hangi kaynaktan çözmek istersin? Deneme kitabı, çıkmış sorular, tarama testleri veya dört dörtlük diyebilirsin.");
         else if (setupStep === "pack") speak("Adım iki: Hangi denemeyi veya testi çözmek istersin? Birinci, ikinci veya yıl söyleyebilirsin.");
@@ -918,12 +962,12 @@ export function ExamPractice({ api, onBack }: { api: string; onBack: () => void 
     if (command.kind === "stop_audio") stopAllSpeech();
   };
 
-  const handleExamFreeText = (spokenSentence: string) => {
+  const handleExamFreeText = (spokenSentence: string): boolean => {
     if (!exam) {
       const norm = normalizeVoiceText(spokenSentence);
       if (/^(?:geri|önceki|geri dön|değiştir|hayır)$/.test(norm)) {
         stepBackWizard();
-        return;
+        return true;
       }
       if (setupStep === "category" && availability?.categories?.length) {
         const cats = availability.categories;
@@ -941,80 +985,122 @@ export function ExamPractice({ api, onBack }: { api: string; onBack: () => void 
         });
         const chosen = byName ?? byNum;
         if (chosen) {
+          // If the learner named both a category AND a pack number (e.g. "8. denemeyi çözelim"), jump straight to that pack!
+          if (byName && num && num >= 1) {
+            const catPool = (availability.packs ?? []).filter(p => p.category_id === chosen.id);
+            const targetPack = num <= catPool.length ? catPool[num - 1] : undefined;
+            if (targetPack) {
+              chooseWizardPack(targetPack);
+              return true;
+            }
+          }
           chooseWizardCategory(chosen);
-          return;
+          return true;
         }
         if (num && num > cats.length) {
           guideSpeak(`Toplam ${cats.length} kaynak var. 1 ile ${cats.length} arasında bir numara veya kaynak adı söyleyebilirsin.`, true);
-          return;
+          return true;
         }
-        guideSpeak("Hangi kaynaktan çözmek istersin? Deneme kitabı, çıkmış sorular, tarama testleri veya dört dörtlük diyebilirsin.", true);
-        return;
+        // Unrecognized freeform phrase -> let Tier 2 (BERTurk ONNX) classify it first!
+        return false;
       }
       if (setupStep === "pack" && categoryPacks.length) {
-        const yearMatch = norm.match(/\b(20\d{2})\b/);
-        const num = yearMatch ? Number(yearMatch[1]) : extractTurkishNumber(norm);
+        if (pendingExamYear) {
+          const yearMatches = categoryPacks.filter(p => p.title.includes(String(pendingExamYear)));
+          const wantsTwo = /\b(2|iki|ikinci)\b/.test(norm);
+          const wantsOne = /\b(1|bir|birinci)\b/.test(norm);
+          if (yearMatches.length && (wantsOne || wantsTwo)) {
+            const targetPaper = wantsTwo ? "2" : "1";
+            const exact = yearMatches.find(p => p.title.includes(`Tarih-${targetPaper}`) || p.title.includes(`Tarih ${targetPaper}`)) ?? yearMatches[wantsTwo ? 1 : 0];
+            if (exact) { chooseWizardPack(exact); return true; }
+          }
+        }
+        let num = extractTurkishNumber(norm);
+        if (selectedCategoryId === "cikmis_sorular" && num !== null && num >= 18 && num <= 26 && (num > categoryPacks.length || /yıl/.test(norm))) {
+          num = 2000 + num;
+        }
+        if (num && num >= 2015) {
+          const yearMatches = categoryPacks.filter(p => p.title.includes(String(num)));
+          const rest = norm.replace(String(num), "").replace(/iki\s+bin\s+[a-zçğıöşü]+(?:\s+[a-zçğıöşü]+)?/, "");
+          const wantsTwo = /\b(2|iki|ikinci)\b/.test(rest);
+          const wantsOne = /\b(1|bir|birinci)\b/.test(rest);
+          if (yearMatches.length > 1 && !wantsOne && !wantsTwo) {
+            setPendingExamYear(num);
+            playCue("select");
+            guideSpeak("Bu yıl için Tarih 1 ve Tarih 2 var. Hangisini çözmek istersin? Tarih 1 veya Tarih 2 diyebilirsin.", true);
+            return true;
+          }
+          if (yearMatches.length > 1 && (wantsOne || wantsTwo)) {
+            const targetPaper = wantsTwo ? "2" : "1";
+            const exact = yearMatches.find(p => p.title.includes(`Tarih-${targetPaper}`) || p.title.includes(`Tarih ${targetPaper}`)) ?? yearMatches[wantsTwo ? 1 : 0];
+            if (exact) { chooseWizardPack(exact); return true; }
+          }
+        }
         const byYear = num && num >= 2015 ? categoryPacks.find(p => p.title.includes(String(num))) : undefined;
         const byIdx = num && num >= 1 && num <= categoryPacks.length ? categoryPacks[num - 1] : undefined;
         const byTitle = categoryPacks.find(p => normalizeVoiceText(p.title).includes(norm));
         const chosen = byYear ?? byTitle ?? byIdx;
         if (chosen) {
           chooseWizardPack(chosen);
-          return;
+          return true;
         }
         if (num && num < 2015 && num > categoryPacks.length) {
           guideSpeak(`Bu kaynakta toplam ${categoryPacks.length} test var. 1 ile ${categoryPacks.length} arasında bir numara söyleyebilirsin.`, true);
-          return;
+          return true;
         }
-        guideSpeak(`Hangi denemeyi çözmek istersin? 1 ile ${categoryPacks.length} arasında bir numara söyleyebilirsin.`, true);
-        return;
+        return false;
       }
       if (setupStep === "duration") {
         if (/tam\s*(?:süre|sınav)|süresiz/.test(norm)) {
           chooseWizardDuration("full");
-          return;
+          return true;
         }
-        const num = extractTurkishNumber(norm);
-        if (num && num >= 1 && num <= 120) {
-          chooseWizardDuration(num);
-          return;
+        const num = extractDurationMinutes(norm);
+        if (num && num >= 5 && num <= 120) {
+          chooseWizardDuration(num > 60 ? "full" : num);
+          return true;
         }
-        guideSpeak("Süre olarak kaç dakika yapalım? Beş, on, on beş, otuz dakika veya tam süre diyebilirsin.", true);
-        return;
+        if (num && num >= 1 && num < 5) {
+          guideSpeak("Süre en az beş dakika olabilir. Beş, on, on beş, otuz dakika veya tam süre diyebilirsin.", true);
+          return true;
+        }
+        return false;
       }
       if (setupStep === "confirm") {
+        if (/(?:onaylam|hayır|istemiyorum|istemem|vazgeç|iptal|değiştir|başlatma|başlama|olmaz|değil)/.test(norm)) {
+          stepBackWizard();
+          return true;
+        }
         if (/dakika|dakka|\bdk\b|saat/.test(norm)) {
-          const num = extractTurkishNumber(norm);
-          if (num && num >= 1 && num <= 120) {
-            chooseWizardDuration(num);
-            return;
+          const num = extractDurationMinutes(norm);
+          if (num && num >= 5 && num <= 120) {
+            chooseWizardDuration(num > 60 ? "full" : num);
+            return true;
           }
         }
         if (/tam\s*(?:süre|sınav)|süresiz/.test(norm)) {
           chooseWizardDuration("full");
-          return;
+          return true;
         }
-        if (/evet|onay|tamam|başla|hazır|olur|tabii/.test(norm)) {
+        if (/\b(?:evet|onaylıyorum|onayla|onay|tamam|başla|başlat|başlayalım|hazırım|hazır|olur|tabii)\b/.test(norm)) {
           void startSession();
-          return;
+          return true;
         }
-        guideSpeak("Onaylıyor musun, başlatayım mı? Başlatmak için evet, değiştirmek için geri diyebilirsin.", true);
-        return;
+        return false;
       }
-      speak("Hangi kaynaktan çözmek istersin? Deneme kitabı, çıkmış sorular, tarama testleri veya dört dörtlük diyebilirsin.");
-      return;
+      return false;
     }
     if (exam.state === "finished") {
       const resultsList = exam.results ?? [];
       const activeResult = resultsList[reviewIndex] ?? resultsList[0];
-      if (!activeResult) return;
+      if (!activeResult) return false;
       if (activeResult.correct) {
         speak("Bu soru doğru görünüyor. Yanlışlarına geçmek için sonraki yanlış diyebilirsin.");
-        return;
+        return true;
       }
       if (!activeResult.source_available) {
         speak("Bu soruda onaylı MEB kaynağı olmadığı için koç yanıtı veremiyorum; ama doğru cevabı oku diyebilirsin.");
-        return;
+        return true;
       }
       setOpenReviewId(activeResult.question_id);
       if (activeResult.coach_turns === 0) {
@@ -1026,29 +1112,38 @@ export function ExamPractice({ api, onBack }: { api: string; onBack: () => void 
         const txt = coachReplies[activeResult.question_id]?.text ?? activeResult.coach_text;
         if (txt) speak(txt);
       }
-      return;
+      return true;
     }
-    // Active exam free-form spoken answers ("evet", "hayır", "c", "şıkları oku", "bir daha oku", "oku")
+    // Active exam free-form spoken answers ("evet", "hayır", "c", "ce şıkkını seç", "şıkları oku", "bir daha oku", "oku")
     const activeNorm = normalizeVoiceText(spokenSentence);
     if (exam.state === "active" && question) {
-      if (/(?:hayır|vazgeç|iptal|değiştir|olmasın)/.test(activeNorm) && pendingVoiceAction) {
+      if (/(?:onaylam|hayır|vazgeç|iptal|değiştir|olmasın|istemiyorum|istemem)/.test(activeNorm) && pendingVoiceAction) {
         setPendingVoiceAction(null);
         setExamPromptPhase("after_choices");
         setDraft(exam.answers[question.id] ?? "");
         guideSpeak("Tamam, başka bir şık söyleyebilirsin.", true);
-        return;
+        return true;
       }
-      if (pendingVoiceAction && /(?:evet|tamam|onay|olur|kaydet|eminim|doğru|tabii)/.test(activeNorm)) {
+      if (pendingVoiceAction && /\b(?:evet|tamam|onaylıyorum|onayla|onay|olur|kaydet|eminim|doğru|tabii)\b/.test(activeNorm)) {
         voiceCommand({ kind: "confirm" });
-        return;
+        return true;
       }
-      if (/(?:şık|ışık|sık|çık|seçenek)/.test(activeNorm) && !/\b([a-e])\b/.test(activeNorm)) {
+      const spokenLetter = extractTurkishChoiceLetter(activeNorm);
+      if (spokenLetter) {
+        if (/(?:oku|dinle|seslendir|ne diyor|neydi)/.test(activeNorm) && !/(?:seç|işaretle|olsun|diyorum)/.test(activeNorm)) {
+          voiceCommand({ kind: "read_choice", label: spokenLetter });
+        } else {
+          voiceCommand({ kind: "select_choice", label: spokenLetter });
+        }
+        return true;
+      }
+      if (/(?:şık|ışık|sık|çık|seçenek)/.test(activeNorm)) {
         readAllChoices(askAfterChoices);
-        return;
+        return true;
       }
       if (/(?:soru|bir\s*daha|bidaha|bi\s*daha|bida|tekrar|baştan|yeniden)/.test(activeNorm)) {
         readUnitManual("stem", askAfterStem);
-        return;
+        return true;
       }
       if (/(?:evet|tamam|olur|oku|okuyalım|tabii|lütfen|hadi)/.test(activeNorm)) {
         if (examPromptPhase === "after_stem") {
@@ -1056,16 +1151,11 @@ export function ExamPractice({ api, onBack }: { api: string; onBack: () => void 
         } else {
           readUnitManual("stem", askAfterStem);
         }
-        return;
-      }
-      const singleLetter = activeNorm.match(/^(?:şık\s*)?([a-e])(?:\s+(?:şıkkı|olsun|seç|işaretle))?$/);
-      if (singleLetter) {
-        const letter = singleLetter[1].toUpperCase() as "A" | "B" | "C" | "D" | "E";
-        voiceCommand({ kind: "select_choice", label: letter });
-        return;
+        return true;
       }
     }
-    guideSpeak("Soruyu bir daha oku, şıkları oku, bir şık harfi veya sonraki soru diyebilirsin.", true);
+    // Unrecognized freeform phrase -> hand off to Tier 2 (BERTurk ONNX) for semantic intent classification!
+    return false;
   };
 
   useVoiceCaneScreen({
@@ -1090,7 +1180,16 @@ export function ExamPractice({ api, onBack }: { api: string; onBack: () => void 
       return `Tarih denemesinde ${index + 1}. sorudasın. ${selectedChoiceLetter ? `Şu an ${selectedChoiceLetter} şıkkı seçili.` : "Henüz şık seçmedin."}`;
     },
     whatCanIDo: () => {
-      if (!exam) return "Başlat, sekizinci deneme, çıkmış sorular, soru bankasını aç veya ana menüye dön diyebilirsin.";
+      if (!exam) {
+        if (setupStep === "category") return "Deneme kitabı, çıkmış sorular, tarama testleri, dört dörtlük veya ana menüye dön diyebilirsin.";
+        if (setupStep === "pack") {
+          return selectedCategoryId === "cikmis_sorular"
+            ? "2018 ile 2026 arasında bir yıl söyleyebilir, ya da önceki adıma dönmek için geri diyebilirsin."
+            : "Birinci, ikinci gibi bir test numarası söyleyebilir, ya da önceki adıma dönmek için geri diyebilirsin.";
+        }
+        if (setupStep === "duration") return "Beş dakika, on dakika, on beş dakika, otuz dakika, tam süre veya önceki adıma dönmek için geri diyebilirsin.";
+        return "Başlatmak için evet veya onayla, değiştirmek için hayır veya geri diyebilirsin.";
+      }
       if (exam.state === "finished") return "Sonuçları oku, sonraki yanlış, koçla çözelim, doğru cevabı oku, yeni deneme veya ana menüye dön diyebilirsin.";
       return "Soruyu oku, şıkları oku, B şıkkını seç, onayla, sonraki soru, koçla çözelim veya denemeyi bitir diyebilirsin.";
     },

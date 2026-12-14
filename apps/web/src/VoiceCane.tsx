@@ -91,7 +91,7 @@ export type VoiceCaneScreenConfig = {
   examples: string[];
   available: VoiceKind[];
   onCommand: (command: VoiceIntent) => void;
-  onFreeText?: (spokenSentence: string) => void;
+  onFreeText?: (spokenSentence: string) => void | boolean;
   supportsFreeText?: boolean;
   onGlobalNavigate?: (target: "library" | "exam" | "question-bank" | "history" | "writing") => void;
   hasGlobalNavigate?: boolean;
@@ -191,8 +191,14 @@ export function VoiceCaneProvider({
   useEffect(() => { wakeEnabledRef.current = wakeEnabled; }, [wakeEnabled]);
   useEffect(() => {
     live.current = true;
+    const onGuideSpeak = (event: Event) => {
+      const spoken = (event as CustomEvent<{ text?: string }>).detail?.text?.trim();
+      if (spoken) lastSpokenRef.current = spoken;
+    };
+    window.addEventListener(GUIDE_SPEAK_EVENT, onGuideSpeak);
     return () => {
       live.current = false;
+      window.removeEventListener(GUIDE_SPEAK_EVENT, onGuideSpeak);
       pending.current = null;
       if (browserWakeRestartTimer.current !== null) window.clearTimeout(browserWakeRestartTimer.current);
       if (arrivalTimerRef.current !== null) window.clearTimeout(arrivalTimerRef.current);
@@ -468,23 +474,38 @@ export function VoiceCaneProvider({
       return;
     }
 
-    // Free-form spoken answer directly to the Exam Setup Wizard or Active Exam (single-word ok: "7", "evet", "hayır", "c") or Coach
+    // Free-form contextual short answers (Entry, Exam Setup Wizard, Active Exam, or Coach).
+    // If onFreeText returns `false`, it did not recognize a contextual slot -> fall through to Tier 2 (BERTurk ONNX)!
     const active = configRef.current;
-    const isInteractiveExamScreen = Boolean(active?.screenId.startsWith("exam-setup-") || active?.screenId.startsWith("exam-q-"));
+    const isInteractiveExamScreen = Boolean(
+      active?.screenId === "entry" ||
+      active?.screenId.startsWith("exam-setup-") ||
+      active?.screenId.startsWith("exam-q-")
+    );
     if (active?.supportsFreeText && active.onFreeText && (isInteractiveExamScreen || clean.split(/\s+/).length >= 2)) {
-      playCue("success");
-      active.onFreeText(clean);
-      return;
+      const handled = active.onFreeText(clean);
+      if (handled !== false) {
+        playCue("success");
+        return;
+      }
     }
 
-    // Tier 2: schema-constrained local LLM (Ollama, only kinds allowed on this screen) -> typed validation.
+    // Tier 2: Fine-tuned BERTurk 110M ONNX INT8 local intent router (with safe abstention + typed screen whitelist).
     setStatus(`Anlamlandırılıyor: "${clean}"`);
     const bridge = desktopSpeechBridge();
     const clarify = () => {
       playCue("select");
       const cur = configRef.current;
       const hint = cur?.whatCanIDo() ?? "Neredeyim veya ne yapabilirim diyebilirsin.";
-      speakGuide(`${clarifyText().prefix} ${hint}`);
+      const msg = `${clarifyText().prefix} ${hint}`;
+      lastSpokenRef.current = msg;
+      setStatus(msg);
+      const reopenMic = Boolean(
+        cur?.screenId === "entry" ||
+        cur?.screenId.startsWith("exam-setup-") ||
+        cur?.screenId.startsWith("exam-q-")
+      );
+      guideSpeak(msg, reopenMic);
     };
     const resolveAsync = async (): Promise<VoiceIntent | null> => {
       const payload = {
@@ -718,8 +739,8 @@ export function VoiceCaneProvider({
       setWakeStage("listening_command");
       playCue("mic_open");
       setStatus("Dinliyorum. Ne yapmak istediğini söyle.");
-      // Let the short mic_open beep decay so the mic never hears the cue itself.
-      await new Promise(resolve => window.setTimeout(resolve, 170));
+      // Let the brief mic_open chime finish cleanly (~150 ms) before unmuting the mic so its echo never triggers false speech.
+      await new Promise(resolve => window.setTimeout(resolve, 185));
       if (!live.current) return;
       const res = await bridge.listenOnce();
       if (!res.ok) {

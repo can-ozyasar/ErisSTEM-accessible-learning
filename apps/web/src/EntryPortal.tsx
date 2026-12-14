@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { ExploreSpeech } from "./ExploreSpeech";
 import { VoiceCaneProvider, useVoiceCaneScreen } from "./VoiceCane";
+import { normalizeVoiceText } from "./voice_commands";
 
 function EntryPortalContent() {
   const entryLinkRef = useRef<HTMLAnchorElement | null>(null);
@@ -27,6 +28,27 @@ function EntryPortalContent() {
     whatCanIDo: () => "Başla, denemeyi aç, soru bankasını aç veya tarih kitabını aç diyebilirsin.",
     examples: ["başla", "denemeyi aç", "soru bankasını aç", "neredeyim"],
     available: ["enter_student", "start_exam", "open_exam", "open_bank", "open_history", "open_writing"],
+    supportsFreeText: true,
+    onFreeText: spoken => {
+      const norm = normalizeVoiceText(spoken);
+      if (/\b(?:başla|başlat|başlar|başlayalım|başladım|başta|başa|devam|giriş|gir|girelim|evet|tamam|olur|aç|öğrenci)\b/.test(norm)) {
+        window.location.assign("?mode=student");
+        return true;
+      }
+      if (/deneme|sınav/.test(norm)) {
+        window.location.assign("?mode=student&view=exam");
+        return true;
+      }
+      if (/banka|soru/.test(norm)) {
+        window.location.assign("?mode=student&view=question-bank");
+        return true;
+      }
+      if (/kitap|konu/.test(norm)) {
+        window.location.assign("?mode=student&view=history");
+        return true;
+      }
+      return false;
+    },
     onCommand: command => {
       if (command.kind === "enter_student" || command.kind === "start_exam") {
         window.location.assign("?mode=student");

@@ -90,8 +90,17 @@ def learning_router(store: LearningOperationsStore, exams: ExamStore):
         return summarize_exam_audio_status(exams)
 
     @router.get("/v1/student/exams/coach-capabilities")
-    def coach_capabilities(_: Role = student):
-        return {"external_coach_configured": external_coach_configured()}
+    def coach_capabilities(refresh: int = 0, _: Role = student):
+        from .tutor_coach import probe_local_llm_health
+        local_health = probe_local_llm_health(force=bool(refresh))
+        return {
+            "external_coach_configured": external_coach_configured(),
+            "local_llm_configured": bool(local_health.get("configured")),
+            "local_llm_online": bool(local_health.get("online")),
+            "local_llm_accepted": bool(local_health.get("accepted")),
+            "local_llm_latency_ms": local_health.get("latency_ms"),
+            "local_llm_reason": local_health.get("reason"),
+        }
 
     @router.post("/v1/student/exams/sessions", status_code=201)
     def start_exam(request: ExamCreate, _: Role = student):

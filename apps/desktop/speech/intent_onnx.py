@@ -19,6 +19,11 @@ import onnxruntime as ort
 from tokenizers import Tokenizer
 
 DEFAULT_THRESHOLD = float(os.environ.get("ERISTEM_INTENT_THRESHOLD", "0.55"))
+SENSITIVE_SETTING_KINDS = {
+    "toggle_dark", "toggle_contrast", "text_larger", "text_smaller",
+    "speech_faster", "speech_slower", "disable_explore", "disable_assistant", "disable_wake",
+}
+SENSITIVE_THRESHOLD = 0.88
 
 ONES = {"bir": 1, "iki": 2, "üç": 3, "uc": 3, "dört": 4, "dort": 4, "beş": 5, "bes": 5, "altı": 6, "alti": 6, "yedi": 7, "sekiz": 8, "dokuz": 9}
 TENS = {"on": 10, "yirmi": 20, "otuz": 30, "kırk": 40, "kirk": 40, "elli": 50, "altmış": 60, "altmis": 60, "yetmiş": 70, "yetmis": 70, "seksen": 80, "doksan": 90}
@@ -157,7 +162,8 @@ def main() -> int:
         latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
 
         kind = id2label.get(pred_id, "none")
-        if pred_id == none_id or conf < DEFAULT_THRESHOLD:
+        req_threshold = SENSITIVE_THRESHOLD if kind in SENSITIVE_SETTING_KINDS else DEFAULT_THRESHOLD
+        if pred_id == none_id or conf < req_threshold:
             resp = {"id": req_id, "matched": False, "intent": None, "confidence": round(conf, 3), "provider": "berturk_onnx_int8", "latency_ms": latency_ms}
         elif allowed_kinds and kind not in allowed_kinds:
             resp = {"id": req_id, "matched": False, "intent": None, "confidence": round(conf, 3), "rejected_kind": kind, "provider": "berturk_onnx_int8", "latency_ms": latency_ms}

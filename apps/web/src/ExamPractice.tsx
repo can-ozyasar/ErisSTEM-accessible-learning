@@ -16,11 +16,12 @@ type ExamAvailability = {
   categories?: CatalogCategory[]; packs?: CatalogPack[];
 };
 type PackAudioProgress = { ready: number; total: number; ready_questions: number; total_questions: number };
+type CoachHistoryItem = { role: "Öğrenci" | "Koç"; content: string; provider?: string };
 type Exam = { id: string; revision: number; pack_id?: string; pack_title?: string; profile: Profile; slot: Slot; state: "active" | "finished";
   deadline: number; server_now: number; duration_minutes: number; notice: string;
   questions: { id: string; question: string; choices: { id: string; text: string }[] }[];
   answers: Record<string, string | null>; flags: Record<string, boolean>;
-  results: { question_id: string; answered: boolean; correct: boolean; correct_answer: string | null; explanation: string | null; coach_turns: number; coach_text: string | null; source_available: boolean; source_opened: boolean; review_attempt: { choice_id: string; choice_text: string; reason: string; correct: boolean } | null; answer_visible: boolean }[] | null };
+  results: { question_id: string; answered: boolean; correct: boolean; correct_answer: string | null; explanation: string | null; coach_turns: number; coach_text: string | null; coach_history?: CoachHistoryItem[]; source_available: boolean; source_opened: boolean; review_attempt: { choice_id: string; choice_text: string; reason: string; correct: boolean } | null; answer_visible: boolean }[] | null };
 type CoachReply = {
   stage: string;
   turn: number;
@@ -33,10 +34,14 @@ type CoachReply = {
   external_fallback_reason?: string | null;
 };
 
-function examCoachProviderLabel(reply?: CoachReply): string {
-  if (reply?.provider === "deepseek" || reply?.provider_detail === "deepseek") return "DeepSeek API (Manuel)";
-  if (reply?.provider_detail === "local_llm") return "Yerel 14B Model";
+function providerTagLabel(provider?: string): string {
+  if (provider === "deepseek") return "DeepSeek API (Manuel)";
+  if (provider === "local_llm") return "Yerel 14B Model";
   return "Yerel Güvenli Şablon";
+}
+
+function examCoachProviderLabel(reply?: CoachReply): string {
+  return providerTagLabel(reply?.provider === "deepseek" ? "deepseek" : reply?.provider_detail ?? reply?.provider);
 }
 type SourceCard = { source_id: string; source_title: string; page: number | null; quote: string; role: string };
 const SESSION_KEY = "eristem:exam-session:v1";
@@ -153,6 +158,9 @@ export function ExamPractice({ api, onBack }: { api: string; onBack: () => void 
   const [reviewReasons, setReviewReasons] = useState<Record<string, string>>({});
   const [externalCoachConsent, setExternalCoachConsent] = useState(false);
   const [externalCoachConfigured, setExternalCoachConfigured] = useState(false);
+  const [localLlmOnline, setLocalLlmOnline] = useState<boolean | null>(null);
+  const [localLlmLatencyMs, setLocalLlmLatencyMs] = useState<number | null>(null);
+  const [checkingCoachHealth, setCheckingCoachHealth] = useState(false);
   const [availability, setAvailability] = useState<ExamAvailability | null>(null);
   const [audioStatus, setAudioStatus] = useState<Record<string, PackAudioProgress>>({});
   const [selectedCategoryId, setSelectedCategoryId] = useState("");
@@ -174,15 +182,35 @@ export function ExamPractice({ api, onBack }: { api: string; onBack: () => void 
   const unsaved = !!exam && !!question && draft !== (exam.answers[question.id] ?? "");
   const remaining = exam?.state === "active" ? Math.max(0, Math.ceil(exam.deadline - (clock - offset) / 1000)) : 0;
 
+  const refreshCoachHealth = useCallback(async (force = false) => {
+    setCheckingCoachHealth(true);
+    try {
+      const response = await fetch(`${api}/v1/student/exams/coach-capabilities${force ? "?refresh=1" : ""}`, {
+        headers: { "X-Role": "student" },
+      });
+      if (!response.ok) return;
+      const data = await response.json() as {
+        external_coach_configured?: boolean;
+        local_llm_online?: boolean;
+        local_llm_latency_ms?: number | null;
+      };
+      if (mounted.current) {
+        setExternalCoachConfigured(data.external_coach_configured === true);
+        setLocalLlmOnline(data.local_llm_online === true);
+        setLocalLlmLatencyMs(typeof data.local_llm_latency_ms === "number" ? data.local_llm_latency_ms : null);
+      }
+    } catch {
+      if (mounted.current) setLocalLlmOnline(false);
+    } finally {
+      if (mounted.current) setCheckingCoachHealth(false);
+    }
+  }, [api]);
+
   useEffect(() => {
     const controller = new AbortController();
     mounted.current = true;
     const headers = { "X-Role": "student" };
-    void fetch(`${api}/v1/student/exams/coach-capabilities`, { headers, signal: controller.signal }).then(async response => {
-      if (!response.ok) return;
-      const data = await response.json() as { external_coach_configured?: boolean };
-      if (!controller.signal.aborted) setExternalCoachConfigured(data.external_coach_configured === true);
-    }).catch(() => { /* Local coach remains available. */ });
+    void refreshCoachHealth(false);
     void fetch(`${api}/v1/student/exams/availability`, { headers, signal: controller.signal }).then(async response => {
       if (!response.ok) throw new Error("availability");
       const data = await response.json() as ExamAvailability;
@@ -365,7 +393,7 @@ export function ExamPractice({ api, onBack }: { api: string; onBack: () => void 
       const data = await response.json() as { reply: CoachReply; exam: Exam };
       if (mounted.current) {
         setCoachReplies(current => ({ ...current, [questionId]: data.reply }));
-        if (learnerReply) setCoachResponse(current => ({ ...current, [questionId]: learnerReply }));
+        setCoachResponse(current => ({ ...current, [questionId]: "" }));
         setOpenReviewId(questionId);
         accept(data.exam, Date.now());
         if (data.reply.external_requested && data.reply.provider !== "deepseek") {
@@ -991,9 +1019,9 @@ export function ExamPractice({ api, onBack }: { api: string; onBack: () => void 
       setOpenReviewId(activeResult.question_id);
       if (activeResult.coach_turns === 0) {
         speak("Koçu açıp soruyu inceliyorum.");
-        void requestCoach(activeResult.question_id, 1, undefined, true);
-      } else if (activeResult.coach_turns === 1) {
-        void requestCoach(activeResult.question_id, 2, spokenSentence, true);
+        void requestCoach(activeResult.question_id, 1, spokenSentence, true);
+      } else if (activeResult.coach_turns < 8) {
+        void requestCoach(activeResult.question_id, activeResult.coach_turns + 1, spokenSentence, true);
       } else {
         const txt = coachReplies[activeResult.question_id]?.text ?? activeResult.coach_text;
         if (txt) speak(txt);
@@ -1447,38 +1475,83 @@ export function ExamPractice({ api, onBack }: { api: string; onBack: () => void 
                 {!result.source_available ? (
                   <p>Bu soruda onaylı MEB kanıtı bulunmadığından kaynaklı koçluk açılamıyor.</p>
                 ) : <>
-                  {externalCoachConfigured && (
-                    <div className="coach-mode-bar">
+                  <div className="coach-mode-bar" role="group" aria-label="Koç motoru seçimi ve canlı sağlık durumu">
+                    <button
+                      type="button"
+                      className={!externalCoachConsent ? "primary-action" : "quiet-button"}
+                      aria-pressed={!externalCoachConsent}
+                      onClick={() => {
+                        setExternalCoachConsent(false);
+                        if (localLlmOnline === false) {
+                          setStatus("Colab 14B şu an pasif görünüyor; istek atılmadan güvenli şablon kullanılır. İstersen DeepSeek API seçebilirsin.");
+                        }
+                      }}
+                    >
+                      <span
+                        className={`llm-status-led ${localLlmOnline === true ? "is-online" : localLlmOnline === false ? "is-offline" : "is-checking"}`}
+                        aria-hidden="true"
+                      />
+                      {localLlmOnline === true
+                        ? `Yerel 14B (Colab · ${localLlmLatencyMs ?? "?"} ms)`
+                        : localLlmOnline === false
+                          ? "Yerel 14B (Pasif)"
+                          : "Yerel 14B (Kontrol ediliyor...)"}
+                    </button>
+                    {externalCoachConfigured && (
                       <button
                         type="button"
                         className={externalCoachConsent ? "primary-action" : "quiet-button"}
                         aria-pressed={externalCoachConsent}
-                        onClick={() => setExternalCoachConsent(current => !current)}
+                        onClick={() => setExternalCoachConsent(true)}
                       >
-                        {externalCoachConsent ? "DeepSeek API: AÇIK (Manuel)" : "DeepSeek API: Kapalı (Yerel Koç)"}
+                        <span className="llm-status-led is-online" aria-hidden="true" />
+                        DeepSeek API
                       </button>
-                    </div>
-                  )}
+                    )}
+                    <button
+                      type="button"
+                      className="quiet-button"
+                      disabled={checkingCoachHealth}
+                      onClick={() => void refreshCoachHealth(true)}
+                    >
+                      {checkingCoachHealth ? "Test ediliyor..." : "↻ Durumu test et"}
+                    </button>
+                  </div>
 
-                  {coachText && (
-                    <div className="notice" role="status">
-                      <p>
-                        <strong>Tarih koçu:</strong>{" "}
-                        {activeCoachReply && (
-                          <span className="tutor-provider-badge" data-provider={activeCoachReply.provider_detail ?? activeCoachReply.provider ?? "deterministic"}>
-                            {examCoachProviderLabel(activeCoachReply)}
-                          </span>
-                        )}{" "}
-                        {coachText}
-                      </p>
-                      <div className="tutor-turn-actions">
-                        <button type="button" className="quiet-button" onClick={() => speak(coachText)}>Yanıtı dinle</button>
-                        <button type="button" className="quiet-button" onClick={stop}>Durdur</button>
+                  {(() => {
+                    const history: CoachHistoryItem[] = (result.coach_history && result.coach_history.length > 0)
+                      ? result.coach_history
+                      : (coachText ? [{ role: "Koç", content: coachText, provider: activeCoachReply?.provider_detail ?? activeCoachReply?.provider }] : []);
+                    if (!history.length) return null;
+                    return (
+                      <div className="coach-chat-thread" role="log" aria-live="polite" aria-label="Koç konuşma geçmişi">
+                        {history.map((msg, msgIdx) => (
+                          <div
+                            key={`${result.question_id}-msg-${msgIdx}`}
+                            className={`coach-chat-msg ${msg.role === "Öğrenci" ? "coach-chat-student" : "coach-chat-coach"}`}
+                          >
+                            <div className="coach-chat-meta">
+                              <strong>{msg.role === "Öğrenci" ? "Sen" : "Tarih Koçu"}</strong>
+                              {msg.role === "Koç" && (
+                                <span className="tutor-provider-badge" data-provider={msg.provider ?? "deterministic"}>
+                                  {providerTagLabel(msg.provider)}
+                                </span>
+                              )}
+                            </div>
+                            <p>{msg.content}</p>
+                            {msg.role === "Koç" && (
+                              <div className="tutor-turn-actions">
+                                <button type="button" className="quiet-button" onClick={() => speak(msg.content)}>Yanıtı dinle</button>
+                                <button type="button" className="quiet-button" onClick={stop}>Durdur</button>
+                              </div>
+                            )}
+                          </div>
+                        ))}
                       </div>
-                    </div>
-                  )}
+                    );
+                  })()}
 
-                  {result.coach_turns < 2 ? (
+                  {result.coach_turns < 8 ? (
                     <div className="coach-input-stack">
                       <div className="quick-chips" role="group" aria-label="Hızlı sorular">
                         <button type="button" disabled={busy} onClick={() => setCoachResponse(current => ({ ...current, [result.question_id]: "İki seçeneği karıştırdım, farkını açıklar mısın?" }))}>İki şıkkı karıştırdım</button>
@@ -1486,7 +1559,7 @@ export function ExamPractice({ api, onBack }: { api: string; onBack: () => void 
                         <button type="button" disabled={busy} onClick={() => setCoachResponse(current => ({ ...current, [result.question_id]: "Sorunun kökünde neye dikkat etmeliyim?" }))}>Neye dikkat etmeliyim?</button>
                       </div>
                       <label htmlFor={`coach-response-${result.question_id}`}>
-                        {result.coach_turns === 0 ? "Koça sor veya düşünceni yaz (isteğe bağlı)" : "Düşünceni yaz veya sesli söyle"}
+                        {result.coach_turns === 0 ? "Koça sor veya düşünceni yaz (isteğe bağlı)" : `Konuşmaya devam et (Tur ${result.coach_turns + 1} / 8)`}
                       </label>
                       <textarea
                         id={`coach-response-${result.question_id}`}
@@ -1495,32 +1568,31 @@ export function ExamPractice({ api, onBack }: { api: string; onBack: () => void 
                         value={coachResponse[result.question_id] ?? ""}
                         maxLength={1000}
                         onChange={event => setCoachResponse(current => ({ ...current, [result.question_id]: event.target.value }))}
+                        onKeyDown={event => {
+                          if (event.key === "Enter" && !event.shiftKey && !busy) {
+                            const draftMsg = (coachResponse[result.question_id] ?? "").trim();
+                            if (result.coach_turns === 0 || draftMsg) {
+                              event.preventDefault();
+                              void requestCoach(result.question_id, result.coach_turns + 1, draftMsg, true);
+                            }
+                          }
+                        }}
                       />
                       <div className="student-actions">
                         <LocalDictation disabled={busy} onText={value => setCoachResponse(current => ({ ...current, [result.question_id]: value }))} />
-                        {result.coach_turns === 0 ? (
-                          <button
-                            type="button"
-                            className="primary-action"
-                            disabled={busy}
-                            onClick={() => void requestCoach(result.question_id, 1, coachResponse[result.question_id] ?? "", true)}
-                          >
-                            {busy ? "Koç düşünüyor..." : "Koça sor (1. ipucu)"}
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            className="primary-action"
-                            disabled={busy || !(coachResponse[result.question_id] ?? "").trim()}
-                            onClick={() => void requestCoach(result.question_id, 2, coachResponse[result.question_id], true)}
-                          >
-                            {busy ? "Koç düşünüyor..." : "Koça gönder (2. adım)"}
-                          </button>
-                        )}
+                        <button
+                          type="button"
+                          className="primary-action"
+                          disabled={busy || (result.coach_turns > 0 && !(coachResponse[result.question_id] ?? "").trim())}
+                          onClick={() => void requestCoach(result.question_id, result.coach_turns + 1, coachResponse[result.question_id] ?? "", true)}
+                        >
+                          {busy ? "Koç düşünüyor..." : result.coach_turns === 0 ? "Koçla konuşmayı başlat" : "Koça gönder"}
+                        </button>
                       </div>
                     </div>
                   ) : (
                     <div className="student-actions">
+                      <p className="source-note">Bu soru için 8 turluk koçluk sohbeti tamamlandı.</p>
                       <button type="button" className="primary-action" onClick={() => selectTab("answer")}>Doğru cevabı gör</button>
                       {safePos < visibleResults.length - 1 && (
                         <button type="button" className="quiet-button" onClick={() => goReview(safePos + 1)}>Sonraki soruya geç</button>

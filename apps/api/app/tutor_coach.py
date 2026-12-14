@@ -146,7 +146,9 @@ def coaching_strategy(signal: str, stage: str, repeat_attempts: int) -> str:
 
 
 def _short_evidence(value: str, limit: int = 180) -> str:
-    compact = re.sub(r"\s+", " ", value).strip()
+    cleaned = re.sub(r"\b(?:primary|contrast|relation|secondary)\s*:\s*", "", value, flags=re.IGNORECASE)
+    cleaned = cleaned.replace("•", " ")
+    compact = re.sub(r"\s+", " ", cleaned).strip()
     if len(compact) <= limit:
         return compact
     return compact[:limit].rsplit(" ", 1)[0].rstrip(" ,;:") + "…"
@@ -474,9 +476,76 @@ def _log_flywheel_event(
         pass
 
 
+_HEALTH_CACHE: dict[str, object] = {"checked_at": 0.0, "endpoint": "", "result": None}
+
+
+def probe_local_llm_health(*, force: bool = False) -> dict[str, object]:
+    """Fast (<=2.2s) cached health check for the configured Colab/local LLM endpoint."""
+    endpoint = os.getenv("LOCAL_TUTOR_LLM_URL", "").strip()
+    accepted = local_llm_serving_accepted()
+    if not endpoint:
+        return {
+            "configured": False,
+            "online": False,
+            "accepted": accepted,
+            "latency_ms": None,
+            "reason": "not_configured",
+        }
+    now = time.monotonic()
+    if (
+        not force
+        and _HEALTH_CACHE.get("endpoint") == endpoint
+        and _HEALTH_CACHE.get("result") is not None
+        and (now - float(_HEALTH_CACHE.get("checked_at") or 0.0)) < 20.0
+    ):
+        cached = dict(_HEALTH_CACHE["result"])  # type: ignore[arg-type]
+        cached["accepted"] = accepted
+        return cached
+
+    # Derive lightweight /v1/models or /health URL from /v1/chat/completions
+    probe_url = endpoint
+    if probe_url.rstrip("/").endswith("/v1/chat/completions"):
+        probe_url = probe_url.rstrip("/")[: -len("/chat/completions")] + "/models"
+    elif probe_url.rstrip("/").endswith("/chat/completions"):
+        probe_url = probe_url.rstrip("/")[: -len("/chat/completions")] + "/models"
+
+    t0 = time.monotonic()
+    online = False
+    reason = "unreachable"
+    latency_ms: int | None = None
+    try:
+        req = Request(probe_url, headers=_openai_headers(), method="GET")
+        with urlopen(req, timeout=2.2) as resp:  # nosec B310 -- operator configured endpoint
+            if 200 <= getattr(resp, "status", 200) < 300:
+                online = True
+                reason = "online"
+                latency_ms = int((time.monotonic() - t0) * 1000)
+            else:
+                reason = f"http_{getattr(resp, 'status', 0)}"
+    except Exception:
+        online = False
+        reason = "unreachable"
+
+    result = {
+        "configured": True,
+        "online": online,
+        "accepted": accepted,
+        "latency_ms": latency_ms,
+        "reason": reason,
+    }
+    _HEALTH_CACHE["checked_at"] = now
+    _HEALTH_CACHE["endpoint"] = endpoint
+    _HEALTH_CACHE["result"] = result
+    return dict(result)
+
+
 def _llm_hint(stage: str, context: CoachContext, learner_message: str) -> tuple[str | None, dict[str, int]]:
     endpoint = os.getenv("LOCAL_TUTOR_LLM_URL", "").strip()
     if not endpoint:
+        return None, {"llm": 0, "first_token": 0}
+    # Skip hammering an already-known offline Colab tunnel so responses never stall on timeouts.
+    health = probe_local_llm_health(force=False)
+    if not health.get("online"):
         return None, {"llm": 0, "first_token": 0}
     dialogue_v2 = os.getenv("LOCAL_TUTOR_DIALOGUE_V2", "").casefold() in {"1", "true", "yes"}
     bridge_enabled = os.getenv("LOCAL_TUTOR_BRIDGE_HINTS", "").casefold() in {"1", "true", "yes"}

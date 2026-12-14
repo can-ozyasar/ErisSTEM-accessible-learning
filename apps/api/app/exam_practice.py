@@ -472,7 +472,7 @@ class ExamAnswer(StrictInput):
 
 class ExamCoachTurn(StrictInput):
     revision: int = Field(ge=1)
-    turn: int = Field(ge=1, le=2)
+    turn: int = Field(ge=1, le=8)
     learner_response: str = Field(default="", max_length=1000)
     external_coach_consent: bool = False
 
@@ -652,7 +652,7 @@ class ExamStore:
             has_evidence = bool(task and task.get("evidence"))
             revealed = bool(result["correct"] or record.get("answer_revealed", {}).get(result["question_id"]) or
                             (has_evidence and
-                             record.get("coach_turns", {}).get(result["question_id"], 0) >= 2))
+                             record.get("coach_turns", {}).get(result["question_id"], 0) >= 8))
             reveal_answer_key_only = (not revealed and pack_mode == "sourced_deneme_local_pilot" and not has_evidence)
             public_results.append({"question_id": result["question_id"],
                                    "answered": result["answered"], "correct": result["correct"],
@@ -660,6 +660,7 @@ class ExamStore:
                                    "explanation": result["explanation"] if revealed else None,
                                    "coach_turns": record.get("coach_turns", {}).get(result["question_id"], 0),
                                    "coach_text": record.get("coach_messages", {}).get(result["question_id"]),
+                                   "coach_history": record.get("coach_histories", {}).get(result["question_id"], []),
                                    "source_available": has_evidence,
                                    "source_opened": bool(record.get("source_opened", {}).get(result["question_id"])),
                                    "review_attempt": record.get("review_attempts", {}).get(result["question_id"]),
@@ -768,7 +769,7 @@ class ExamStore:
             raise HTTPException(409, "Doğru yanıtlanan soruda yeniden deneme gerekmez")
         if question_id in record.get("review_attempts", {}):
             raise HTTPException(409, "Bu soru için yeniden deneme zaten kaydedildi")
-        if question_id in record.get("answer_revealed", {}) or record.get("coach_turns", {}).get(question_id, 0) >= 2:
+        if question_id in record.get("answer_revealed", {}) or record.get("coach_turns", {}).get(question_id, 0) >= 8:
             raise HTTPException(409, "Çözüm açıldıktan sonra yeniden deneme kaydedilemez")
         options = {f"option-{i + 1}": choice for i, choice in enumerate(task["choices"])}
         if request.choice_id not in options:
@@ -815,8 +816,8 @@ class ExamStore:
         current_turn = record.get("coach_turns", {}).get(question_id, 0)
         if request.turn != current_turn + 1:
             raise HTTPException(409, "Koçluk adımları sırayla açılmalı")
-        if request.turn == 2 and not request.learner_response.strip():
-            raise HTTPException(422, "İkinci ipucundan önce düşünceni yaz veya söyle")
+        if request.turn >= 2 and not request.learner_response.strip():
+            raise HTTPException(422, "Koça göndermeden önce sorunu veya düşünceni yaz ya da söyle")
         selected = (record.get("review_attempts", {}).get(question_id) or {}).get("choice_id") or record.get("coach_selections", {}).get(question_id)
         choice_ids = [f"option-{i + 1}" for i in range(len(task["choices"]))]
         choice_text = task["choices"][choice_ids.index(selected)] if selected in choice_ids else None
@@ -843,23 +844,19 @@ class ExamStore:
             choices=tuple(task.get("choices") or ()),
             contrast_evidence=evidence_by_role.get("contrast"),
         )
+        stage_prev = None if request.turn == 1 else "ipucu_ver"
         reply = build_coach_reply(
             context,
-            # Turn one is a source-bound hint.  The second turn is the
-            # deliberate post-hint explanation step; passing the preceding
-            # stage is what allows the coach state machine to enter
-            # ``gerekceli_aciklama`` rather than restarting at question
-            # analysis.
-            None if request.turn == 1 else "ogrenci_yaniti",
+            stage_prev,
             learner_response,
-            request.turn == 2,
+            False,
             None,
-            "ABCDE"[task["correct"]] if request.turn == 2 else None,
-            task["choices"][task["correct"]] if request.turn == 2 else None,
+            None,
+            None,
         )
         text = reply.student_prompt
         provider = "local"
-        external_requested = bool(request.turn == 1 and request.external_coach_consent)
+        external_requested = bool(request.external_coach_consent)
         external_fallback_reason: str | None = None
         if external_requested:
             from .deepseek_exam_coach import hint
@@ -871,13 +868,11 @@ class ExamStore:
                 external_fallback_reason = "deepseek_unavailable_or_rejected"
         provider_detail = "deepseek" if provider == "deepseek" else reply.provider
         coach_selections = dict(record.get("coach_selections", {}))
-        if request.turn == 2:
-            coach_selections.pop(question_id, None)
         next_history = [*prior_history]
         if learner_response.strip():
             next_history.append({"role": "Öğrenci", "content": learner_response.strip()})
-        next_history.append({"role": "Koç", "content": text})
-        coach_histories[question_id] = next_history[-8:]
+        next_history.append({"role": "Koç", "content": text, "provider": provider_detail})
+        coach_histories[question_id] = next_history[-16:]
         updated = self.records.save(exam_id, "exam", "exam-procedure",
                                     {**record, "coach_turns": {**record.get("coach_turns", {}),
                                                                question_id: request.turn},

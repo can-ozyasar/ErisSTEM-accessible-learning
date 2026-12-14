@@ -51,20 +51,27 @@ def _safe_load_answers(repo_root: Path) -> dict[str, tuple[str, str]]:
 
 def _safe_load_curated_evidence(repo_root: Path) -> dict[str, list[dict[str, Any]]]:
     """Load curated Deneme 1-5 MEB evidence overrides when present locally."""
-    path = repo_root / "data/private/ayt-history-exam/curated-evidence-deneme-1-5.json"
-    if not path.exists():
-        return {}
-    try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-        items = payload.get("items") or {}
-        if isinstance(items, dict):
-            return {
-                str(qid): list(entry.get("evidence") or [])
-                for qid, entry in items.items()
-                if isinstance(entry, dict) and entry.get("evidence")
-            }
-    except Exception:
-        return {}
+    for rel in (
+        "data/private/ayt-history-exam/curated-evidence-deneme-1-5.json",
+        "apps/api/app/data/evidence_curated_deneme_1_5.json",
+    ):
+        path = repo_root / rel
+        if not path.exists():
+            continue
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+            items = payload.get("evidence_by_question") or payload.get("items") or {}
+            if isinstance(items, dict):
+                parsed: dict[str, list[dict[str, Any]]] = {}
+                for qid, entry in items.items():
+                    if isinstance(entry, list) and entry:
+                        parsed[str(qid)] = list(entry)
+                    elif isinstance(entry, dict) and entry.get("evidence"):
+                        parsed[str(qid)] = list(entry["evidence"])
+                if parsed:
+                    return parsed
+        except Exception:
+            continue
     return {}
 
 

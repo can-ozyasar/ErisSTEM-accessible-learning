@@ -34,6 +34,7 @@ services:
       LOCAL_TUTOR_LLM_API_KEY: ${LOCAL_TUTOR_LLM_API_KEY:-}
       LOCAL_TUTOR_DIALOGUE_V2: ${LOCAL_TUTOR_DIALOGUE_V2:-1}
       LOCAL_TUTOR_BRIDGE_HINTS: ${LOCAL_TUTOR_BRIDGE_HINTS:-1}
+      LOCAL_TUTOR_PROMPT_VERSION: ${LOCAL_TUTOR_PROMPT_VERSION:-v2}
       LOCAL_TUTOR_LLM_PREWARM: ${LOCAL_TUTOR_LLM_PREWARM:-0}
       # Enabling the endpoint also requires a private, sealed-evaluation and
       # expert-review acceptance manifest. Empty keeps the LLM route closed.

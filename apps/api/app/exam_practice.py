@@ -26,6 +26,55 @@ LGS_SOURCE = "https://odsgm.meb.gov.tr/meb_iys_dosyalar/2026_04/69cfb9daaf8f2557
 YKS_SOURCE = "https://dokuman.osym.gov.tr/pdfdokuman/2026/YKS/basvuru_kilavuz06022026.pdf"
 EKPSS_SOURCE = "https://dokuman.osym.gov.tr/pdfdokuman/2026/EKPSS/kilavuz_ekpd0402026.pdf"
 
+_MEB_SOURCE_TITLES = {
+    "tarih-9sinif-ders-kitabi_20261006.pdf": "MEB 9. Sınıf Tarih Ders Kitabı",
+    "tarih-10sinif-ders-kitabi_20261013.pdf": "MEB 10. Sınıf Tarih Ders Kitabı",
+    "tarih-11sinif-ders-kitabi_20260908.pdf": "MEB 11. Sınıf Tarih Ders Kitabı",
+    "inkilap-12-aday-eba.pdf": "MEB 12. Sınıf T.C. İnkılap Tarihi ve Atatürkçülük",
+    "ayt-konu-ozetleri.pdf": "OGM Materyal AYT Tarih Konu Özetleri",
+}
+
+
+@lru_cache(maxsize=1)
+def _curated_evidence_map() -> dict[str, list]:
+    """Cleaned and MEB-supplemented evidence excerpts for Deneme Kitabi 1-5 (SHA-256 & PDF bbox verified)."""
+    here = Path(__file__).resolve()
+    candidates = [Path("/private/ayt-history-exam/curated-evidence-deneme-1-5.json")]
+    if len(here.parents) > 3:
+        candidates.append(here.parents[3] / "data/private/ayt-history-exam/curated-evidence-deneme-1-5.json")
+    candidates.append(here.parent / "data/evidence_curated_deneme_1_5.json")
+    for path in candidates:
+        try:
+            if path.is_file():
+                data = json.loads(path.read_text(encoding="utf-8"))
+                mapping = data.get("evidence_by_question") or {}
+                return {str(k): list(v) for k, v in mapping.items() if isinstance(v, list)}
+        except (OSError, ValueError):
+            continue
+    return {}
+
+
+@lru_cache(maxsize=1)
+def _evidence_quarantine() -> frozenset[str]:
+    """Questions whose attached MEB passage was judged unrelated (scripts/judge_evidence_relevance.py --all)."""
+    try:
+        data = json.loads((Path(__file__).parent / "data" / "evidence_quarantine.json").read_text(encoding="utf-8"))
+        return frozenset(str(item) for item in data.get("question_ids", []))
+    except (OSError, ValueError):
+        return frozenset()
+
+
+def _usable_evidence(task: dict) -> list:
+    """Return curated MEB evidence first; abstain when an item's evidence was quarantined as off-topic."""
+    qid = str(task.get("id") or "")
+    curated = _curated_evidence_map().get(qid)
+    if curated is not None:
+        return curated
+    if qid in _evidence_quarantine():
+        return []
+    return list(task.get("evidence") or [])
+
+
 
 class ExamSlot(BaseModel):
     id: str
@@ -649,7 +698,7 @@ class ExamStore:
         public_results = None if results is None else []
         for result in results or []:
             task = next((item for item in tasks if item["id"] == result["question_id"]), None)
-            has_evidence = bool(task and task.get("evidence"))
+            has_evidence = bool(task and _usable_evidence(task))
             revealed = bool(result["correct"] or record.get("answer_revealed", {}).get(result["question_id"]) or
                             (has_evidence and
                              record.get("coach_turns", {}).get(result["question_id"], 0) >= 8))
@@ -727,15 +776,15 @@ class ExamStore:
 
     def source(self, exam_id: str, question_id: str, revision: int) -> dict:
         record, task, _ = self._review_item(exam_id, question_id, revision)
-        evidence = task.get("evidence") or []
+        evidence = _usable_evidence(task)
         if not evidence:
             raise HTTPException(409, "Bu soru için doğrulanmış kaynak kartı yok")
-        source_titles: dict[str, str] = {}
+        source_titles: dict[str, str] = dict(_MEB_SOURCE_TITLES)
         pack_path = self.pack_file_path(record.get("pack_id"))
         if pack_path is not None:
             try:
                 pack = AytHistoryExamPack.model_validate_json(pack_path.read_bytes())
-                source_titles = {source.id: source.title for source in pack.sources}
+                source_titles.update({source.id: source.title for source in pack.sources})
             except (OSError, ValueError):
                 raise HTTPException(409, "Kaynak paketi değişmiş; inceleme yenilenemedi") from None
         opened = {**record.get("source_opened", {}), question_id: True}
@@ -783,7 +832,7 @@ class ExamStore:
 
     def reveal(self, exam_id: str, question_id: str, revision: int) -> dict:
         record, task, _ = self._review_item(exam_id, question_id, revision)
-        if not task.get("evidence"):
+        if not _usable_evidence(task):
             raise HTTPException(409, "Doğrulanmış kaynak olmadan açıklama açılamaz")
         updated = self.records.save(exam_id, "exam", "exam-procedure",
                                     {**record, "answer_revealed": {**record.get("answer_revealed", {}),
@@ -801,7 +850,7 @@ class ExamStore:
         result = next((item for item in record.get("results") or [] if item["question_id"] == question_id), None)
         if task is None or result is None:
             raise HTTPException(404, "Soru bulunamadı")
-        evidence = task.get("evidence", [])
+        evidence = _usable_evidence(task)
         source_ids = [item["source_id"] for item in evidence]
         if result["correct"]:
             raise HTTPException(409, "Doğru yanıt için yanlış soru koçluğu açılmaz")

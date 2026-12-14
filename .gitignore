@@ -21,3 +21,4 @@ data/derived/
 build/
 .ruff_cache/
 apps/desktop/models/intent-router/
+apps/api/app/data/

@@ -59,3 +59,13 @@ def test_teach_rejects_fabricated_year():
     diagnostic: dict = {}
     assert dsc.teach(_context(), "anlat", 2, request_fn=_fake(text), diagnostic=diagnostic) is None
     assert diagnostic["reason"] == "ungrounded_year"
+
+
+def test_curated_deneme_1_5_evidence_replaces_noise():
+    from app.exam_practice import _usable_evidence
+
+    hz_omer = _usable_evidence({"id": "deneme-01-q27-00f81dad", "evidence": [{"quote": "Devletçilik"}]})
+    assert hz_omer
+    assert all("Devletçilik" not in item["quote"] for item in hz_omer)
+    missing_before = _usable_evidence({"id": "ai-reviewed-9f865cf445108b98e2b8", "evidence": []})
+    assert len(missing_before) >= 1

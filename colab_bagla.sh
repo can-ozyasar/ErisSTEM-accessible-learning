@@ -11,6 +11,7 @@ cd "$ROOT_DIR"
 
 if [ $# -gt 0 ]; then
   python3 scripts/connect_remote_servers.py "$@" --verify-live
+  docker compose -f docker-compose.yml -f docker-compose.colab.yml up -d --force-recreate --wait api
   exit 0
 fi
 
@@ -34,3 +35,4 @@ if [ ${#ARGS[@]} -eq 0 ]; then
 fi
 
 python3 scripts/connect_remote_servers.py "${ARGS[@]}" --verify-live
+docker compose -f docker-compose.yml -f docker-compose.colab.yml up -d --force-recreate --wait api

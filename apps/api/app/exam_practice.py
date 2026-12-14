@@ -855,6 +855,19 @@ class ExamStore:
             None,
         )
         text = reply.student_prompt
+        # Prevent deterministic fallback from repeating the exact same prompt on turns 2..8
+        if request.turn >= 2 and prior_history:
+            prev_coach_texts = {item.get("content", "").strip() for item in prior_history if item.get("role") == "Koç"}
+            if text.strip() in prev_coach_texts:
+                primary_quote = (evidence_by_role.get("primary") or next((item["quote"] for item in evidence), "")).strip()
+                clean_quote = " ".join(primary_quote.replace("•", " ").split())
+                short_quote = clean_quote[:240].rsplit(" ", 1)[0] + ("…" if len(clean_quote) > 240 else "")
+                if request.turn == 2 and short_quote:
+                    text = f"MEB kaynağındaki ilgili ipucu şöyle: \"{short_quote}\" Bu bilgiyi soru köküyle eşleştirdiğinde hangi şık öne çıkıyor?"
+                elif request.turn == 3 and choice_text:
+                    text = f"Seçtiğin \"{choice_text}\" ifadesiyle MEB kaynağındaki bilgiyi karşılaştıralım: kaynak hangi temel kavrama veya olaya işaret ediyor?"
+                else:
+                    text = "İstersen 'Kaynak kanıtı' sekmesinden MEB metnini dinleyebilir ya da 'Yeniden dene' sekmesinden başka bir şık seçip deneyebilirsin."
         provider = "local"
         external_requested = bool(request.external_coach_consent)
         external_fallback_reason: str | None = None

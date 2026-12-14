@@ -159,6 +159,7 @@ export function ExamPractice({ api, onBack }: { api: string; onBack: () => void 
   const [externalCoachConsent, setExternalCoachConsent] = useState(false);
   const [externalCoachConfigured, setExternalCoachConfigured] = useState(false);
   const [localLlmOnline, setLocalLlmOnline] = useState<boolean | null>(null);
+  const [localLlmAccepted, setLocalLlmAccepted] = useState(false);
   const [localLlmLatencyMs, setLocalLlmLatencyMs] = useState<number | null>(null);
   const [checkingCoachHealth, setCheckingCoachHealth] = useState(false);
   const [availability, setAvailability] = useState<ExamAvailability | null>(null);
@@ -193,11 +194,13 @@ export function ExamPractice({ api, onBack }: { api: string; onBack: () => void 
       const data = await response.json() as {
         external_coach_configured?: boolean;
         local_llm_online?: boolean;
+        local_llm_accepted?: boolean;
         local_llm_latency_ms?: number | null;
       };
       if (mounted.current) {
         setExternalCoachConfigured(data.external_coach_configured === true);
         setLocalLlmOnline(data.local_llm_online === true);
+        setLocalLlmAccepted(data.local_llm_accepted === true);
         setLocalLlmLatencyMs(typeof data.local_llm_latency_ms === "number" ? data.local_llm_latency_ms : null);
       }
     } catch {
@@ -1587,14 +1590,16 @@ export function ExamPractice({ api, onBack }: { api: string; onBack: () => void 
                       }}
                     >
                       <span
-                        className={`llm-status-led ${localLlmOnline === true ? "is-online" : localLlmOnline === false ? "is-offline" : "is-checking"}`}
+                        className={`llm-status-led ${localLlmOnline === true && localLlmAccepted ? "is-online" : localLlmOnline === true ? "is-checking" : localLlmOnline === false ? "is-offline" : "is-checking"}`}
                         aria-hidden="true"
                       />
-                      {localLlmOnline === true
+                      {localLlmOnline === true && localLlmAccepted
                         ? `Yerel 14B (Colab · ${localLlmLatencyMs ?? "?"} ms)`
-                        : localLlmOnline === false
-                          ? "Yerel 14B (Pasif)"
-                          : "Yerel 14B (Kontrol ediliyor...)"}
+                        : localLlmOnline === true
+                          ? `Yerel 14B (Bağlı · Onay Bekliyor · ${localLlmLatencyMs ?? "?"} ms)`
+                          : localLlmOnline === false
+                            ? "Yerel 14B (Pasif)"
+                            : "Yerel 14B (Kontrol ediliyor...)"}
                     </button>
                     {externalCoachConfigured && (
                       <button
@@ -1616,6 +1621,11 @@ export function ExamPractice({ api, onBack }: { api: string; onBack: () => void 
                       {checkingCoachHealth ? "Test ediliyor..." : "↻ Durumu test et"}
                     </button>
                   </div>
+                  {!externalCoachConsent && localLlmOnline === true && !localLlmAccepted && (
+                    <p className="source-note">
+                      Colab 14B bağlı ({localLlmLatencyMs ?? "?"} ms), ancak pilot onay kapısı kapalı olduğu için şu an <strong>Yerel Güvenli Şablon</strong> yanıt verir. Canlı çok turlu yapay zekâ koçu için yukarıdan <strong>DeepSeek API</strong> düğmesini seçebilirsin.
+                    </p>
+                  )}
 
                   {(() => {
                     const history: CoachHistoryItem[] = (result.coach_history && result.coach_history.length > 0)

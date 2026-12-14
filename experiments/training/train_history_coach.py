@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import tempfile
 import time
 from collections import Counter
 from pathlib import Path
@@ -1316,9 +1317,16 @@ def main() -> None:
     if args.export_gguf and not gguf_done:
         convert_py = args.llama_cpp_dir / "convert_hf_to_gguf.py"
         quant_bin = args.llama_cpp_dir / "build/bin/llama-quantize"
-        f16_gguf = args.output_dir / "history-coach-f16.gguf"
-        subprocess.run([sys.executable, str(convert_py), str(merged_dir), "--outfile", str(f16_gguf)], check=True)
-        subprocess.run([str(quant_bin), str(f16_gguf), str(gguf_out), quant_label], check=True)
+        with tempfile.TemporaryDirectory(prefix="eristem_gguf_") as tmp_dir:
+            tmp_path = Path(tmp_dir)
+            f16_gguf = tmp_path / "history-coach-f16.gguf"
+            tmp_quant = tmp_path / gguf_out.name
+            subprocess.run([sys.executable, str(convert_py), str(merged_dir), "--outfile", str(f16_gguf)], check=True)
+            subprocess.run([str(quant_bin), str(f16_gguf), str(tmp_quant), quant_label], check=True)
+            f16_gguf.unlink(missing_ok=True)
+            tmp_drive_gguf = gguf_out.with_name(f".{gguf_out.name}.tmp.{os.getpid()}")
+            shutil.copy2(tmp_quant, tmp_drive_gguf)
+            os.replace(tmp_drive_gguf, gguf_out)
         write_ollama_modelfile(args.output_dir, gguf_out.name)
         report["gguf_path"] = str(gguf_out)
         run_state["stages"]["gguf"] = {"done": True, "completed_at_epoch_s": int(time.time())}

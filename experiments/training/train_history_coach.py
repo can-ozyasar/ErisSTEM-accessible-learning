@@ -37,10 +37,15 @@ def verify_training_pack(data_dir: Path) -> dict[str, Any]:
     if not manifest_path.is_file():
         raise FileNotFoundError(f"manifest.json bulunamadı: {manifest_path}")
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    if manifest.get("schema") != "eristem-history-tutor-training-pack-v2":
-        raise ValueError(f"Beklenmeyen manifest şeması: {manifest.get('schema')}")
-    if manifest.get("answer_keys_included") is not False or manifest.get("closed_test_excluded") is not True:
-        raise ValueError("Güvenlik sözleşmesi doğrulanamadı")
+    schema = manifest.get("schema")
+    if schema == "eristem-history-tutor-training-pack-v2":
+        if manifest.get("answer_keys_included") is not False or manifest.get("closed_test_excluded") is not True:
+            raise ValueError("Güvenlik sözleşmesi doğrulanamadı")
+    elif schema == "eristem-history-tutor-training-pack-v3":
+        if manifest.get("zero_leakage_verified") is not True or manifest.get("closed_test_excluded") is not True:
+            raise ValueError("v3 sızıntı doğrulaması veya closed_test dışlama sözleşmesi doğrulanamadı")
+    else:
+        raise ValueError(f"Beklenmeyen manifest şeması: {schema}")
     for fname, expected_sha in manifest.get("files_sha256", {}).items():
         fpath = data_dir / fname
         if not fpath.is_file():
@@ -852,6 +857,7 @@ def run_simpo_stage(
     max_length: int = 2048,
     beta: float = 2.0,
     gamma: float = 0.5,
+    sft_weight: float = 0.25,
     use_bridge_hints: bool = False,
     simpo_save_steps: int = 5,
     resume_state_path: Path | None = None,
@@ -916,7 +922,7 @@ def run_simpo_stage(
 
             c_logps, c_len = _sequence_avg_logps(model, c_ids, c_mask, c_lbl)
             r_logps, r_len = _sequence_avg_logps(model, r_ids, r_mask, r_lbl)
-            loss = compute_simpo_loss(c_logps, r_logps, c_len, r_len, chosen_nll=c_logps, beta=beta, gamma=gamma)
+            loss = compute_simpo_loss(c_logps, r_logps, c_len, r_len, chosen_nll=c_logps, beta=beta, gamma=gamma, sft_weight=sft_weight)
             if not torch.isfinite(loss):
                 raise RuntimeError("SimPO loss NaN/Inf oldu; son sağlam checkpoint korunuyor.")
 
@@ -1016,6 +1022,8 @@ def main() -> None:
     parser.add_argument("--llama-cpp-dir", type=Path, default=Path("/content/llama.cpp"))
     parser.add_argument("--save-steps", type=int, default=20, help="HF Trainer checkpoint interval in optimizer steps")
     parser.add_argument("--simpo-save-steps", type=int, default=5, help="SimPO checkpoint interval in optimizer steps")
+    parser.add_argument("--simpo-sft-weight", type=float, default=0.25, help="SFT regularizer weight inside SimPO to preserve Turkish fluency")
+    parser.add_argument("--gguf-quant", default="Q4_K_M", choices=("Q4_K_M", "Q8_0"), help="GGUF quantization target")
     parser.add_argument("--force-restart", action="store_true", help="Ignore prior checkpoints and restart from scratch")
     parser.add_argument("--bundle", action="store_true", help="Create reusable offline tar.gz bundle + SHA-256 manifest")
     parser.add_argument("--bundle-include-merged", action="store_true", help="Also package merged_model into a tar archive")
@@ -1269,6 +1277,7 @@ def main() -> None:
             pairs,
             args.output_dir,
             max_length=args.max_length,
+            sft_weight=args.simpo_sft_weight,
             use_bridge_hints=args.use_bridge_hints,
             simpo_save_steps=args.simpo_save_steps,
             resume_state_path=simpo_resume_state if simpo_resume_state.is_file() and verify_complete_marker(simpo_resume_adapter) else None,
@@ -1301,16 +1310,17 @@ def main() -> None:
         atomic_write_json(args.output_dir / "train_report.json", report)
         emit_progress(args.output_dir, stage="Model Merge", stage_index=merge_stage_idx, total_stages=total_stages, completed=1, total=1, note="tamamlandı")
 
-    q4_gguf = args.output_dir / "history-coach-q4_k_m.gguf"
-    gguf_done = run_state["stages"]["gguf"]["done"] and q4_gguf.is_file()
+    quant_label = args.gguf_quant.upper()
+    gguf_out = args.output_dir / f"history-coach-{quant_label.lower()}.gguf"
+    gguf_done = run_state["stages"]["gguf"]["done"] and gguf_out.is_file()
     if args.export_gguf and not gguf_done:
         convert_py = args.llama_cpp_dir / "convert_hf_to_gguf.py"
         quant_bin = args.llama_cpp_dir / "build/bin/llama-quantize"
         f16_gguf = args.output_dir / "history-coach-f16.gguf"
         subprocess.run([sys.executable, str(convert_py), str(merged_dir), "--outfile", str(f16_gguf)], check=True)
-        subprocess.run([str(quant_bin), str(f16_gguf), str(q4_gguf), "Q4_K_M"], check=True)
-        write_ollama_modelfile(args.output_dir, q4_gguf.name)
-        report["gguf_path"] = str(q4_gguf)
+        subprocess.run([str(quant_bin), str(f16_gguf), str(gguf_out), quant_label], check=True)
+        write_ollama_modelfile(args.output_dir, gguf_out.name)
+        report["gguf_path"] = str(gguf_out)
         run_state["stages"]["gguf"] = {"done": True, "completed_at_epoch_s": int(time.time())}
         run_state["report"] = report
         atomic_write_json(args.output_dir / "train_state.json", run_state)

@@ -377,7 +377,7 @@ def inject_pedagogical_move(
     if not cloned or cloned[0].get("role") != "system":
         return cloned
     sys_content = cloned[0].get("content", "")
-    if "Pedagojik hamle:" in sys_content:
+    if "Pedagojik hamle:" in sys_content or "Soru yönü:" in sys_content:
         return cloned
     if situation and situation in SITUATION_REMEDIATION_HINTS:
         move = SITUATION_REMEDIATION_HINTS[situation]
@@ -460,6 +460,95 @@ DIRECTIVE_CLICHE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("artificial_praise", re.compile(r"(?:kademeleri\s+eleyerek|basamağa\s+ulaştın|mantık\s+ve\s+tarih\s+bilgisiyle|tüm\s+çeldiricileri.*temizledin|rica\s+ederim;\s+yeni\s+soruda|dört\s+çeldiriciyi\s+kendi\s+bilgilerinle)", re.IGNORECASE)),
     ("general_closing", re.compile(r"(?:yanılmazsın|kolayca\s+(?:çözersin|eşleştirebilirsin|ayırt\s+edersin)|her\s+zaman\s+doğruya\s+götürür|hiç\s+(?:şaşırmazsın|karıştırmazsın|unutmazsın)|rahatlıkla\s+çözersin|işin\s+kolaylaşıyor)", re.IGNORECASE)),
 )
+
+
+def _content_stems(text: str) -> set[str]:
+    stop = {"ile", "veya", "gibi", "daha", "olan", "olarak", "bir", "bu", "için", "kadar", "sonra", "önce", "ama", "çok", "her"}
+    low = (text or "").replace("İ", "i").replace("I", "ı").casefold()
+    return {w[:4] for w in re.findall(r"[a-zçğıöşüâîû0-9]{3,}", low) if w not in stop}
+
+
+def audit_semantic_answer_leak(reply: str, *, correct_choice: str, question_text: str = "") -> bool:
+    """Catch paraphrase leaks in guided_retry (e.g. >=65% unique 4-char content stems of the correct option)."""
+    if not correct_choice:
+        return False
+    q_stems = _content_stems(question_text)
+    c_stems = _content_stems(correct_choice) - q_stems
+    if len(c_stems) < 3:
+        return False
+    r_stems = _content_stems(reply)
+    overlap = len(c_stems & r_stems) / len(c_stems)
+    return overlap >= 0.65
+
+
+def build_tutor_messages_v3(
+    *,
+    question_text: str,
+    choices: list[str] | tuple[str, ...] = (),
+    evidence: Iterable[dict] | str | None = None,
+    response_mode: str = "guided_retry",
+    correct_letter: str | None = None,
+    history: list[dict[str, str]] | None = None,
+    learner_message: str = "",
+    teacher_target: str | None = None,
+    selected_choice_text: str | None = None,
+) -> list[dict[str, str]]:
+    """v3 teacher-first zero-skew ChatML prompt: direction-aware, grounded, zero parrot quotes."""
+    choice_lines = [
+        f"{CHOICE_LETTERS[idx]}) {c}" if idx < len(CHOICE_LETTERS) else f"- {c}"
+        for idx, c in enumerate(choices)
+    ]
+    evidence_block = format_evidence_block(evidence)
+    has_evidence = evidence_block != "Onaylı MEB kaynağı yok."
+    direction = (
+        "OLUMSUZ (doğru şık, soru kökündeki ifadeye uymayan / kapsam dışı olanıdır)"
+        if is_negative_question_stem(question_text)
+        else "OLUMLU"
+    )
+    mode_rule = (
+        "Mod: direct_explanation (sınav bitti, öğrenci çözümü/anlatımı görmek istiyor). "
+        "Verilen MEB kanıtına ve soruya dayanarak doğru şıkkın neden doğru olduğunu ve seçilen şıkkın neden uymadığını "
+        "karşında oturan öğrenciye konuşur gibi 4-6 akıcı, sade cümleyle anlat; bilmece sorma."
+        if response_mode == "direct_explanation"
+        else "Mod: guided_retry (öğrenci ipucuyla çözmek istiyor). Doğru şık harfini, şık metnini veya eş anlamlı özetini ASLA söyleme; "
+        "4 şıkkı birden eleyerek cevabı ele verme. Öğrencinin son sorusuna 1-2 cümlede net yanıt ver ve tek somut düşünme adımıyla bitir."
+    )
+    abstention_rule = (
+        "Kaynak durumu: MEB kanıtı mevcut. Kanıtta ve soruda geçmeyen yıl, isim, olay veya sayı ASLA uydurma; "
+        "eksik bir ayrıntı sorulursa bunu açıkça söyle."
+        if has_evidence
+        else "Kaynak durumu: Onaylı MEB kanıtı yok. Bilgi veya tarih uydurma; kaynağın bulunmadığını sakin biçimde söyleyip öğrenciyi soru köküne döndür."
+    )
+    sections = [
+        "Sen görme engelli ve lise düzeyindeki öğrenciler için deneyimli, sabırlı Türkçe AYT Tarih öğretmenisin.",
+        "Üslup: Öğrencinin son mesajını tırnak içinde papağan gibi tekrarlama ('Sorundaki ... ayrıntısı' kalıbı yasak). "
+        "Madde işareti, başlık ve ders kitabı dili kullanma; sesli okumaya uygun akıcı Türkçe konuş.",
+        mode_rule,
+        abstention_rule,
+        f"Soru yönü: {direction}",
+        f"Soru:\n{question_text.strip()}",
+    ]
+    if choice_lines:
+        sections.append("Şıklar:\n" + "\n".join(choice_lines))
+    if correct_letter and correct_letter in CHOICE_LETTERS and has_evidence:
+        sections.append(
+            f"Öğretmen anahtarı (yalnız iç yönlendirme için; guided_retry modunda ASLA ifşa etme): Doğru şık {correct_letter}"
+        )
+    sections.append(f"Öğretmen MEB kanıtı:\n{evidence_block}")
+    if selected_choice_text:
+        sections.append(f"Öğrencinin işaretlediği seçenek: {selected_choice_text.strip()}")
+
+    messages: list[dict[str, str]] = [{"role": "system", "content": "\n\n".join(sections)}]
+    for turn in history or ():
+        role = turn.get("role")
+        content = (turn.get("content") or "").strip()
+        if role in {"user", "assistant"} and content:
+            messages.append({"role": role, "content": content})
+    if learner_message.strip():
+        messages.append({"role": "user", "content": learner_message.strip()})
+    if teacher_target is not None:
+        messages.append({"role": "assistant", "content": teacher_target.strip()})
+    return messages
 
 
 def audit_training_target_style(reply: str) -> tuple[str, ...]:

@@ -69,3 +69,30 @@ def test_curated_deneme_1_5_evidence_replaces_noise():
     assert all("Devletçilik" not in item["quote"] for item in hz_omer)
     missing_before = _usable_evidence({"id": "ai-reviewed-9f865cf445108b98e2b8", "evidence": []})
     assert len(missing_before) >= 1
+
+
+def test_v3_prompt_contract_and_semantic_leak_audit():
+    from app.tutor_prompting import audit_semantic_answer_leak, build_tutor_messages_v3
+
+    msgs = build_tutor_messages_v3(
+        question_text="Aşağıdakilerden hangisi bu dönemde yer almaz?",
+        choices=["A1", "B1", "C1"],
+        evidence=[{"source_id": "inkilap.pdf", "page": 10, "quote": "1924 yılında düzenleme yapıldı."}],
+        response_mode="guided_retry",
+        correct_letter="B",
+        learner_message="anlamadım",
+    )
+    sys_msg = msgs[0]["content"]
+    assert "Soru yönü: OLUMSUZ" in sys_msg
+    assert "Doğru şık B" in sys_msg
+    assert "guided_retry" in sys_msg
+    assert audit_semantic_answer_leak(
+        "Göç ederken yanlarında taşınabilir eşyalar yapmışlardır.",
+        correct_choice="Göç ederken yanlarında taşıyabilme kolaylığı",
+        question_text="Türk sanatı hakkında ne söylenebilir?",
+    ) is True
+    assert audit_semantic_answer_leak(
+        "Konargöçer yaşamın günlük eşyalara etkisini düşün.",
+        correct_choice="Göç ederken yanlarında taşıyabilme kolaylığı",
+        question_text="Türk sanatı hakkında ne söylenebilir?",
+    ) is False

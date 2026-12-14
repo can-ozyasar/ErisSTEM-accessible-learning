@@ -21,7 +21,27 @@
 
 ---
 
-## 2. A100 80 GB Eğitim Telemetrisi (`Qwen3-14B v3` vs `Qwen3-8B v3`)
+## 2. Eğitim, Hizalama ve Çıkarım Hiperparametreleri (Tam Tekrarlanabilirlik)
+
+| Katman | Parametre | `Qwen3-14B v3` | `Qwen3-8B v3` |
+| :--- | :--- | :--- | :--- |
+| **Temel Model & Hassasiyet** | Base / Dtype / Quant | `Qwen/Qwen3-14B` / `BF16` (`4-bit: false`) | `Qwen/Qwen3-8B` / `BF16` (`4-bit: false`) |
+| **Adaptör Mimarisi** | Yöntem | `DoRA + rsLoRA` (`lora_r=32`, `lora_alpha=64`, `dropout=0.05`) | `DoRA + rsLoRA` (`lora_r=32`, `lora_alpha=64`, `dropout=0.05`) |
+| **Hedef Katmanlar** | `target_modules` | `q_proj, k_proj, v_proj, o_proj, gate_proj, up_proj, down_proj` | `q_proj, k_proj, v_proj, o_proj, gate_proj, up_proj, down_proj` |
+| **SFT Optimizasyonu** | LR / Scheduler / Warmup | `4e-5` / `cosine` / `%8` (`warmup_steps`) | `5e-5` / `cosine` / `%8` (`warmup_steps`) |
+| **SFT Batch & Düzenlileştirme** | Effective Batch / NEFTune / Seed | `1 × 8 = 8` / `neftune_noise_alpha=5.0` / `seed=42` | `1 × 8 = 8` / `neftune_noise_alpha=5.0` / `seed=42` |
+| **Bağlam & Epoch** | `max_length` / `epochs` / `eval_steps` | `3072` / `3` (`96` adım, en iyi: adım `60`) / `20` | `3072` / `3` (`96` adım, en iyi: adım `60`) / `20` |
+| **SimPO Hizalama** | `beta` / `gamma` / `lr` / `sft_weight` | `2.0` / `0.5` / `1e-5` / `0.30` (`grad_accum=8`) | `2.0` / `0.5` / `1e-5` / `0.30` (`grad_accum=8`) |
+| **SimPO Madencilik** | `probed` / `max_new_tokens` / `temp` / `top_p` | `168` / `280` / `0.75` / `0.90` (`enable_thinking=false`) | `168` / `280` / `0.75` / `0.90` (`enable_thinking=false`) |
+| **L4 Çıkarım Sunucusu** | `llama-server` bayrakları | `-ngl 99 -c 4096 --jinja --chat-template-kwargs '{"enable_thinking":false}'` | `-ngl 99 -c 4096 --jinja --chat-template-kwargs '{"enable_thinking":false}'` |
+| **Kapalı Test Örnekleme** | `temp` / `top_p` / `max_tokens` | `0.25` / `0.85` / `280` (streaming SSE) | `0.25` / `0.85` / `280` (streaming SSE) |
+| **Veri Manifest SHA-256** | `input_manifest_sha256` | `2458b757b6be96c4a25a86a4aabc5be586c8bb217363c17ad3eab4a6550e0bad` | `2458b757b6be96c4a25a86a4aabc5be586c8bb217363c17ad3eab4a6550e0bad` |
+| **Koşu İmzası SHA-256** | `run_signature_sha256` | `9d144e4bff8849db7b04575272aa454a4c353759e2bf1284e04746c964731062` | `06c50a7aeab41dc3df3190fdacc1aa4e11afb23f5f185aabadf10374cc6bde22` |
+| **Arşiv Bundle SHA-256** | `light_bundle_sha256` | `1c082807dd668e90f7472009416947af0ee8a9a7347ab7a1f4a7be36eab358e0` (`923.09 MB`) | `411f15b871b49b7b998985cf7695837faa6bd1565c9232bf3c4194ecb8240fc9` (`630.07 MB`) |
+
+---
+
+## 3. A100 80 GB Eğitim Telemetrisi (`Qwen3-14B v3` vs `Qwen3-8B v3`)
 
 Her iki model aynı `v3` paketi ve `load_best_model_at_end=True` (`eval_loss`) ayarıyla eğitildi; her ikisi de en düşük doğrulama kaybına **60. adımda (`epoch 1.88`)** ulaştı:
 
@@ -39,7 +59,7 @@ Her iki model aynı `v3` paketi ve `load_best_model_at_end=True` (`eval_loss`) a
 
 ---
 
-## 3. L4 Kapalı Test Karşılaştırması (`closed_test.jsonl`, `108` Örnek, `--prompt-version v3`)
+## 4. L4 Kapalı Test Karşılaştırması (`closed_test.jsonl`, `108` Örnek, `--prompt-version v3`)
 
 Üç aday da **modele eğitimde hiç gösterilmemiş 108 kapalı test örneği** (`18` soru grubu kümesi, kümelemeli `%95` bootstrap güven aralığı) üzerinde aynı `L4` sunucusu ve aynı değerlendiriciyle ölçüldü:
 
@@ -63,7 +83,7 @@ Her iki model aynı `v3` paketi ve `load_best_model_at_end=True` (`eval_loss`) a
 
 ---
 
-## 4. Deneme 1–5 Zor 20 Soru Muhakeme Karşılaştırması (`direct_explanation`)
+## 5. Deneme 1–5 Zor 20 Soru Muhakeme Karşılaştırması (`direct_explanation`)
 
 | Model | Tamamlanan / Hata | Kanıt Dışı Yıl (`fabricated_year`) | Yanlış Şık Harfi (elle doğrulamalı) | L4 / API `p50` Süre |
 | :--- | :---: | :---: | :---: | :---: |
@@ -74,7 +94,7 @@ Her iki model aynı `v3` paketi ve `load_best_model_at_end=True` (`eval_loss`) a
 
 ---
 
-## 5. Mühendislik Değerlendirmesi ve Sonraki Adım
+## 6. Mühendislik Değerlendirmesi ve Sonraki Adım
 
 1. **Çözülen kök sorunlar:** `v3` eğitimi ve temiz MEB kanıtları, `v2` kör incelemesinin en kritik iki hatası olan **kanıt dışı tarih uydurmayı (`%44.4` → `%0.0`)** ve **papağan/kalıp açılışları (`%0.0`)** her üç modelde de tamamen sıfırladı.
 2. **Hız / kalite dengesi:**

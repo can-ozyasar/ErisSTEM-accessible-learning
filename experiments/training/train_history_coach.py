@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import inspect
 import json
 import math
 import os
@@ -1180,39 +1181,49 @@ def main() -> None:
             for r in dev_rows
         ]
         total_train_tokens = sum(len(x["input_ids"]) for x in train_encoded) * args.epochs
+        total_sft_steps = max(1, math.ceil(len(train_encoded) / 8) * args.epochs)
+        warmup_steps = max(1, round(total_sft_steps * 0.08))
         train_ds = Dataset.from_list(train_encoded)
         dev_ds = Dataset.from_list(dev_encoded)
-        collator = DataCollatorForSeq2Seq(tokenizer=tokenizer, pad_to_multiple_of=8, label_pad_token_id=-100)
+        collator_sig = inspect.signature(DataCollatorForSeq2Seq.__init__).parameters
+        collator_kw: dict[str, Any] = {"pad_to_multiple_of": 8, "label_pad_token_id": -100}
+        if "processing_class" in collator_sig:
+            collator_kw["processing_class"] = tokenizer
+        else:
+            collator_kw["tokenizer"] = tokenizer
+        collator = DataCollatorForSeq2Seq(**collator_kw)
 
         ckpt_root = args.output_dir / "sft_checkpoints"
         resume_ckpt = find_latest_valid_checkpoint(ckpt_root)
         if resume_ckpt:
             print(f"Sağlam SFT checkpoint'inden devam ediliyor: {resume_ckpt}", flush=True)
 
-        sft_args = TrainingArguments(
-            output_dir=str(ckpt_root),
-            num_train_epochs=args.epochs,
-            per_device_train_batch_size=1,
-            per_device_eval_batch_size=1,
-            gradient_accumulation_steps=8,
-            learning_rate=args.lr,
-            lr_scheduler_type="cosine",
-            warmup_ratio=0.08,
-            neftune_noise_alpha=5.0,
-            bf16=use_bf16,
-            fp16=not use_bf16,
-            eval_strategy="steps",
-            eval_steps=args.save_steps,
-            save_strategy="steps",
-            save_steps=args.save_steps,
-            save_total_limit=3,
-            load_best_model_at_end=True,
-            metric_for_best_model="eval_loss",
-            logging_steps=5,
-            disable_tqdm=False,
-            report_to="none",
-            seed=42,
-        )
+        ta_sig = inspect.signature(TrainingArguments.__init__).parameters
+        ta_kwargs: dict[str, Any] = {
+            "output_dir": str(ckpt_root),
+            "num_train_epochs": args.epochs,
+            "per_device_train_batch_size": 1,
+            "per_device_eval_batch_size": 1,
+            "gradient_accumulation_steps": 8,
+            "learning_rate": args.lr,
+            "lr_scheduler_type": "cosine",
+            "warmup_steps": warmup_steps,
+            "neftune_noise_alpha": 5.0,
+            "bf16": use_bf16,
+            "fp16": not use_bf16,
+            ("eval_strategy" if "eval_strategy" in ta_sig else "evaluation_strategy"): "steps",
+            "eval_steps": args.save_steps,
+            "save_strategy": "steps",
+            "save_steps": args.save_steps,
+            "save_total_limit": 3,
+            "load_best_model_at_end": True,
+            "metric_for_best_model": "eval_loss",
+            "logging_steps": 5,
+            "disable_tqdm": False,
+            "report_to": "none",
+            "seed": 42,
+        }
+        sft_args = TrainingArguments(**ta_kwargs)
         total_stages = 2 + int(args.run_simpo) + int(args.merge or args.export_gguf) + int(args.bundle or args.bundle_include_merged)
         trainer = Trainer(
             model=model,

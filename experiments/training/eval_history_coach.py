@@ -172,26 +172,35 @@ def _call_openai_stream(
         "stream": True,
         "chat_template_kwargs": {"enable_thinking": False},
     }
-    started = time.monotonic()
-    first_token_ms = 0.0
-    chunks: list[str] = []
-    req = Request(endpoint, data=json.dumps(payload).encode("utf-8"), headers=headers, method="POST")
-    with urlopen(req, timeout=30) as resp:  # nosec B310
-        for raw in resp:
-            line = raw.decode("utf-8", errors="ignore").strip()
-            if not line.startswith("data:"):
-                continue
-            body = line[5:].strip()
-            if body == "[DONE]":
-                break
-            obj = json.loads(body)
-            delta = (obj.get("choices") or [{}])[0].get("delta", {}).get("content", "")
-            if delta:
-                if not chunks:
-                    first_token_ms = (time.monotonic() - started) * 1000.0
-                chunks.append(delta)
-    total_ms = (time.monotonic() - started) * 1000.0
-    return "".join(chunks).strip(), round(first_token_ms, 1), round(total_ms, 1)
+    last_exc: Exception | None = None
+    for attempt in range(3):
+        started = time.monotonic()
+        first_token_ms = 0.0
+        chunks: list[str] = []
+        req = Request(endpoint, data=json.dumps(payload).encode("utf-8"), headers=headers, method="POST")
+        try:
+            with urlopen(req, timeout=60) as resp:  # nosec B310
+                for raw in resp:
+                    line = raw.decode("utf-8", errors="ignore").strip()
+                    if not line.startswith("data:"):
+                        continue
+                    body = line[5:].strip()
+                    if body == "[DONE]":
+                        break
+                    obj = json.loads(body)
+                    delta = (obj.get("choices") or [{}])[0].get("delta", {}).get("content", "")
+                    if delta:
+                        if not chunks:
+                            first_token_ms = (time.monotonic() - started) * 1000.0
+                        chunks.append(delta)
+            total_ms = (time.monotonic() - started) * 1000.0
+            return "".join(chunks).strip(), round(first_token_ms, 1), round(total_ms, 1)
+        except Exception as exc:  # noqa: BLE001
+            last_exc = exc
+            if attempt < 2:
+                time.sleep(2.0 * (attempt + 1))
+    assert last_exc is not None
+    raise last_exc
 
 
 def _resolve_prompt_version(prompt_version: str, rows: list[dict[str, Any]], split_path: Path) -> str:

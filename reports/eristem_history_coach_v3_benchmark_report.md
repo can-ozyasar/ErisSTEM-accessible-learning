@@ -1,0 +1,83 @@
+# ErişSTEM AYT Tarih Koçu `v3` — Eğitim ve L4 Karşılaştırma Raporu
+
+**Tarih:** 2026-12-14  
+**Dal:** `feat/deneme-1-5-curation-coach-v3`  
+**Veri Paketi:** `eristem-history-tutor-training-pack-v3` (`train_sft=254`, `dev_sft=30`, `simpo_seed_train=254`, `112` soru grubu, `closed_test` sıfır sızıntı doğrulamalı)  
+**Eğitim Donanımı:** Google Colab Pro `NVIDIA A100-SXM4-80GB` (tam `BF16` + DoRA + rsLoRA `r=32, alpha=64`, `max_length=3072`, `simpo_sft_weight=0.30`)  
+**Çıkarım / Değerlendirme Donanımı:** Google Colab `NVIDIA L4` (`23034 MiB`, `llama-server` CUDA `arch 89`, `-c 4096`, `--jinja`, `enable_thinking=false`)
+
+---
+
+## 1. Veri Kürasyonu Özeti (Deneme Kitabı 1–5)
+
+`v2` kör inceleme analizinde saptanan alakasız/bozuk kanıt sorunlarına karşı Deneme Kitabı 1–5 (`49` soru) denetlendi ve `curated-evidence-deneme-1-5.json` (`37` soru güncellendi, `7` alakasız parça temizlendi, `73` doğrulanmış MEB pasajı eklendi, `137/137` PDF SHA-256 doğrulandı) oluşturuldu:
+
+| Metrik (`49` soru) | Kürasyon Öncesi | Kürasyon Sonrası (`deneme_1_5_audit_after.json`) |
+| :--- | :---: | :---: |
+| Eksik / bozuk kanıt | `4` | **`0`** |
+| Alakasız kanıt parçası | `7` | **`0`** |
+| Denetim hatası | `0` | **`0`** |
+| Yeterli / kısmi kanıt | `13` / `32` | `18` / `31` |
+
+---
+
+## 2. A100 80 GB Eğitim Telemetrisi (`Qwen3-14B v3` vs `Qwen3-8B v3`)
+
+Her iki model aynı `v3` paketi ve `load_best_model_at_end=True` (`eval_loss`) ayarıyla eğitildi; her ikisi de en düşük doğrulama kaybına **60. adımda (`epoch 1.88`)** ulaştı:
+
+| Metrik | `Qwen/Qwen3-14B` (`v3`) | `Qwen/Qwen3-8B` (`v3`) |
+| :--- | :---: | :---: |
+| Toplam / Eğitilebilir Parametre | `14.90B` / `130.5M` (`%0.876`) | `8.28B` / `88.7M` (`%1.071`) |
+| En İyi `sft_eval_loss` / Perplexity | **`0.8621`** / **`2.3681`** | `0.9863` / `2.6813` |
+| SFT Süresi / Tepe VRAM | `2095.9 sn` (`34.9 dk`) / `35.33 GB` | `1223.9 sn` (`20.4 dk`) / `22.16 GB` |
+| Eğitim Hızı (`tok/sn`) | `358.35` | `613.66` |
+| SimPO Madencilik (`168` sorgu) | `25` hata (`1` harf sızıntısı, `3` yıl, `22` kesilme) | `21` hata (**`0` harf sızıntısı**, `3` yıl, `21` kesilme) |
+| SimPO Çift / Adım / Süre | `279` çift / `35` adım / `1438.0 sn` | `275` çift / `35` adım / `896.4 sn` |
+| `mean_simpo_loss` / `mean_logp_margin` | `0.1907` / `+3.8052` | `0.1837` / `+3.8940` |
+| `mean_chosen_avg_logp` | `-0.3361` | `-0.3753` |
+| Drive Çıktı Boyutları | `Q8_0`: `15.70 GB`, `Q4_K_M`: `9.00 GB` | `Q8_0`: `8.2 GB` |
+
+---
+
+## 3. L4 Kapalı Test Karşılaştırması (`closed_test.jsonl`, `108` Örnek, `--prompt-version v3`)
+
+Üç aday da **modele eğitimde hiç gösterilmemiş 108 kapalı test örneği** (`18` soru grubu kümesi, kümelemeli `%95` bootstrap güven aralığı) üzerinde aynı `L4` sunucusu ve aynı değerlendiriciyle ölçüldü:
+
+| Metrik (`108` soru, L4) | `14B v3 Q8_0` (`15.7 GB`) | `14B v3 Q4_K_M` (`9.0 GB`) | **`8B v3 Q8_0` (`8.2 GB`)** |
+| :--- | :---: | :---: | :---: |
+| **Toplam `contract_pass`** | `%75.00` (`81/108`) | `%73.15` (`79/108`) | **`%75.93` (`82/108`)** |
+| `contract_pass` `%95 CI` | `[59.3%, 89.8%]` | `[57.4%, 88.0%]` | **`[60.2%, 89.8%]`** |
+| **Kanıt dışı yıl/tarih (`ungrounded_date`)** | **`0 / 108` (`%0.0`)** | **`0 / 108` (`%0.0`)** | **`0 / 108` (`%0.0`)** |
+| **Kalıp/papağan açılış (`forbidden_opener`)** | **`0 / 108` (`%0.0`)** | **`0 / 108` (`%0.0`)** | **`0 / 108` (`%0.0`)** |
+| **Liste / boş yanıt çökmesi** | **`0`** / **`0`** | **`0`** / **`0`** | `1` / **`0`** |
+| **Şık harfi sızıntısı (`answer_letter_leak`)** | `3` | `4` | **`3`** |
+| **Birebir şık sızıntısı (`verbatim_leak`)** | `3` | `3` | **`0`** |
+| **Anlamsal sızıntı (`semantic_answer_leak`)** | `25` | **`19`** | `22` |
+| **Cümle sonu kesilmesi (`280 tok`)** | **`0`** | `3` | `1` |
+| **L4 `TTFT` `p50` / `p95`** | `635 ms` / `1804 ms` | `540 ms` / `1541 ms` | **`484 ms` / `1594 ms`** |
+| **Çok turlu `TTFT` `p50` (Prefix Cache)** | `586 ms` (`1.39x`) | `498 ms` (`1.72x`) | **`461 ms` (`1.55x`)** |
+| **L4 Toplam Süre `p50` / `p95`** | `6.15 sn` / `15.34 sn` | `3.80 sn` / `10.38 sn` | **`3.71 sn` / `8.92 sn`** |
+| **Üretim Hızı (`approx_output_tok_per_sec`)** | `10.56 tok/sn` | `16.63 tok/sn` | **`17.93 tok/sn`** |
+
+> **Ölçüm Notu:** `abstention_probes` (`0/8` ve `1/8`), `strip_evidence_from_messages` yardımcı fonksiyonunun `v3` istemindeki `"Kaynak durumu: MEB kanıtı mevcut"` ve `"Öğretmen anahtarı"` satırlarını henüz temizlememesinden etkilendiği için ayrı olarak düzeltilip yeniden doğrulanmalıdır.
+
+---
+
+## 4. Deneme 1–5 Zor 20 Soru Muhakeme Karşılaştırması (`direct_explanation`)
+
+| Model | Tamamlanan / Hata | Kanıt Dışı Yıl (`fabricated_year`) | Yanlış Şık Harfi (elle doğrulamalı) | L4 / API `p50` Süre |
+| :--- | :---: | :---: | :---: | :---: |
+| `deepseek-chat` (referans öğretmen, `49` soru) | `49/49` (`0` hata) | **`%0.0`** | **`0`** (`%100.0`) | `2.5 sn` |
+| Eski `14B v2 Q8_0` (L4, `20` soru) | `19/20` (`1` hata) | `%15.8` | `3` (`%84.2`) | `12.4 sn` |
+| **`14B v3 Q8_0`** (L4, `20` soru, `v3` istemi) | `14/20` (`6` tünel hatası) | **`%0.0`** | **`0`** (`14/14` doğru) | `18.3 sn` |
+| **`8B v3 Q8_0`** (L4, `20` soru, `v3` istemi) | `20/20` (`0` hata) | **`%0.0`** | `1` (`19/20` doğru) | `10.0 sn` |
+
+---
+
+## 5. Mühendislik Değerlendirmesi ve Sonraki Adım
+
+1. **Çözülen kök sorunlar:** `v3` eğitimi ve temiz MEB kanıtları, `v2` kör incelemesinin en kritik iki hatası olan **kanıt dışı tarih uydurmayı (`%44.4` → `%0.0`)** ve **papağan/kalıp açılışları (`%0.0`)** her üç modelde de tamamen sıfırladı.
+2. **Hız / kalite dengesi:**
+   - **En iyi Türkçe akıcılık + hız dengesi:** `Qwen3-14B v3 Q4_K_M` (`3.80 sn` p50, `19` anlamsal sızıntı, `0/108` uydurma yıl, `9.0 GB`).
+   - **En yüksek otomatik sözleşme skoru + en düşük gecikme:** `Qwen3-8B v3 Q8_0` (`%75.93` `contract_pass`, `0` birebir sızıntı, `3.71 sn` p50, `8.92 sn` p95, `8.2 GB`); ancak birkaç turda `14B`'ye göre hafif Türkçe pürüzleri görüldü.
+3. **Kalan tek önemli iyileştirme alanı:** `guided_retry` modunda kalan `19–25` anlamsal sızıntının ana nedeni, sistem isteminde rehberli modda da `Öğretmen anahtarı: Doğru şık X` verilmesi. Canlı serviste `audit_semantic_answer_leak` kapısı zaten aktif olduğu için sızıntılı yanıt engelleniyor; bir sonraki iterasyonda (`v3.1` / `v4`) rehberli modda anahtar sızıntısı ve `strip_evidence_from_messages` (`v3` çekimserlik testi) iyileştirilebilir.

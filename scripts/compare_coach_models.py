@@ -22,6 +22,11 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+API_ROOT = ROOT / "apps/api"
+if str(API_ROOT) not in sys.path:
+    sys.path.insert(0, str(API_ROOT))
+from app.tutor_prompting import build_tutor_messages_v3  # noqa: E402
+
 PACKS = ROOT / "data/private/ayt-history-exam/packs"
 QUARANTINE = ROOT / "apps/api/app/data/evidence_quarantine.json"
 OUT = ROOT / "reports/coach_model_comparison.json"
@@ -36,7 +41,7 @@ def env(name: str) -> str:
     return ""
 
 
-def build_prompt(q: dict, label: str) -> str:
+def build_prompt(q: dict, label: str, *, plain_text: bool = False) -> str:
     letters = "ABCDE"
     evidence = "\n".join(e.get("quote", "") for e in q["evidence"])
     payload = {
@@ -44,40 +49,59 @@ def build_prompt(q: dict, label: str) -> str:
         "secenekler": [{"harf": letters[i], "metin": c} for i, c in enumerate(q["choices"])],
         "dogru_harf": label, "meb_kanitlari": evidence, "ogrenci_mesaji": "bilmiyorum, bu soruyu açıklar mısın?",
     }
+    fmt = "Yalnız düz Türkçe paragraf yaz; JSON, başlık veya madde işareti yazma." if plain_text else 'Yalnız JSON: {"aciklama":"..."}.'
     return ("Sen deneyimli bir Türk tarih öğretmenisin. Öğrenci takıldı. Doğru şıkkın neden doğru olduğunu yalnız meb_kanitlari ve sorudaki "
-            "bilgilerle, konuşur gibi 5-8 cümleyle anlat; kanıtta ve soruda geçmeyen yıl/isim/olay ekleme. Cevabı 'Doğru şık X' diye açıkça belirt. "
-            "Yalnız JSON: {\"aciklama\":\"...\"}.\n" + json.dumps(payload, ensure_ascii=False))
+            "bilgilerle, karşındaki öğrenciye konuşur gibi 4-6 sade cümleyle anlat; kanıtta ve soruda geçmeyen yıl/isim/olay ekleme. "
+            f"Cevabı 'Doğru şık X' diye açıkça belirt. {fmt}\n" + json.dumps(payload, ensure_ascii=False))
 
 
-def call_model(kind: str, prompt: str) -> tuple[str, float]:
+def call_model(kind: str, messages: list[dict[str, str]], *, override_url: str = "") -> tuple[str, float]:
     start = time.monotonic()
     if kind == "deepseek":
         url, key, model = "https://api.deepseek.com/chat/completions", env("DEEPSEEK_API_KEY"), "deepseek-chat"
     else:
-        url, key, model = env("LOCAL_TUTOR_LLM_URL"), "", env("LOCAL_TUTOR_LLM_MODEL") or "eristem-history-coach"
-    body = {"model": model, "temperature": 0.2, "max_tokens": 520, "messages": [{"role": "user", "content": prompt}]}
+        url, key, model = override_url or env("LOCAL_TUTOR_LLM_URL"), "", env("LOCAL_TUTOR_LLM_MODEL") or "eristem-history-coach"
+    body = {"model": model, "temperature": 0.2, "max_tokens": 360, "messages": messages, "chat_template_kwargs": {"enable_thinking": False}}
     if kind == "deepseek":
+        body.pop("chat_template_kwargs", None)
         body["response_format"] = {"type": "json_object"}
     headers = {"Content-Type": "application/json", **({"Authorization": f"Bearer {key}"} if key else {})}
     req = urllib.request.Request(url, data=json.dumps(body).encode(), headers=headers, method="POST")
     with urllib.request.urlopen(req, timeout=120) as r:
-        content = json.loads(r.read())["choices"][0]["message"]["content"]
-    try:
-        content = json.loads(content)["aciklama"]
-    except (ValueError, KeyError, TypeError):
-        pass  # fine-tuned model may answer in plain text
+        content = str(json.loads(r.read())["choices"][0]["message"]["content"]).strip()
+    m = re.search(r"\{.*\}", content, re.DOTALL)
+    if m:
+        try:
+            content = json.loads(m.group(0))["aciklama"]
+        except (ValueError, KeyError, TypeError):
+            pass
     return str(content).strip(), time.monotonic() - start
 
 
 def stated_letter(text: str) -> str | None:
-    m = re.search(r"(?i:doğru\s+(?:şık|cevap|yanıt)[^A-E]{0,12}|cevap[^A-E]{0,6})\b([A-E])\b", text) or re.search(r"\b([A-E])\s+(?i:şıkkı\s+doğru)", text)
+    m = (
+        re.search(r"(?i:doğru\s+(?:şık|şıkkı|cevap|yanıt)[^A-E]{0,14}|cevap[^A-E]{0,8})\b([A-E])\b", text)
+        or re.search(r"\b([A-E])(?:'[a-zçğıöşü]+)?\s+(?i:(?:şıkkı|seçeneği)\s+doğru)", text)
+        or re.search(r"\b([A-E])\s+(?i:doğru\s+(?:şıktır|seçenektir|cevaptır|yanıttır))", text)
+    )
     return m.group(1) if m else None
 
 
-def evaluate(kind: str, q: dict, label: str) -> dict:
+def evaluate(kind: str, q: dict, label: str, *, use_v3_prompt: bool = False, override_url: str = "") -> dict:
     row = {"id": q["id"], "model": kind}
     try:
-        text, latency = call_model(kind, build_prompt(q, label))
+        if use_v3_prompt and kind != "deepseek":
+            messages = build_tutor_messages_v3(
+                question_text=q["question"],
+                choices=q["choices"],
+                evidence=q["evidence"],
+                response_mode="direct_explanation",
+                correct_letter=label,
+                learner_message="bilmiyorum, bu soruyu açıklar mısın?",
+            )
+        else:
+            messages = [{"role": "user", "content": build_prompt(q, label, plain_text=(kind != "deepseek"))}]
+        text, latency = call_model(kind, messages, override_url=override_url)
     except Exception as exc:  # noqa: BLE001
         return {**row, "error": type(exc).__name__}
     allowed = set(YEAR.findall(" ".join([q["question"], *q["choices"], *(e.get("quote", "") for e in q["evidence"])])))
@@ -99,6 +123,10 @@ def main() -> None:
     parser.add_argument("--deneme-1-5", action="store_true", help="Deneme Kitabi 1-5 (49 soru, temizlenmis MEB kanitiyla)")
     parser.add_argument("--models", default="deepseek,local14b", help="Virgulle ayrilmis modeller: deepseek,local14b")
     parser.add_argument("--n", type=int, default=30)
+    parser.add_argument("--ids-from", type=Path, help="Birebir eslesen soru ID listesini onceki rapordan al")
+    parser.add_argument("--v3-prompt", action="store_true", help="Yerel model icin build_tutor_messages_v3 kullan")
+    parser.add_argument("--url", default="", help="Yerel LLM endpoint URL gecersiz kilma")
+    parser.add_argument("--output", type=Path, help="Cikti JSON yolu")
     args = parser.parse_args()
 
     models = [m.strip() for m in args.models.split(",") if m.strip()]
@@ -128,12 +156,26 @@ def main() -> None:
                     pool.setdefault(q2["id"], q2)
         items = list(pool.values())
         random.Random(2026).shuffle(items)
-        sample = items[:args.n]
+        sample = [q for q in items[:args.n]]
         neg = [q for q in items[args.n:] if NEG.search(q["question"][-220:])][:max(6, args.n // 5)]
         sample += neg
+    if args.ids_from and args.ids_from.exists():
+        wanted = [r["id"] for r in json.loads(args.ids_from.read_text(encoding="utf-8")).get("rows", [])]
+        by_id = {q["id"]: q for q in sample}
+        sample = [by_id[qid] for qid in wanted if qid in by_id]
     jobs = [(kind, q) for q in sample for kind in models]
-    with ThreadPoolExecutor(6) as ex:
-        rows = list(ex.map(lambda j: evaluate(j[0], j[1], j[1].get("correct_label") or "ABCDE"[j[1].get("correct", 0)]), jobs))
+    workers = 4 if "deepseek" in models else 1
+    with ThreadPoolExecutor(workers) as ex:
+        rows = list(ex.map(
+            lambda j: evaluate(
+                j[0],
+                j[1],
+                j[1].get("correct_label") or "ABCDE"[j[1].get("correct", 0)],
+                use_v3_prompt=args.v3_prompt,
+                override_url=args.url,
+            ),
+            jobs,
+        ))
     summary = {}
     for kind in models:
         r = [x for x in rows if x["model"] == kind]
@@ -148,7 +190,9 @@ def main() -> None:
             "bad_length_rate": round(sum(x["too_short"] or x["too_long"] for x in ok) / max(1, len(ok)), 3),
             "latency_p50_s": round(statistics.median([x["latency_s"] for x in ok]), 1) if ok else None,
         }
-    OUT.write_text(json.dumps({"sample_size": len(sample), "summary": summary, "rows": rows}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    out_path = args.output or OUT
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps({"sample_size": len(sample), "summary": summary, "rows": rows}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(summary, ensure_ascii=False, indent=2))
 
 

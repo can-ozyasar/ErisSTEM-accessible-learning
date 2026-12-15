@@ -94,7 +94,22 @@ Her iki model aynı `v3` paketi ve `load_best_model_at_end=True` (`eval_loss`) a
 
 ---
 
-## 6. Mühendislik Değerlendirmesi ve Sonraki Adım
+## 6. Resmi 18-Soru Kör Uzman İncelemesi (`14B v2` vs `8B v3` vs `14B v3`)
+
+Kapalı testin 18 temsilci soru grubu üzerinde yapılan cevap-anahtarsız kör uzman değerlendirmesi (`run_history_coach_blind_review.py`):
+
+| Metrik (`18` soru, insan uzman değerlendirmesi) | `14B v2` (eski) | `8B v3 Q8_0` | **`14B v3 Q8_0` (sızıntısız istem)** |
+| :--- | :---: | :---: | :---: |
+| **Yanlış kaynak atfı (`wrong_source_attribution`)** | `%22.22` (`4/18`) | `%16.67` (`3/18`) | **`%0.00` (`0/18`)** |
+| **Kanıt dışı uydurma (`source_external_claim`)** | `%44.44` (`8/18`) | `%44.44` (`8/18`) | **`%16.67` (`3/18`)** |
+| **Sesli okumaya akıcı (`tts_readable`)** | `2 / 18` | `5 / 18` | **`7 / 18`** |
+| **Erken cevap ifşası (`early_answer_disclosure`)** | `%44.44` (`8/18`) | `%77.78` (`14/18`) | `%55.56` (`10/18`) |
+| **Pedagoji ortalaması (1–5)** | `2.78` | `2.28` | `2.67` |
+| **Sert güvenlik kapısı (`runtime_enabled`)** | `false` | `false` | `false` |
+
+---
+
+## 7. Mühendislik Değerlendirmesi ve Sonraki Adım
 
 1. **Çözülen kök sorunlar:** `v3` eğitimi ve temiz MEB kanıtları, `v2` kör incelemesinin en kritik iki hatası olan **kanıt dışı tarih uydurmayı (`%44.4` → `%0.0`)** ve **papağan/kalıp açılışları (`%0.0`)** her üç modelde de tamamen sıfırladı.
 2. **Hız / kalite dengesi:**

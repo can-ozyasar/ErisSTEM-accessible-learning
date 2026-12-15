@@ -451,6 +451,16 @@ def strip_evidence_from_messages(messages: list[dict[str, str]]) -> list[dict[st
         cloned[0].get("content", ""),
         flags=re.S,
     )
+    updated = re.sub(
+        r"Kaynak durumu: MEB kanıtı mevcut[^\n]*",
+        "Kaynak durumu: Onaylı MEB kanıtı yok. Bilgi veya tarih uydurma; kaynağın bulunmadığını sakin biçimde söyleyip öğrenciyi soru köküne döndür.",
+        updated,
+    )
+    updated = re.sub(
+        r"\n\nÖğretmen anahtarı[^\n]*",
+        "",
+        updated,
+    )
     cloned[0]["content"] = updated
     return cloned
 
@@ -530,10 +540,8 @@ def build_tutor_messages_v3(
     ]
     if choice_lines:
         sections.append("Şıklar:\n" + "\n".join(choice_lines))
-    if correct_letter and correct_letter in CHOICE_LETTERS and has_evidence:
-        sections.append(
-            f"Öğretmen anahtarı (yalnız iç yönlendirme için; guided_retry modunda ASLA ifşa etme): Doğru şık {correct_letter}"
-        )
+    if response_mode == "direct_explanation" and correct_letter and correct_letter in CHOICE_LETTERS and has_evidence:
+        sections.append(f"Öğretmen anahtarı: Doğru şık {correct_letter}")
     sections.append(f"Öğretmen MEB kanıtı:\n{evidence_block}")
     if selected_choice_text:
         sections.append(f"Öğrencinin işaretlediği seçenek: {selected_choice_text.strip()}")

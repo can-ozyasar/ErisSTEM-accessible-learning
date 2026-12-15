@@ -84,7 +84,7 @@ def test_v3_prompt_contract_and_semantic_leak_audit():
     )
     sys_msg = msgs[0]["content"]
     assert "Soru yönü: OLUMSUZ" in sys_msg
-    assert "Doğru şık B" in sys_msg
+    assert "Doğru şık B" not in sys_msg
     assert "guided_retry" in sys_msg
     assert audit_semantic_answer_leak(
         "Göç ederken yanlarında taşınabilir eşyalar yapmışlardır.",
@@ -123,7 +123,7 @@ def test_tutor_coach_v3_runtime_prompt_parity(monkeypatch):
     monkeypatch.setenv("LOCAL_TUTOR_PROMPT_VERSION", "v3")
     v3_msgs = tutor_coach._context_messages(ctx, "Neden böyle?", pedagogical_move="Kavrama odaklan")
     assert "Soru yönü: OLUMSUZ" in v3_msgs[0]["content"]
-    assert "Doğru şık C" in v3_msgs[0]["content"]
+    assert "Doğru şık C" not in v3_msgs[0]["content"]
     assert "Pedagojik hamle:" not in v3_msgs[0]["content"]
     q_ext, choices_ext, ev_ext = extract_prompt_context(v3_msgs)
     assert "yer almaz" in q_ext
@@ -144,3 +144,4 @@ def test_tutor_coach_v3_runtime_prompt_parity(monkeypatch):
     )
     direct_msgs = tutor_coach._context_messages(direct_ctx, "açıkla")
     assert "Mod: direct_explanation" in direct_msgs[0]["content"]
+    assert "Doğru şık C" in direct_msgs[0]["content"]

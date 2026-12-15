@@ -20,6 +20,7 @@ from .tutor_prompting import (
     build_self_repair_messages,
     build_tutor_messages,
     build_tutor_messages_v3,
+    build_tutor_messages_v4,
     classify_pedagogical_situation,
     pop_complete_sentences,
     socra_gate_check,
@@ -394,6 +395,8 @@ def _call_openai_once(
         "max_tokens": max_tokens,
         "temperature": temperature,
         "top_p": 0.85,
+        "presence_penalty": 0.30,
+        "repeat_penalty": 1.12,
         "chat_template_kwargs": {"enable_thinking": False},
     }
     req = Request(endpoint, data=json.dumps(payload).encode("utf-8"), headers=_openai_headers(), method="POST")
@@ -402,8 +405,12 @@ def _call_openai_once(
     return str(((decoded.get("choices") or [{}])[0].get("message") or {}).get("content", "") or "")
 
 
+def _prompt_version() -> str:
+    return os.getenv("LOCAL_TUTOR_PROMPT_VERSION", "v2").casefold().strip()
+
+
 def _use_v3_prompt() -> bool:
-    return os.getenv("LOCAL_TUTOR_PROMPT_VERSION", "v2").casefold().strip() == "v3"
+    return _prompt_version() in {"v3", "v4"}
 
 
 def _context_messages(
@@ -418,7 +425,20 @@ def _context_messages(
         for t in context.conversation[-6:]
         if t.get("role") in {"Öğrenci", "Koç"} and str(t.get("content", "")).strip()
     ]
-    if _use_v3_prompt():
+    pv = _prompt_version()
+    if pv == "v4":
+        clean_evidence = re.sub(r"(?m)^(primary|contrast):\s*", "", context.evidence or "")
+        return build_tutor_messages_v4(
+            question_text=context.question_text,
+            choices=context.choices,
+            evidence=clean_evidence,
+            answer_revealed=(context.response_mode == "direct_explanation"),
+            correct_letter=context.correct_letter,
+            history=history,
+            learner_message=learner_message,
+            selected_choice_text=context.choice_text,
+        )
+    if pv == "v3":
         clean_evidence = re.sub(r"(?m)^(primary|contrast):\s*", "", context.evidence or "")
         return build_tutor_messages_v3(
             question_text=context.question_text,

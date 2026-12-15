@@ -241,7 +241,7 @@ class Handler(BaseHTTPRequestHandler):
             choices=q["choices"],
             evidence=q["evidence"],
             answer_revealed=answer_revealed,
-            correct_letter=lbl if answer_revealed else None,
+            correct_letter=lbl,
             student_guess_correct=student_guess_correct,
             history=req_data.get("history") or [],
             learner_message=learner_message,
@@ -254,9 +254,11 @@ class Handler(BaseHTTPRequestHandler):
             payload = {
                 "model": model,
                 "messages": msgs,
-                "temperature": 0.25,
+                "temperature": 0.40,
                 "top_p": 0.85,
-                "max_tokens": 420 if mode == "direct_explanation" else 220,
+                "presence_penalty": 0.30,
+                "repeat_penalty": 1.12,
+                "max_tokens": 420 if mode == "direct_explanation" else 240,
                 "chat_template_kwargs": {"enable_thinking": False},
             }
             req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), headers={"Content-Type": "application/json"}, method="POST")

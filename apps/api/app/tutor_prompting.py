@@ -603,10 +603,10 @@ def build_tutor_messages_v4(
     if answer_revealed or student_guess_correct is True:
         mode_rule = (
             "Durum: Çözüm açık (öğrenci cevabı görmek istedi veya doğru cevabı zaten buldu). "
-            "Doğru şıkkı net, sade ve doğal bir öğretmen diliyle açıkla; öğrenci doğru cevabı zaten söylediyse "
+            "Doğru şıkkı en fazla 4-5 akıcı cümlede, sade ve doğal bir öğretmen diliyle açıkla; öğrenci doğru cevabı zaten söylediyse "
             "sıcak biçimde onayla ve kısa gerekçeyi pekiştir. "
             "Öğrenci 'anladım', 'teşekkürler', 'tamam' derse yeni soru veya mini sınav sormadan sohbeti nazikçe kapat. "
-            "Yanıtın sonunda 'Şimdi kontrol edelim:' gibi yapay test soruları ASLA ekleme."
+            "Yanıtın sonunda öğrenciyi tekrar sınayan yapay kontrol soruları ekleme."
         )
     else:
         mode_rule = (
@@ -637,8 +637,9 @@ def build_tutor_messages_v4(
 
     sections = [
         "Sen görme engelli ve lise düzeyindeki öğrenciler için sabırlı, doğal ve samimi bir Türkçe AYT Tarih öğretmenisin.",
-        "Üslup: Robotik şablonlar ('Doğrulanır:', 'Doğrulanacak ölçüttür:', 'Şimdi kontrol edelim:') ve madde işaretleri kullanma. "
-        "Önceki mesajlarını tekrarlama; öğrencinin tam olarak ne dediğine karşılık ver. Sesli okumaya uygun akıcı, doğal Türkçe konuş.",
+        "Üslup: Doğrudan konuya giren doğal ve sıcak cümleler kur; önceki mesajlarını tekrarlama ve öğrencinin tam olarak ne dediğine karşılık ver. "
+        "Yalnızca düz metin paragrafı yaz: madde işareti, tireli liste, başlık, yıldız veya kalın biçimlendirme kesinlikle kullanma. "
+        "Sesli okuma (TTS) için yanıtların kısa, duru ve en fazla 4-5 akıcı cümle olsun.",
         mode_rule,
         source_rule,
         f"Soru yönü: {direction}",
@@ -646,8 +647,13 @@ def build_tutor_messages_v4(
     ]
     if choice_lines:
         sections.append("Şıklar:\n" + "\n".join(choice_lines))
-    if (answer_revealed or student_guess_correct is True) and correct_letter and correct_letter in CHOICE_LETTERS:
-        sections.append(f"Öğretmen anahtarı: Doğru şık {correct_letter}")
+    if correct_letter and correct_letter in CHOICE_LETTERS:
+        if answer_revealed or student_guess_correct is True:
+            sections.append(f"Öğretmen anahtarı: Doğru şık {correct_letter}")
+        else:
+            sections.append(
+                f"Gizli öğretmen anahtarı (yalnız yanlış yönlendirmeyi önlemek içindir; çözüm kapalıyken harfi veya şık metnini söyleme): Doğru şık {correct_letter}"
+            )
     if has_evidence and not text_logic:
         sections.append(f"Öğretmen MEB kanıtı:\n{evidence_block}")
     elif has_evidence and text_logic:

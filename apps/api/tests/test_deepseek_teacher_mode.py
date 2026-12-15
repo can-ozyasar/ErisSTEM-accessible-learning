@@ -161,7 +161,7 @@ def test_v4_natural_teacher_contract():
         correct_letter="D",
         learner_message="A ile D arasında kaldım",
     )
-    assert "Doğru şık D" not in hint_msgs[0]["content"]
+    assert "Gizli öğretmen anahtarı" in hint_msgs[0]["content"]
     assert "çözüm henüz kapalı" in hint_msgs[0]["content"]
 
     confirmed_msgs = build_tutor_messages_v4(

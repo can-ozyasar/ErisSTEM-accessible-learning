@@ -43,9 +43,11 @@ def verify_training_pack(data_dir: Path) -> dict[str, Any]:
     if schema == "eristem-history-tutor-training-pack-v2":
         if manifest.get("answer_keys_included") is not False or manifest.get("closed_test_excluded") is not True:
             raise ValueError("Güvenlik sözleşmesi doğrulanamadı")
-    elif schema == "eristem-history-tutor-training-pack-v3":
+    elif schema in {"eristem-history-tutor-training-pack-v3", "eristem-history-tutor-training-pack-v4"}:
         if manifest.get("zero_leakage_verified") is not True or manifest.get("closed_test_excluded") is not True:
-            raise ValueError("v3 sızıntı doğrulaması veya closed_test dışlama sözleşmesi doğrulanamadı")
+            raise ValueError(f"{schema} sızıntı doğrulaması veya closed_test dışlama sözleşmesi doğrulanamadı")
+        if schema == "eristem-history-tutor-training-pack-v4" and manifest.get("v4_quality_gates_passed") is not True:
+            raise ValueError("v4 kalite kapıları doğrulanmamış paketle eğitim başlatılamaz")
     else:
         raise ValueError(f"Beklenmeyen manifest şeması: {schema}")
     for fname, expected_sha in manifest.get("files_sha256", {}).items():
@@ -1109,6 +1111,7 @@ def main() -> None:
     parser.add_argument("--bundle", action="store_true", help="Create reusable offline tar.gz bundle + SHA-256 manifest")
     parser.add_argument("--bundle-include-merged", action="store_true", help="Also package merged_model into a tar archive")
     parser.add_argument("--bundle-only", action="store_true", help="Only build downloadable bundle from existing output-dir")
+    parser.add_argument("--train-all-turns", action="store_true", help="Train loss on all assistant turns in multi-turn dialogues")
     parser.add_argument("--preflight-only", action="store_true", help="Verify TrainingArguments, PEFT, GPU and GGUF tools before training")
     args = parser.parse_args()
 
@@ -1131,7 +1134,8 @@ def main() -> None:
     dev_sft_sha256 = hashlib.sha256((args.data_dir / "dev_sft.jsonl").read_bytes()).hexdigest()
     train_rows = load_jsonl(args.data_dir / "train_sft.jsonl")
     dev_rows = load_jsonl(args.data_dir / "dev_sft.jsonl")
-    seed_pairs = load_jsonl(args.data_dir / "simpo_seed_train.jsonl")
+    simpo_seed_path = args.data_dir / "simpo_seed_train.jsonl"
+    seed_pairs = load_jsonl(simpo_seed_path) if simpo_seed_path.is_file() else []
 
     args.output_dir.mkdir(parents=True, exist_ok=True)
     run_sig = build_run_signature(
@@ -1253,6 +1257,7 @@ def main() -> None:
                 prepare_sft_messages(r, use_bridge_hints=args.use_bridge_hints),
                 tokenizer,
                 max_length=args.max_length,
+                train_on_all_assistant_turns=args.train_all_turns,
             )
             for r in train_rows
         ]
@@ -1261,6 +1266,7 @@ def main() -> None:
                 prepare_sft_messages(r, use_bridge_hints=args.use_bridge_hints),
                 tokenizer,
                 max_length=args.max_length,
+                train_on_all_assistant_turns=args.train_all_turns,
             )
             for r in dev_rows
         ]

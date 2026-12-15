@@ -145,3 +145,44 @@ def test_tutor_coach_v3_runtime_prompt_parity(monkeypatch):
     direct_msgs = tutor_coach._context_messages(direct_ctx, "açıkla")
     assert "Mod: direct_explanation" in direct_msgs[0]["content"]
     assert "Doğru şık C" in direct_msgs[0]["content"]
+
+
+def test_v4_natural_teacher_contract():
+    from app.tutor_prompting import build_tutor_messages_v4, is_text_comprehension_question
+
+    assert is_text_comprehension_question("Bu parçaya göre aşağıdakilerden hangisine ulaşılamaz?") is True
+    assert is_text_comprehension_question("Hz. Ömer Dönemi düzenlemelerinden hangisi değildir?") is False
+
+    hint_msgs = build_tutor_messages_v4(
+        question_text="Hz. Ömer Dönemi düzenlemelerinden hangisi değildir?",
+        choices=["A1", "B1", "C1", "D1"],
+        evidence=[{"source_id": "tarih.pdf", "page": 10, "quote": "Divan kuruldu."}],
+        answer_revealed=False,
+        correct_letter="D",
+        learner_message="A ile D arasında kaldım",
+    )
+    assert "Doğru şık D" not in hint_msgs[0]["content"]
+    assert "çözüm henüz kapalı" in hint_msgs[0]["content"]
+
+    confirmed_msgs = build_tutor_messages_v4(
+        question_text="Hz. Ömer Dönemi düzenlemelerinden hangisi değildir?",
+        choices=["A1", "B1", "C1", "D1"],
+        evidence=[{"source_id": "tarih.pdf", "page": 10, "quote": "Divan kuruldu."}],
+        answer_revealed=False,
+        student_guess_correct=True,
+        correct_letter="D",
+        learner_message="Bence cevap D",
+    )
+    assert "Doğru şık D" in confirmed_msgs[0]["content"]
+    assert "Çözüm açık" in confirmed_msgs[0]["content"]
+
+    text_msgs = build_tutor_messages_v4(
+        question_text="Bu parçaya göre aşağıdakilerden hangisine ulaşılamaz?",
+        choices=["A1", "B1"],
+        evidence=[{"source_id": "tarih.pdf", "page": 10, "quote": "Ek not."}],
+        answer_revealed=True,
+        correct_letter="B",
+        learner_message="anlat",
+    )
+    assert "Metne dayalı mantık" in text_msgs[0]["content"]
+    assert "Destekleyici MEB notu (ikincil):" in text_msgs[0]["content"]

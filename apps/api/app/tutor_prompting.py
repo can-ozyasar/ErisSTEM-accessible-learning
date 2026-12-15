@@ -559,6 +559,115 @@ def build_tutor_messages_v3(
     return messages
 
 
+def is_text_comprehension_question(question_text: str) -> bool:
+    """Detect paragraph/text-logic questions where the question stem itself is the primary source."""
+    return bool(
+        re.search(
+            r"(bu\s+(?:parçaya|parçadan|metne|metinden|bilgiye|bilgilere|ifadeye|söze)\s+göre|"
+            r"parçada(?:n)?\s+(?:hareketle|ulaşılabilir|ulaşılamaz|çıkarılabilir|çıkarılamaz|söylenebilir|söylenemez)|"
+            r"metinden\s+(?:hareketle|ulaşılabilir|ulaşılamaz|çıkarılabilir|çıkarılamaz)|"
+            r"yukarıdaki\s+(?:metne|parçaya|bilgiye|ifadeye)\s+göre)",
+            question_text or "",
+            re.IGNORECASE,
+        )
+    )
+
+
+def build_tutor_messages_v4(
+    *,
+    question_text: str,
+    choices: list[str] | tuple[str, ...] = (),
+    evidence: Iterable[dict] | str | None = None,
+    answer_revealed: bool = False,
+    correct_letter: str | None = None,
+    student_guess_correct: bool | None = None,
+    history: list[dict[str, str]] | None = None,
+    learner_message: str = "",
+    teacher_target: str | None = None,
+    selected_choice_text: str | None = None,
+) -> list[dict[str, str]]:
+    """v4 natural human-teacher ChatML prompt: non-robotic, sticky answer_revealed, text-logic aware."""
+    choice_lines = [
+        f"{CHOICE_LETTERS[idx]}) {c}" if idx < len(CHOICE_LETTERS) else f"- {c}"
+        for idx, c in enumerate(choices)
+    ]
+    evidence_block = format_evidence_block(evidence)
+    has_evidence = evidence_block != "Onaylı MEB kaynağı yok."
+    text_logic = is_text_comprehension_question(question_text)
+    direction = (
+        "OLUMSUZ (doğru şık, soru kökündeki ifadeye uymayan / kapsam dışı olanıdır)"
+        if is_negative_question_stem(question_text)
+        else "OLUMLU"
+    )
+
+    if answer_revealed or student_guess_correct is True:
+        mode_rule = (
+            "Durum: Çözüm açık (öğrenci cevabı görmek istedi veya doğru cevabı zaten buldu). "
+            "Doğru şıkkı net, sade ve doğal bir öğretmen diliyle açıkla; öğrenci doğru cevabı zaten söylediyse "
+            "sıcak biçimde onayla ve kısa gerekçeyi pekiştir. "
+            "Öğrenci 'anladım', 'teşekkürler', 'tamam' derse yeni soru veya mini sınav sormadan sohbeti nazikçe kapat. "
+            "Yanıtın sonunda 'Şimdi kontrol edelim:' gibi yapay test soruları ASLA ekleme."
+        )
+    else:
+        mode_rule = (
+            "Durum: Öğrenci soruyu kendisi çözmeye çalışıyor (çözüm henüz kapalı). "
+            "Doğru şık harfini veya doğru şıkkın metnini doğrudan söyleme. "
+            "Öğrencinin son cümlesine gerçek bir öğretmen gibi doğrudan yanıt ver; yalnızca takıldığı kavrama veya "
+            "kaldığı iki şık arasındaki tek farka odaklan, konu dışına sapma. "
+            "Her cümlenin sonunda zorla soru sormak zorunda değilsin; gerektiğinde kısa, net tek bir yönlendirme yap."
+        )
+
+    if text_logic:
+        source_rule = (
+            "Soru tipi: Metne dayalı mantık / okuduğunu anlama sorusu. "
+            "Öncelikli kaynağın sorunun kendi metnidir; şıkları doğrudan soru metnindeki ifadelerle eşleştir. "
+            "Soruda ve kanıtta geçmeyen tarih, yıl veya bilgi uydurma."
+        )
+    elif has_evidence:
+        source_rule = (
+            "Kaynak durumu: MEB kanıtı mevcut. Kanıtta ve soruda geçmeyen yıl, isim veya olay uydurma. "
+            "Olumsuz bir soruda kanıt diğer dört şıkkı doğrulayıp kapsam dışı şıkkı anmıyorsa, "
+            "kendiyle çelişmeden bu eleme mantığını sade biçimde anlat."
+        )
+    else:
+        source_rule = (
+            "Kaynak durumu: Onaylı MEB kanıtı yok. Tarih veya bilgi uydurma; elinde doğrulanmış kaynak olmadığını "
+            "açıkça söyleyip yalnızca sorunun kendi metnine odaklan."
+        )
+
+    sections = [
+        "Sen görme engelli ve lise düzeyindeki öğrenciler için sabırlı, doğal ve samimi bir Türkçe AYT Tarih öğretmenisin.",
+        "Üslup: Robotik şablonlar ('Doğrulanır:', 'Doğrulanacak ölçüttür:', 'Şimdi kontrol edelim:') ve madde işaretleri kullanma. "
+        "Önceki mesajlarını tekrarlama; öğrencinin tam olarak ne dediğine karşılık ver. Sesli okumaya uygun akıcı, doğal Türkçe konuş.",
+        mode_rule,
+        source_rule,
+        f"Soru yönü: {direction}",
+        f"Soru:\n{question_text.strip()}",
+    ]
+    if choice_lines:
+        sections.append("Şıklar:\n" + "\n".join(choice_lines))
+    if (answer_revealed or student_guess_correct is True) and correct_letter and correct_letter in CHOICE_LETTERS:
+        sections.append(f"Öğretmen anahtarı: Doğru şık {correct_letter}")
+    if has_evidence and not text_logic:
+        sections.append(f"Öğretmen MEB kanıtı:\n{evidence_block}")
+    elif has_evidence and text_logic:
+        sections.append(f"Destekleyici MEB notu (ikincil):\n{evidence_block}")
+    if selected_choice_text:
+        sections.append(f"Öğrencinin işaretlediği seçenek: {selected_choice_text.strip()}")
+
+    messages: list[dict[str, str]] = [{"role": "system", "content": "\n\n".join(sections)}]
+    for turn in history or ():
+        role = turn.get("role")
+        content = (turn.get("content") or "").strip()
+        if role in {"user", "assistant"} and content:
+            messages.append({"role": role, "content": content})
+    if learner_message.strip():
+        messages.append({"role": "user", "content": learner_message.strip()})
+    if teacher_target is not None:
+        messages.append({"role": "assistant", "content": teacher_target.strip()})
+    return messages
+
+
 def audit_training_target_style(reply: str) -> tuple[str, ...]:
     """Detect directive endings ('şıkkı işaretle') and formulaic clichés in SFT teacher targets."""
     issues: list[str] = []

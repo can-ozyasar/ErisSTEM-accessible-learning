@@ -10,7 +10,7 @@
     "dev": "electron .",
     "start": "electron .",
     "package:linux": "electron-builder --linux deb",
-    "check": "node --check main.cjs && node --check preload.cjs"
+    "check": "node --check main.cjs && node --check preload.cjs && node --check intent_llm.cjs"
   },
   "devDependencies": {
     "electron": "39.2.7",
@@ -23,6 +23,7 @@
     "files": [
       "main.cjs",
       "preload.cjs",
+      "intent_llm.cjs",
       "ui/**/*",
       "package.json"
     ],

@@ -4,7 +4,7 @@
   "synonyms": [["\\b(?:bir|bi) daha\\b|\\bbidaha\\b|\\bbida\\b|\\byeniden\\b|\\bbastan\\b|\\btekrardan\\b", "tekrar"], ["\\bdoneme\\w*", "deneme"], ["\\b(?:isik|cik|sik)lar\\w*", "siklar"], ["\\bokul\\w*", "kurum"], ["\\bkoc (?:ve|la|le) coz", "kocla coz"], ["\\bayt\\b", "a ye te"], ["\\bbe (?=sik)", "b "], ["\\bce (?=sik)", "c "], ["\\bde (?=sik)", "d "], ["\\bbir (?=sonraki|onceki|evvelki)", ""], ["\\bbir (?:kez|kere) daha\\b", "tekrar"]],
   "lex": {"ac": ["ac", "acalim", "acar", "acsana", "acin", "acsin", "acmak", "acmam", "acabil", "acayim", "acmay"], "kapat": ["kapat", "kapa", "kapan", "kapatsana", "kapatalim", "kapatir", "kapatmak", "kapatabil"], "git": ["git", "gidel", "gidin", "gitsene", "gitmek", "gitme", "gidey", "gidiyorum"], "gec": ["gec", "gecel", "gecin", "gecer", "gecsen", "gecmek", "gecme", "gecis"], "oku": ["oku", "okur", "okuyal", "okuyun", "okusana", "okuyabil", "okuma", "okumak", "okuyay"], "dinle": ["dinle", "dinlet", "dinleyel", "dinlemek", "dinleyey"], "soyle": ["soyle", "soyler", "soylesen", "soylemek", "soyleyin", "soyleyel", "soyleyiver"], "goster": ["goster", "gostersen", "gostermek", "gosterir", "gorebil"], "coz": ["coz", "cozel", "cozeyim", "cozmek", "cozmem", "cozsek", "cozdur", "cozecegim", "cozmeye", "cozerim"], "don": ["don", "donel", "donsene", "donmek", "donmem", "donus", "donun", "donsek", "donmey"], "baslat": ["baslat", "basla", "baslayal", "baslayin", "baslasin", "baslama", "baslamak", "baslar", "baslay"], "bitir": ["bitir", "bitirel", "bitirin", "bitirmek", "bitirsen", "tamamla", "tamamlay", "sonlandir", "bitirdim", "bitirmey"], "sec": ["sec", "secel", "secin", "secer", "secsen", "secmek", "sectim", "secelim", "secebil", "seciyor", "seciyorum", "secersen"], "isaretle": ["isaretl", "isaret", "isaretle"], "ayar": ["ayar", "ayarlar", "ayarlari", "ayarlara", "ayarlarin", "ayarlarini", "ayarlardan", "ayarini", "ayarlarim"], "soru": ["soru", "soruya", "soruyu", "sorular", "sorunun", "soruda", "sorudayim", "sorudayiz", "sorudan", "sorulara", "sorulari"], "siklar": ["siklar", "secenek", "seceneg"], "deneme": ["deneme", "sinav", "provay", "denemey", "denemeyi", "denemeye", "denemes"], "buyut": ["buyut", "buyuk", "arttir", "artir", "irilestir", "buyutsene", "buyusun", "buyutur", "buyutul"], "kucult": ["kucult", "kucuk", "azalt", "kucultsene", "kucultur", "kucultul", "kisalt"], "buyutv": ["buyut", "arttir", "artir", "irilestir", "buyutsene", "buyutur", "buyutul", "buyutsun"], "kucultv": ["kucult", "azalt", "kucultsene", "kucultur", "kucultul", "kisalt", "kucultsun"]},
   "global": ["where_am_i", "help", "repeat_last", "read_screen", "open_settings", "close_settings", "text_larger", "text_smaller", "toggle_dark", "toggle_contrast", "speech_faster", "speech_slower", "speech_normal", "enable_explore", "disable_explore", "enable_assistant", "disable_assistant", "enable_wake", "disable_wake", "stop_audio", "back"],
-  "nav": ["open_exam", "open_bank", "open_history", "open_writing", "enter_student"],
+  "nav": ["open_exam", "open_bank", "open_history", "open_progress", "open_writing", "enter_student"],
   "navBlockedScreenPrefixes": ["exam-", "qbank-"],
   "fallbacks": {"read_selected": "repeat_last"},
   "feedback": {"open_settings": "Ayarlar açıldı. Yazı boyutu, kontrast, karanlık mod ve ses ayarlarını değiştirebilirsin. Kapatmak için ayarları kapat de.", "close_settings": "Ayarlar kapatıldı.", "text_larger": "Yazı boyutu büyütüldü.", "text_smaller": "Yazı boyutu küçültüldü.", "toggle_dark": "Karanlık mod değiştirildi.", "toggle_contrast": "Yüksek kontrast değiştirildi.", "flag_question": "Soru gözden geçirmek için işaretlendi.", "stop_audio": "Durdum."},
@@ -219,12 +219,21 @@
       ]
     },
     "open_history": {
-      "desc": "tarih kitabını / konu anlatımını açmak",
+      "desc": "MEB tarih kitaplığını (9, 10, 11, 12. sınıf ve AYT özetleri) açmak",
       "deny": ["deneme", "soru", "banka", "ayar"],
       "rules": [
-        [["kitap", "kitabi", "kitabin", "kitabini", "kitaba", "ders", "kitabimi"], ["$ac", "$oku", "$git", "$gec", "bak", "calis", "istiyorum", "isterim", "lazim", "dinle", "$dinle", "goster", "$goster"]],
-        [["tarih"], ["kitap", "kitabi", "kitabini", "kitaba", "konu", "dersi", "konusu", "anlatim"]],
-        {"g": [["konu"], ["anlat", "anlatim", "anlatimi", "calis", "calismak", "oku", "tekrar", "ogren", "ogrenmek"]], "w": 3}
+        [["kitap", "kitabi", "kitabin", "kitabini", "kitaba", "kitaplig", "ders", "kitabimi"], ["$ac", "$oku", "$git", "$gec", "bak", "calis", "istiyorum", "isterim", "lazim", "dinle", "$dinle", "goster", "$goster"]],
+        [["tarih"], ["kitap", "kitabi", "kitabini", "kitaba", "kitaplig", "konu", "dersi", "konusu", "anlatim"]],
+        {"g": [["konu"], ["anlat", "anlatim", "anlatimi", "ozet", "ozetler", "calis", "calismak", "oku", "tekrar", "ogren", "ogrenmek"]], "w": 3}
+      ]
+    },
+    "open_progress": {
+      "desc": "öğrenci gelişim raporunu, başarı özetini ve hata defterini açmak",
+      "deny": ["ayar", "kitap"],
+      "rules": [
+        [["gelisim", "gelisimim", "gelisimimi", "ilerleme", "ilerlemem", "ilerlememi", "rapor", "raporum", "raporumu", "performans", "performansim"], ["$ac", "$git", "$gec", "$goster", "$oku", "bak", "istiyorum", "isterim", "gor"]],
+        [["hata"], ["defter", "defteri", "defterim", "defterimi", "listesi"]],
+        [["gelisimim", "raporum", "ilerlemem"]]
       ]
     },
     "open_writing": {

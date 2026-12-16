@@ -161,7 +161,7 @@ def test_v4_natural_teacher_contract():
         correct_letter="D",
         learner_message="A ile D arasında kaldım",
     )
-    assert "Gizli öğretmen anahtarı" in hint_msgs[0]["content"]
+    assert "Doğru şık D" not in hint_msgs[0]["content"]
     assert "çözüm henüz kapalı" in hint_msgs[0]["content"]
 
     confirmed_msgs = build_tutor_messages_v4(
@@ -243,5 +243,5 @@ def test_v4_balanced_router_and_antirepeat():
         student_intent="needs_teaching",
         learner_message="bilmiyorum",
     )
-    assert "Gizli öğretmen çözüm notu" in guided[0]["content"]
+    assert "Gizli öğretmen bilgi notu" in guided[0]["content"]
     assert "önce konunun temel mantığını 1-2 somut cümleyle kısaca öğret" in guided[0]["content"]

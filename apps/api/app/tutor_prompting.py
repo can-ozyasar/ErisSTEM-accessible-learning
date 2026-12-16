@@ -749,17 +749,22 @@ def build_tutor_messages_v4(
     if correct_letter and correct_letter in CHOICE_LETTERS:
         if answer_revealed or student_guess_correct is True:
             sections.append(f"Öğretmen anahtarı: Doğru şık {correct_letter}")
-        else:
-            sections.append(
-                f"Gizli öğretmen anahtarı (yalnız yanlış yönlendirmeyi önlemek içindir; çözüm kapalıyken harfi veya şık metnini söyleme): Doğru şık {correct_letter}"
-            )
     if teacher_rationale and teacher_rationale.strip():
         cleaned_rat = re.sub(r"\s+", " ", teacher_rationale).strip()
         if answer_revealed or student_guess_correct is True:
             sections.append(f"Doğrulanmış öğretmen çözüm mantığı (buna sadık kal, kendiyle çelişme):\n{cleaned_rat}")
         else:
+            # Strip explicit answer-letter reveals so guided_retry gets 100% factual grounding without echoing the letter.
+            guided_rat = re.sub(
+                r"(?:[;,.]\s*)?(?:bu\s+yüzden\s+|dolayısıyla\s+)?doğru\s+(?:şık|cevap|yanıt)\s+[A-E](?:'[a-zçğıöşü]+)?(?:\s*\([^)]*\))?\.?",
+                ".",
+                cleaned_rat,
+                flags=re.IGNORECASE,
+            )
+            guided_rat = re.sub(r"\s*\([A-E](?:\s*[,;][^)]*)?\)", "", guided_rat)
+            guided_rat = re.sub(r"\s*\.\.+", ".", guided_rat).strip()
             sections.append(
-                f"Gizli öğretmen çözüm notu (yalnızca doğru yönlendirme ve yanlış iddiaları düzeltmek içindir; doğru şık harfini ve şık metnini doğrudan söyleme):\n{cleaned_rat}"
+                f"Gizli öğretmen bilgi notu (yalnızca doğru yönlendirme ve yanlış iddiaları düzeltmek içindir; doğru şık harfini ve şık metnini ASLA söyleme):\n{guided_rat}"
             )
     if has_evidence and not text_logic:
         sections.append(f"Öğretmen MEB kanıtı:\n{evidence_block}")

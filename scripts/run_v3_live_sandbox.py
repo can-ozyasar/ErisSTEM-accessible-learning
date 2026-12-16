@@ -21,6 +21,7 @@ TRANSCRIPT_LOG = ROOT / "run/v4_live_sandbox_transcripts.jsonl"
 TRANSCRIPT_LOG.parent.mkdir(parents=True, exist_ok=True)
 sys.path.insert(0, str(ROOT / "apps/api"))
 from app.tutor_prompting import (  # noqa: E402
+    ANSWER_LEAK_RE,
     audit_semantic_answer_leak,
     build_tutor_messages_v4,
     format_evidence_block,
@@ -260,7 +261,15 @@ class Handler(BaseHTTPRequestHandler):
                     return str(json.loads(resp.read().decode("utf-8"))["choices"][0]["message"]["content"]).strip()
 
             reply = _call_llm(msgs, 0.45)
-            if is_near_duplicate_reply(reply, history):
+            if mode == "guided_retry" and ANSWER_LEAK_RE.search(reply):
+                noleak_msgs = list(msgs)
+                noleak_msgs[0] = {
+                    "role": "system",
+                    "content": noleak_msgs[0]["content"]
+                    + "\n\nÖNEMLİ: Çözüm henüz kapalı. Şık harfi (A, B, C, D, E) veya doğru cevabı söylemeden yalnızca kısa kavram bilgisi ve yönlendirme ver.",
+                }
+                reply = _call_llm(noleak_msgs, 0.35)
+            elif is_near_duplicate_reply(reply, history):
                 retry_msgs = list(msgs)
                 retry_msgs[0] = {
                     "role": "system",

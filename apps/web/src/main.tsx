@@ -13,6 +13,7 @@ import { QuestionBankStudent } from "./QuestionBankStudent";
 import { TutorDatasetReview } from "./TutorDatasetReview";
 import { YksScopeReview } from "./YksScopeReview";
 import { StudentLibrary } from "./StudentLibrary";
+import { StudentProgress } from "./StudentProgress";
 import { ExamPractice } from "./ExamPractice";
 import { SetPractice } from "./SetPractice";
 import { VoiceCommandPanel } from "./VoiceCommandPanel";
@@ -234,13 +235,38 @@ function Reader({ documentId, onBack }: { documentId: string; onBack: () => void
     {!studyMode && <article>{visibleBlocks.map(block => block.kind === "heading" ? <h2 id={block.id} tabIndex={-1} key={block.id}>{block.text}</h2> : block.kind === "paragraph" ? <p id={block.id} tabIndex={-1} key={block.id}>{block.text}</p> : <Formula key={block.id} block={block} reading={plan?.plan.units.find(item => item.id === block.id && item.kind === "formula")} onSelect={() => { const index = plan?.plan.units.findIndex(item => item.id === block.id) ?? -1; if (index >= 0) setCurrentUnit(index); }} />)}{tables.map(table => <PublishedTableView key={table.id} table={table} onSpeak={speakTableCell} />)}</article>}</main></>;
 }
 
-type StudentView = "library" | "reader" | "writing" | "history" | "question-bank" | "practice" | "exam";
+type StudentView = "library" | "reader" | "writing" | "history" | "question-bank" | "practice" | "exam" | "progress";
 
-function currentStudentRoute(): { view: StudentView; documentId: string } {
+function currentStudentRoute(): { view: StudentView; documentId: string; bookId?: string; page?: number; search?: string } {
   const url = new URL(window.location.href);
   const view = url.searchParams.get("view");
   const documentId = url.searchParams.get("document") ?? "";
-  return { view: view === "reader" && documentId ? "reader" : view === "writing" ? "writing" : view === "history" ? "history" : view === "question-bank" ? "question-bank" : view === "practice" ? "practice" : view === "exam" ? "exam" : "library", documentId };
+  const bookId = url.searchParams.get("book") ?? undefined;
+  const pageRaw = Number(url.searchParams.get("page") ?? "");
+  const page = Number.isInteger(pageRaw) && pageRaw > 0 ? pageRaw : undefined;
+  const search = url.searchParams.get("q") ?? undefined;
+  return {
+    view:
+      view === "reader" && documentId
+        ? "reader"
+        : view === "writing"
+          ? "writing"
+          : view === "history"
+            ? "history"
+            : view === "question-bank"
+              ? "question-bank"
+              : view === "practice"
+                ? "practice"
+                : view === "exam"
+                  ? "exam"
+                  : view === "progress"
+                    ? "progress"
+                    : "library",
+    documentId,
+    bookId,
+    page,
+    search,
+  };
 }
 
 function StudentApp() {
@@ -256,13 +282,24 @@ function StudentApp() {
     const frame = window.requestAnimationFrame(() => window.document.querySelector<HTMLElement>("main h1, main [role='heading'][aria-level='1']")?.focus());
     return () => window.cancelAnimationFrame(frame);
   }, [route]);
-  const navigate = (view: StudentView, documentId = "") => {
+  const navigate = (
+    view: StudentView,
+    documentId = "",
+    bookOpts?: { bookId?: string; page?: number; search?: string },
+  ) => {
     const url = new URL(window.location.href);
-    url.searchParams.delete("view"); url.searchParams.delete("document");
+    url.searchParams.delete("view");
+    url.searchParams.delete("document");
+    url.searchParams.delete("book");
+    url.searchParams.delete("page");
+    url.searchParams.delete("q");
     if (view !== "library") url.searchParams.set("view", view);
     if (view === "reader") url.searchParams.set("document", documentId);
+    if (view === "history" && bookOpts?.bookId) url.searchParams.set("book", bookOpts.bookId);
+    if (view === "history" && bookOpts?.page) url.searchParams.set("page", String(bookOpts.page));
+    if (view === "history" && bookOpts?.search) url.searchParams.set("q", bookOpts.search);
     window.history.pushState({ eristemStudentView: true }, "", url);
-    setRoute({ view, documentId });
+    setRoute({ view, documentId, bookId: bookOpts?.bookId, page: bookOpts?.page, search: bookOpts?.search });
   };
   const back = () => {
     if (window.history.state?.eristemStudentView) window.history.back();
@@ -282,7 +319,8 @@ function StudentApp() {
     return () => window.removeEventListener("keydown", onEscape);
   });
   const screen = route.view === "reader" ? <Reader key={route.documentId} documentId={route.documentId} onBack={back} />
-    : route.view === "history" ? <HistoryReader onBack={back} />
+    : route.view === "history" ? <HistoryReader key={`${route.bookId ?? ""}:${route.page ?? ""}:${route.search ?? ""}`} initialBookId={route.bookId} initialPage={route.page} initialSearch={route.search} onBack={back} />
+    : route.view === "progress" ? <StudentProgress api={API} onBack={back} onOpenExam={() => navigate("exam")} onOpenBook={opts => navigate("history", "", opts)} />
     : route.view === "question-bank" ? <QuestionBankStudent api={API} onBack={back} />
     : route.view === "practice" ? <SetPractice api={API} onBack={back} onOpenDocument={documentId => navigate("reader", documentId)} />
     : route.view === "exam" ? <ExamPractice api={API} onBack={back} />

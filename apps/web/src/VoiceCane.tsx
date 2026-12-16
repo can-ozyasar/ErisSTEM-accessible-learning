@@ -93,7 +93,7 @@ export type VoiceCaneScreenConfig = {
   onCommand: (command: VoiceIntent) => void;
   onFreeText?: (spokenSentence: string) => void | boolean;
   supportsFreeText?: boolean;
-  onGlobalNavigate?: (target: "library" | "exam" | "question-bank" | "history" | "writing") => void;
+  onGlobalNavigate?: (target: "library" | "exam" | "question-bank" | "history" | "writing" | "progress") => void;
   hasGlobalNavigate?: boolean;
 };
 
@@ -147,7 +147,7 @@ export function VoiceCaneProvider({
   onNavigateGlobal,
 }: {
   children: ReactNode;
-  onNavigateGlobal?: (target: "library" | "exam" | "question-bank" | "history" | "writing") => void;
+  onNavigateGlobal?: (target: "library" | "exam" | "question-bank" | "history" | "writing" | "progress") => void;
 }) {
   const [config, setConfig] = useState<VoiceCaneScreenConfig | null>(null);
   const [listening, setListening] = useState(false);
@@ -433,6 +433,11 @@ export function VoiceCaneProvider({
       if (command.kind === "open_history") {
         playCue("success");
         nav("history");
+        return true;
+      }
+      if (command.kind === "open_progress") {
+        playCue("success");
+        nav("progress");
         return true;
       }
       if (command.kind === "open_writing") {

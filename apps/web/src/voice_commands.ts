@@ -2,7 +2,7 @@
 export type VoiceIntent =
   | {
     kind:
-      | "open_history" | "open_bank" | "open_writing" | "open_exam" | "start_study"
+      | "open_history" | "open_bank" | "open_writing" | "open_exam" | "open_progress" | "start_study"
       | "open_coach" | "ask_hint" | "start_exam"
       | "enter_student" | "where_am_i" | "repeat_last"
       | "back" | "next_page" | "previous_page" | "next_question" | "previous_question"
@@ -155,6 +155,7 @@ export function parseVoiceCommand(transcript: string): VoiceIntent | null {
   if (/^(ana sayfa|ana sayfaya dön|kütüphane|kütüphaneye dön|geri dön)$/.test(text)) return { kind: "back" };
   if (/^(tarih(?: dersi)? çalış(?:mak istiyorum|alım)|(?:ders|konu)? ?çalışmak istiyorum|çalışalım)$/.test(text)) return { kind: "start_study" };
   if (/^(tarih kitabı|tarih kitabını aç|kitabı aç|konu anlatımını aç)$/.test(text)) return { kind: "open_history" };
+  if (/^(gelişim|gelişimim|gelişimimi aç|raporumu aç|ilerlememi aç|ilerlememi göster|hata defteri)$/.test(text)) return { kind: "open_progress" };
   if (/^(soru bankası|soru bankasını aç|sorulara geç|soru çöz)$/.test(text)) return { kind: "open_bank" };
   if (/^(deneme|deneme alanı|deneme alanına geç|denemeyi aç|denemeye geç|ayt denemesi)$/.test(text)) return { kind: "open_exam" };
   if (/^(braille ile yaz|yazma alanı|yazma alanını aç)$/.test(text)) return { kind: "open_writing" };

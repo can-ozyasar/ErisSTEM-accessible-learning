@@ -1019,3 +1019,144 @@ class ExamStore:
                     raise
                 # A concurrent save/delete won; the next maintenance pass retries.
         return {"removed": removed, "expired": expired}
+
+    def progress_summary(self) -> dict:
+        """Aggregate finished exam sessions into an accessible student progress & mistake-notebook report."""
+        sessions_out = []
+        by_pack: dict[str, dict] = {}
+        mistakes_map: dict[str, dict] = {}
+        total_questions = 0
+        total_answered = 0
+        total_correct = 0
+        total_wrong = 0
+        total_blank = 0
+        active_sessions = 0
+
+        task_cache: dict[str | None, dict[str, dict]] = {}
+
+        def _task_index(pack_id: str | None) -> dict[str, dict]:
+            if pack_id not in task_cache:
+                try:
+                    task_cache[pack_id] = {t["id"]: t for t in self._tasks_for_pack(pack_id)}
+                except HTTPException:
+                    task_cache[pack_id] = {}
+            return task_cache[pack_id]
+
+        records = sorted(
+            self.records.list("exam"),
+            key=lambda r: float(r.get("finished_at") or r.get("started_at") or 0),
+            reverse=True,
+        )
+
+        for record in records:
+            if record.get("state") == "active":
+                active_sessions += 1
+                continue
+            results = record.get("results") or []
+            if not results:
+                continue
+            pack_id = record.get("pack_id") or "default"
+            pack_title = record.get("pack_title") or "AYT Tarih Denemesi"
+            idx = _task_index(record.get("pack_id"))
+
+            s_total = len(results)
+            s_correct = sum(1 for r in results if r.get("correct"))
+            s_answered = sum(1 for r in results if r.get("answered"))
+            s_wrong = s_answered - s_correct
+            s_blank = s_total - s_answered
+            s_acc = round((s_correct / s_total) * 100) if s_total else 0
+
+            total_questions += s_total
+            total_answered += s_answered
+            total_correct += s_correct
+            total_wrong += s_wrong
+            total_blank += s_blank
+
+            sessions_out.append({
+                "exam_id": record["id"],
+                "pack_id": pack_id,
+                "pack_title": pack_title,
+                "finished_at": record.get("finished_at") or record.get("started_at"),
+                "total": s_total,
+                "correct": s_correct,
+                "wrong": s_wrong,
+                "blank": s_blank,
+                "accuracy_pct": s_acc,
+            })
+
+            grp = by_pack.setdefault(
+                pack_id,
+                {"pack_id": pack_id, "title": pack_title, "attempts": 0, "total": 0, "correct": 0, "wrong": 0, "blank": 0},
+            )
+            grp["attempts"] += 1
+            grp["total"] += s_total
+            grp["correct"] += s_correct
+            grp["wrong"] += s_wrong
+            grp["blank"] += s_blank
+
+            for item in results:
+                if item.get("correct"):
+                    continue
+                qid = item.get("question_id", "")
+                task = idx.get(qid, {})
+                qtext = str(task.get("question") or "").replace("\n", " ").strip()
+                topic = str(task.get("topic") or pack_title)
+                m = mistakes_map.get(qid)
+                if m is None:
+                    mistakes_map[qid] = {
+                        "question_id": qid,
+                        "pack_id": pack_id,
+                        "pack_title": pack_title,
+                        "topic": topic,
+                        "question_preview": qtext[:160] + ("…" if len(qtext) > 160 else ""),
+                        "miss_count": 1,
+                        "was_blank": not bool(item.get("answered")),
+                        "search_hint": " ".join(w for w in qtext.split()[:6] if len(w) >= 4)[:50] or topic,
+                    }
+                else:
+                    m["miss_count"] += 1
+
+        pack_stats = []
+        for grp in by_pack.values():
+            acc = round((grp["correct"] / grp["total"]) * 100) if grp["total"] else 0
+            level = "Güçlü" if acc >= 80 else ("Gelişiyor" if acc >= 55 else "Tekrar Gerekli")
+            pack_stats.append({**grp, "accuracy_pct": acc, "level": level})
+        pack_stats.sort(key=lambda x: (x["accuracy_pct"], -x["total"]))
+
+        mistakes = sorted(mistakes_map.values(), key=lambda x: -x["miss_count"])[:20]
+        overall_acc = round((total_correct / total_questions) * 100) if total_questions else 0
+
+        if not sessions_out:
+            spoken_summary = (
+                "Henüz tamamladığın bir AYT Tarih denemesi yok. "
+                "Ana menüden denemeyi açıp ilk testini çözdüğünde başarı yüzden, güçlü alanların ve tekrar listen burada oluşacak."
+            )
+        else:
+            weakest = pack_stats[0] if pack_stats else None
+            strongest = pack_stats[-1] if pack_stats else None
+            parts = [
+                f"Şimdiye kadar {len(sessions_out)} deneme oturumu ve toplam {total_questions} soru tamamladın.",
+                f"Genel başarın yüzde {overall_acc}; {total_correct} doğru, {total_wrong} yanlış ve {total_blank} boş yanıtın var.",
+            ]
+            if strongest and len(pack_stats) > 1:
+                parts.append(f"En güçlü alanın yüzde {strongest['accuracy_pct']} ile {strongest['title']}.")
+            if weakest and weakest["accuracy_pct"] < 80:
+                parts.append(f"Öncelikli tekrar alanın yüzde {weakest['accuracy_pct']} ile {weakest['title']}.")
+            if mistakes:
+                parts.append(f"Hata defterinde tekrar etmen gereken {len(mistakes)} soru bulunuyor.")
+            spoken_summary = " ".join(parts)
+
+        return {
+            "completed_exams": len(sessions_out),
+            "active_exams": active_sessions,
+            "total_questions": total_questions,
+            "total_answered": total_answered,
+            "total_correct": total_correct,
+            "total_wrong": total_wrong,
+            "total_blank": total_blank,
+            "overall_accuracy_pct": overall_acc,
+            "pack_stats": pack_stats,
+            "recent_sessions": sessions_out[:10],
+            "mistake_notebook": mistakes,
+            "spoken_summary": spoken_summary,
+        }

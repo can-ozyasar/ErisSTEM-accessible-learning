@@ -17,9 +17,16 @@ const DESTINATIONS = [
   },
   {
     view: "history" as const,
-    title: "Dokuzuncu sınıf tarih kitabı",
-    description: "Sayfaları ve bölümleri sesli dinle.",
-    spokenLabel: "Dokuzuncu sınıf tarih kitabını aç",
+    title: "MEB Tarih Kitaplığı (9–12 & Özet)",
+    description: "9, 10, 11, 12. sınıf MEB kitapları ve AYT özetlerini sürekli sesli akışla dinle, ara ve yer imi ekle.",
+    spokenLabel: "MEB tarih kitaplığını aç",
+    primary: false,
+  },
+  {
+    view: "progress" as const,
+    title: "Gelişimim ve Raporum",
+    description: "Deneme başarın, hata defterin, sesli gelişim özetin ve kayıtlı yer imlerin.",
+    spokenLabel: "Gelişimimi ve raporumu aç",
     primary: false,
   },
   {
@@ -31,18 +38,19 @@ const DESTINATIONS = [
   },
 ] as const;
 
-export function StudentLibrary({ onNavigate }: { onNavigate: (view: "history" | "question-bank" | "writing" | "exam") => void }) {
+export function StudentLibrary({ onNavigate }: { onNavigate: (view: "history" | "question-bank" | "writing" | "exam" | "progress") => void }) {
   useVoiceCaneScreen({
     screenId: "student-hub",
-    arrivalMessage: "Ana menüdesin. Tarih denemesi, soru bankası, tarih kitabı veya not alma açabilirsin.",
-    whereAmI: () => "Ana menüdesin. Deneme, soru bankası, tarih kitabı veya not alma açabilirsin.",
-    whatCanIDo: () => "Denemeyi aç, soru bankasını aç, tarih kitabını aç veya Braille ile yaz diyebilirsin.",
-    examples: ["denemeyi aç", "soru bankasını aç", "tarih kitabını aç", "neredeyim"],
-    available: ["open_exam", "open_bank", "open_history", "open_writing"],
+    arrivalMessage: "Ana menüdesin. Tarih denemesi, soru bankası, MEB tarih kitaplığı, gelişim raporu veya Braille not alma açabilirsin.",
+    whereAmI: () => "Ana menüdesin. Deneme, soru bankası, MEB tarih kitaplığı, gelişim raporu veya not alma açabilirsin.",
+    whatCanIDo: () => "Denemeyi aç, soru bankasını aç, tarih kitaplığını aç, gelişimimi aç veya Braille ile yaz diyebilirsin.",
+    examples: ["denemeyi aç", "tarih kitabını aç", "gelişimimi aç", "neredeyim"],
+    available: ["open_exam", "open_bank", "open_history", "open_progress", "open_writing"],
     onCommand: command => {
       if (command.kind === "open_exam") onNavigate("exam");
       else if (command.kind === "open_bank") onNavigate("question-bank");
       else if (command.kind === "open_history") onNavigate("history");
+      else if (command.kind === "open_progress") onNavigate("progress");
       else if (command.kind === "open_writing") onNavigate("writing");
     },
   });

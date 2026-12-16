@@ -85,6 +85,10 @@ def learning_router(store: LearningOperationsStore, exams: ExamStore):
     def exam_availability(_: Role = student):
         return exams.availability()
 
+    @router.get("/v1/student/exams/progress")
+    def exam_progress(_: Role = student):
+        return exams.progress_summary()
+
     @router.get("/v1/student/exams/audio-status")
     def exam_audio_status(_: Role = student):
         return summarize_exam_audio_status(exams)

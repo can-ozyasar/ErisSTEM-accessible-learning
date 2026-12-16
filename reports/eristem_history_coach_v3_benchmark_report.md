@@ -109,7 +109,24 @@ Kapalı testin 18 temsilci soru grubu üzerinde yapılan cevap-anahtarsız kör 
 
 ---
 
-## 7. Mühendislik Değerlendirmesi ve Sonraki Adım
+## 7. `14B v4 Q8_0` (Hafif, Doğal, Çok Turlu Öğretmen — Sokratik Kafessiz)
+
+`v3`'teki aşırı uyum (`train 0.25` vs `eval 0.957`) ve tek turlu zorunlu `?` sorununu çözmek için `310` `train_sft` + `31` `dev_sft` (`341` diyalog = `876` koç turu, `%100` 2–3 turlu, `0` markdown, `0` robotik kalıp) ile hafif DoRA (`lora_r=16`, `lora_alpha=32`, `lr=1.5e-5`, `epochs=2`, `--train-all-turns`, `SimPO` yok) eğitimi yapıldı:
+
+| Metrik | `14B v3 Q8_0` (eski, `overfit`) | **`14B v4 Q8_0` (hafif, çok turlu)** |
+| :--- | :---: | :---: |
+| **A100 `sft_eval_loss` / Perplexity** | `0.8621` / `2.3681` (sona doğru `0.957`'ye bozuldu) | **`0.7560` / `2.1297`** (kesintisiz düşüş, `train-val` farkı `0.05`) |
+| **L4 Kapalı Test (`108` soru) — Uydurma yıl** | **`0 / 108` (`%0.0`)** | **`0 / 108` (`%0.0`)** |
+| **Kalıp açılış / liste / boş yanıt / kesilme** | `0 / 0 / 0 / 0` | **`0 / 0 / 0 / 0`** |
+| **Zorunlu soru takıntısı (`question_mark_ratio`)** | `%98.15` | **`%12.96`** (doğal kapanış ve açıklamalar) |
+| **Ortalama yanıt uzunluğu (kelime)** | `42.33` | **`29.86`** (daha öz, TTS uyumlu) |
+| **L4 `TTFT` `p50` (çok turlu)** | `635 ms` (`586 ms`) | **`550 ms` (`532 ms`)** |
+| **L4 Toplam Süre `p50` / `p95`** | `6.15 sn` / `15.34 sn` | **`5.24 sn` / `7.85 sn`** (`p95` yarıya indi) |
+| **Otomatik `contract_pass` (`early_leak` sıkı kapı)** | `%75.00` (`25` semantik + `6` harf/metin) | `%58.33` (`35` semantik + `16` harf/metin — kısmi çıkarımı sıcak onayladığı için) |
+
+---
+
+## 8. Mühendislik Değerlendirmesi ve Sonraki Adım
 
 1. **Çözülen kök sorunlar:** `v3` eğitimi ve temiz MEB kanıtları, `v2` kör incelemesinin en kritik iki hatası olan **kanıt dışı tarih uydurmayı (`%44.4` → `%0.0`)** ve **papağan/kalıp açılışları (`%0.0`)** her üç modelde de tamamen sıfırladı.
 2. **Hız / kalite dengesi:**

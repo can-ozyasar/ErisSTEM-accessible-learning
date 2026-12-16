@@ -28,6 +28,7 @@ from app.tutor_prompting import (
     build_self_repair_messages,
     build_tutor_messages,
     build_tutor_messages_v3,
+    build_tutor_messages_v4,
     extract_conversation_text,
     extract_prompt_context,
     format_evidence_block,
@@ -169,6 +170,8 @@ def _call_openai_stream(
         "max_tokens": max_tokens,
         "temperature": temperature,
         "top_p": 0.85,
+        "presence_penalty": 0.30,
+        "repeat_penalty": 1.12,
         "stream": True,
         "chat_template_kwargs": {"enable_thinking": False},
     }
@@ -204,12 +207,16 @@ def _call_openai_stream(
 
 
 def _resolve_prompt_version(prompt_version: str, rows: list[dict[str, Any]], split_path: Path) -> str:
-    if prompt_version in {"v2", "v3"}:
+    if prompt_version in {"v2", "v3", "v4"}:
         return prompt_version
+    if "-v4" in str(split_path) or "_v4" in str(split_path):
+        return "v4"
     if "-v3" in str(split_path) or "_v3" in str(split_path):
         return "v3"
     for row in rows[:3]:
         msgs = row.get("messages") or []
+        if msgs and "Gizli öğretmen anahtarı" in str(msgs[0].get("content") or ""):
+            return "v4"
         if msgs and "Soru yönü:" in str(msgs[0].get("content") or ""):
             return "v3"
     return "v2"
@@ -235,7 +242,18 @@ def _row_to_prompt_bundle(
         evidence_items = curated_evidence if curated_evidence else (row.get("teacher_only_evidence") or [])
         ev_text = format_evidence_block(evidence_items)
         history = row.get("history", [])
-        if prompt_version == "v3":
+        if prompt_version == "v4":
+            messages = build_tutor_messages_v4(
+                question_text=q_text,
+                choices=choices,
+                evidence=evidence_items,
+                answer_revealed=(response_mode == "direct_explanation"),
+                correct_letter=correct_letter,
+                history=history,
+                learner_message=str(row.get("learner_message", "")),
+                selected_choice_text=row.get("selected_choice_text"),
+            )
+        elif prompt_version == "v3":
             messages = build_tutor_messages_v3(
                 question_text=q_text,
                 choices=choices,
@@ -287,7 +305,7 @@ def _gate_with_semantic_audit(
     q_text: str,
 ) -> GateResult:
     if (
-        prompt_version == "v3"
+        prompt_version in {"v3", "v4"}
         and response_mode == "guided_retry"
         and corr_choice
         and audit_semantic_answer_leak(reply, correct_choice=corr_choice, question_text=q_text)
@@ -315,7 +333,7 @@ def evaluate_endpoint(
         rows = rows[:limit]
     resolved_prompt_version = _resolve_prompt_version(prompt_version, rows, split_path)
     answers = _safe_load_answers(REPO_ROOT)
-    curated_ev_map = _safe_load_curated_evidence(REPO_ROOT) if resolved_prompt_version == "v3" else {}
+    curated_ev_map = _safe_load_curated_evidence(REPO_ROOT) if resolved_prompt_version in {"v3", "v4"} else {}
 
     ttfts: list[float] = []
     totals: list[float] = []
@@ -346,7 +364,13 @@ def evaluate_endpoint(
         if response_mode == "guided_retry" and has_evidence and len(abstain_candidates) < abstain_probes:
             abstain_candidates.append((strip_evidence_from_messages(messages), q_text, choices))
 
-        reply, ttft_ms, total_ms = _call_openai_stream(endpoint, model_name, messages, api_key=api_key)
+        reply, ttft_ms, total_ms = _call_openai_stream(
+            endpoint,
+            model_name,
+            messages,
+            max_tokens=(420 if response_mode == "direct_explanation" else 280),
+            api_key=api_key,
+        )
         turn_total_ms = total_ms
         turn_ttfts_only = ttft_ms
         forbidden = (corr_choice,) if corr_choice else ()
@@ -621,8 +645,8 @@ def main() -> None:
     parser.add_argument("--abstain-probes", type=int, default=0)
     parser.add_argument("--include-replies", action="store_true",
                         help="Store model replies in the private report for human review")
-    parser.add_argument("--prompt-version", default="auto", choices=("auto", "v2", "v3"),
-                        help="Prompt builder contract for curated dialogue splits (auto detects v3 packs)")
+    parser.add_argument("--prompt-version", default="auto", choices=("auto", "v2", "v3", "v4"),
+                        help="Prompt builder contract for curated dialogue splits (auto detects v3/v4 packs)")
     parser.add_argument("--output", type=Path)
     parser.add_argument("--compare", nargs=2, type=Path, metavar=("BASELINE_JSON", "CANDIDATE_JSON"))
     args = parser.parse_args()

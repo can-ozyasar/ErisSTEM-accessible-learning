@@ -186,3 +186,62 @@ def test_v4_natural_teacher_contract():
     )
     assert "Metne dayalı mantık" in text_msgs[0]["content"]
     assert "Destekleyici MEB notu (ikincil):" in text_msgs[0]["content"]
+
+
+def test_v4_balanced_router_and_antirepeat():
+    from app.tutor_prompting import (
+        build_tutor_messages_v4,
+        detect_student_letter_guess,
+        is_near_duplicate_reply,
+        should_reveal_answer,
+    )
+
+    # Letter guess detection catches natural Turkish phrasing, ignores comparisons
+    assert detect_student_letter_guess("e yaptım bence bu doğrudur") == "E"
+    assert detect_student_letter_guess("bence bariz bir şekilde b şıkkı hatalı gibi") == "B"
+    assert detect_student_letter_guess("A ile B arasında kaldım") is None
+
+    # Turn 1 "bilmiyorum" stays guided (needs_teaching), does NOT dump the answer immediately
+    rev, ok, intent = should_reveal_answer(
+        "ben bu genelgeleri hep karıştırıyorum bilmiyorum ki",
+        answer_revealed=False,
+        correct_letter="C",
+        guided_turns=0,
+    )
+    assert rev is False and ok is None and intent == "needs_teaching"
+
+    # Right guess immediately confirms
+    rev, ok, intent = should_reveal_answer(
+        "e yaptım bence bu doğrudur",
+        answer_revealed=False,
+        correct_letter="E",
+        guided_turns=0,
+    )
+    assert rev is True and ok is True and intent == "correct_guess"
+
+    # Explicit answer request or Turn 3+ "yani hangisi" reveals
+    rev, _, intent = should_reveal_answer("cevap ne", answer_revealed=False, correct_letter="D", guided_turns=0)
+    assert rev is True and intent == "explicit_reveal"
+    rev, _, intent = should_reveal_answer("yani hangisi", answer_revealed=False, correct_letter="D", guided_turns=2)
+    assert rev is True and intent == "after_guidance_reveal"
+
+    # Anti-repeat guard catches verbatim loop
+    hist = [{"role": "assistant", "content": "Laikliğin toplumun kaynaşmasıyla doğrudan ilişkisi olmasa da soruda geçen tanıma bakabilirsin."}]
+    assert is_near_duplicate_reply(
+        "Evet, laikliğin toplumun kaynaşmasıyla doğrudan ilişkisi olmasa da soruda geçen tanıma bakabilirsin.",
+        hist,
+    ) is True
+    assert is_near_duplicate_reply("Aslında laiklik farklı inançtaki yurttaşların eşitlik içinde kaynaşmasını sağlar.", hist) is False
+
+    # Teacher rationale is injected in both guided and revealed modes
+    guided = build_tutor_messages_v4(
+        question_text="Amasya Genelgesi sorusu",
+        choices=["Yalnız I", "Yalnız II", "Yalnız III"],
+        answer_revealed=False,
+        correct_letter="C",
+        teacher_rationale="III. madde millî egemenliğe vurgu yapar.",
+        student_intent="needs_teaching",
+        learner_message="bilmiyorum",
+    )
+    assert "Gizli öğretmen çözüm notu" in guided[0]["content"]
+    assert "önce konunun temel mantığını 1-2 somut cümleyle kısaca öğret" in guided[0]["content"]

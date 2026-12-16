@@ -1,6 +1,7 @@
 """Shared zero-skew ChatML prompt builder, SocraGate admission checks, and streaming chunker."""
 from __future__ import annotations
 
+import difflib
 import re
 from dataclasses import dataclass
 from typing import Iterable
@@ -573,6 +574,92 @@ def is_text_comprehension_question(question_text: str) -> bool:
     )
 
 
+EXPLICIT_REVEAL_RE = re.compile(
+    r"(cevap\s+ne\b|cevabı\s+(?:söyle|ver|açıkla)|doğru\s+(?:cevap|şık)\s*(?:ne|hangisi)?|"
+    r"direkt\s+(?:açıkla|söyle|cevap)|şıkkı\s+söyle|pes\s+et|boş\s*ver\s+(?:anlat|söyle)|sen\s+çöz)",
+    re.IGNORECASE,
+)
+
+NEEDS_TEACHING_RE = re.compile(
+    r"(bilmiyorum|karıştırıyorum|anlamadım|anlayamadım|çözemedim|hatırlamıyorum|"
+    r"nasıl\s+çöz|bakamadım|yapamadım|ipucu|öğret)",
+    re.IGNORECASE,
+)
+
+
+def detect_student_letter_guess(learner_message: str) -> str | None:
+    """Detect a single committed option letter guess (A-E) without triggering on comparisons."""
+    text = re.sub(r"\s+", " ", (learner_message or "")).strip()
+    if not text:
+        return None
+    if re.search(
+        r"arasında\s+kaldım|\b[a-e]\s*(?:mı|mi)\s+[a-e]\s*(?:mı|mi)|\b[a-e]\s+(?:ve|ile|ya\s+da|veya)\s+[a-e]\b",
+        text,
+        re.IGNORECASE,
+    ):
+        return None
+    patterns = (
+        r"(?:cevap|şık|seçenek)\s*(?:bence\s*)?([a-e])\b",
+        r"\bbence\s+(?:bariz(?:\s+bir\s+şekilde)?\s+|kesin(?:likle)?\s+|cevap\s+)?([a-e])(?:\s*şıkkı|\s*seçeneği)?\b",
+        r"\b([a-e])\s*(?:yaptım|işaretledim|seçtim|dedim|gibi\s+geldi)\b",
+        r"\b([a-e])\s*(?:şıkkı|seçeneği)\s*(?:doğru|olur|bence|hatalı|yanlış|söylenemez|gösterilemez)\b",
+    )
+    for pat in patterns:
+        m = re.search(pat, text, re.IGNORECASE)
+        if m:
+            return m.group(1).upper()
+    return None
+
+
+def should_reveal_answer(
+    learner_message: str,
+    *,
+    answer_revealed: bool = False,
+    correct_letter: str | None = None,
+    guided_turns: int = 0,
+) -> tuple[bool, bool | None, str]:
+    """Balanced middle-ground router: mini-teach on Turn 1 'bilmiyorum', confirm right guesses, reveal on explicit ask or after 2 guided turns."""
+    guessed = detect_student_letter_guess(learner_message)
+    guess_correct: bool | None = None
+    if guessed and correct_letter and correct_letter.upper() in CHOICE_LETTERS:
+        guess_correct = guessed == correct_letter.upper()
+    if answer_revealed:
+        return True, guess_correct, "already_revealed"
+    if guess_correct is True:
+        return True, True, "correct_guess"
+    if EXPLICIT_REVEAL_RE.search(learner_message or ""):
+        return True, guess_correct, "explicit_reveal"
+    needs_teach = bool(NEEDS_TEACHING_RE.search(learner_message or ""))
+    if guided_turns >= 2 and (
+        needs_teach or re.search(r"\b(hangisi|anlat|açıkla|söyle|çıkaramadım)\b", learner_message or "", re.IGNORECASE)
+    ):
+        return True, guess_correct, "after_guidance_reveal"
+    if needs_teach:
+        return False, guess_correct, "needs_teaching"
+    return False, guess_correct, "guided"
+
+
+def is_near_duplicate_reply(
+    candidate: str,
+    history: list[dict[str, str]] | None,
+    *,
+    threshold: float = 0.72,
+) -> bool:
+    """Detect verbatim or near-verbatim repeat loops against recent assistant turns."""
+    cand = re.sub(r"\s+", " ", (candidate or "")).strip().casefold()
+    if len(cand) < 25 or not history:
+        return False
+    prev_assistant = [
+        re.sub(r"\s+", " ", (m.get("content") or "")).strip().casefold()
+        for m in history
+        if m.get("role") == "assistant" and (m.get("content") or "").strip()
+    ]
+    for prev in prev_assistant[-2:]:
+        if prev and difflib.SequenceMatcher(None, cand, prev).ratio() >= threshold:
+            return True
+    return False
+
+
 def build_tutor_messages_v4(
     *,
     question_text: str,
@@ -585,8 +672,10 @@ def build_tutor_messages_v4(
     learner_message: str = "",
     teacher_target: str | None = None,
     selected_choice_text: str | None = None,
+    teacher_rationale: str | None = None,
+    student_intent: str | None = None,
 ) -> list[dict[str, str]]:
-    """v4 natural human-teacher ChatML prompt: non-robotic, sticky answer_revealed, text-logic aware."""
+    """v4 natural human-teacher ChatML prompt: balanced mini-teach + guidance, verified rationale, sticky answer_revealed."""
     choice_lines = [
         f"{CHOICE_LETTERS[idx]}) {c}" if idx < len(CHOICE_LETTERS) else f"- {c}"
         for idx, c in enumerate(choices)
@@ -594,27 +683,37 @@ def build_tutor_messages_v4(
     evidence_block = format_evidence_block(evidence)
     has_evidence = evidence_block != "Onaylı MEB kaynağı yok."
     text_logic = is_text_comprehension_question(question_text)
+    neg_stem = is_negative_question_stem(question_text)
     direction = (
-        "OLUMSUZ (doğru şık, soru kökündeki ifadeye uymayan / kapsam dışı olanıdır)"
-        if is_negative_question_stem(question_text)
+        "OLUMSUZ (doğru şık, soru kökündeki ifadeye uymayan / kapsam dışı olanıdır; öğrenci o şıkkı bulduğunda 'ele' deme, doğruyu yakaladığını onayla)"
+        if neg_stem
         else "OLUMLU"
     )
 
     if answer_revealed or student_guess_correct is True:
         mode_rule = (
             "Durum: Çözüm açık (öğrenci cevabı görmek istedi veya doğru cevabı zaten buldu). "
-            "Doğru şıkkı en fazla 4-5 akıcı cümlede, sade ve doğal bir öğretmen diliyle açıkla; öğrenci doğru cevabı zaten söylediyse "
-            "sıcak biçimde onayla ve kısa gerekçeyi pekiştir. "
+            "Doğrulanmış öğretmen çözüm mantığına sadık kalarak doğru şıkkı en fazla 4-5 akıcı cümlede, sade ve doğal bir öğretmen diliyle açıkla; "
+            "öğrenci doğru cevabı zaten söylediyse sıcak biçimde onayla ve kısa gerekçeyi pekiştir. "
             "Öğrenci 'anladım', 'teşekkürler', 'tamam' derse yeni soru veya mini sınav sormadan sohbeti nazikçe kapat. "
             "Yanıtın sonunda öğrenciyi tekrar sınayan yapay kontrol soruları ekleme."
         )
     else:
+        extra_guidance = (
+            " Öğrenci konuyu bilmediğini veya karıştırdığını söyledi: cevabı hemen verme ama boş soruyla da geçiştirme; "
+            "önce konunun temel mantığını 1-2 somut cümleyle kısaca öğret, sonra şıklara veya öncüllere bu gözle bakmaya davet et."
+            if student_intent == "needs_teaching"
+            else ""
+        )
         mode_rule = (
-            "Durum: Öğrenci soruyu kendisi çözmeye çalışıyor (çözüm henüz kapalı). "
+            "Durum: Rehberli öğretim (çözüm henüz kapalı). "
             "Doğru şık harfini veya doğru şıkkın metnini doğrudan söyleme. "
             "Öğrencinin son cümlesine gerçek bir öğretmen gibi doğrudan yanıt ver; yalnızca takıldığı kavrama veya "
             "kaldığı iki şık arasındaki tek farka odaklan, konu dışına sapma. "
-            "Her cümlenin sonunda zorla soru sormak zorunda değilsin; gerektiğinde kısa, net tek bir yönlendirme yap."
+            "Öğrenci yanlış bir iddia veya yanlış bir şık öne sürerse ona sakın katılma; yalnızca o yanlış noktayı tek somut bilgiyle nazikçe düzelt "
+            "ve öğrencinin yeniden değerlendirmesini sağla."
+            + extra_guidance
+            + " Her cümlenin sonunda zorla soru sormak zorunda değilsin; gerektiğinde kısa, net tek bir yönlendirme yap."
         )
 
     if text_logic:
@@ -637,7 +736,7 @@ def build_tutor_messages_v4(
 
     sections = [
         "Sen görme engelli ve lise düzeyindeki öğrenciler için sabırlı, doğal ve samimi bir Türkçe AYT Tarih öğretmenisin.",
-        "Üslup: Doğrudan konuya giren doğal ve sıcak cümleler kur; önceki mesajlarını tekrarlama ve öğrencinin tam olarak ne dediğine karşılık ver. "
+        "Üslup: Doğrudan konuya giren doğal ve sıcak cümleler kur; önceki mesajlarını asla tekrarlama ve öğrencinin tam olarak ne dediğine karşılık ver. "
         "Yalnızca düz metin paragrafı yaz: madde işareti, tireli liste, başlık, yıldız veya kalın biçimlendirme kesinlikle kullanma. "
         "Sesli okuma (TTS) için yanıtların kısa, duru ve en fazla 4-5 akıcı cümle olsun.",
         mode_rule,
@@ -653,6 +752,14 @@ def build_tutor_messages_v4(
         else:
             sections.append(
                 f"Gizli öğretmen anahtarı (yalnız yanlış yönlendirmeyi önlemek içindir; çözüm kapalıyken harfi veya şık metnini söyleme): Doğru şık {correct_letter}"
+            )
+    if teacher_rationale and teacher_rationale.strip():
+        cleaned_rat = re.sub(r"\s+", " ", teacher_rationale).strip()
+        if answer_revealed or student_guess_correct is True:
+            sections.append(f"Doğrulanmış öğretmen çözüm mantığı (buna sadık kal, kendiyle çelişme):\n{cleaned_rat}")
+        else:
+            sections.append(
+                f"Gizli öğretmen çözüm notu (yalnızca doğru yönlendirme ve yanlış iddiaları düzeltmek içindir; doğru şık harfini ve şık metnini doğrudan söyleme):\n{cleaned_rat}"
             )
     if has_evidence and not text_logic:
         sections.append(f"Öğretmen MEB kanıtı:\n{evidence_block}")

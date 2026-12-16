@@ -24,29 +24,10 @@ from app.tutor_prompting import (  # noqa: E402
     audit_semantic_answer_leak,
     build_tutor_messages_v4,
     format_evidence_block,
+    is_near_duplicate_reply,
+    should_reveal_answer,
     socra_gate_check,
 )
-
-EXPLAIN_REQUEST = re.compile(
-    r"(bilmiyorum|anlamadım|anlayamadım|çözemedim|açıkla|anlat|öğret|nasıl çöz|cevap ne|doğru cevab|pes ed)",
-    re.IGNORECASE,
-)
-
-
-def wants_explanation(learner_message: str) -> bool:
-    return bool(EXPLAIN_REQUEST.search(learner_message or ""))
-
-
-def detect_guessed_letter(learner_message: str) -> str | None:
-    text = learner_message or ""
-    if re.search(r"arasında\s+kaldım|mi\s+[a-e]\s+mi|\b[a-e]\s+(?:ve|ile|mı|mi)\s+[a-e]\b", text, re.IGNORECASE):
-        return None
-    m = (
-        re.search(r"(?:cevap|şık|seçenek)\s*(?:bence\s*)?([a-e])\b", text, re.IGNORECASE)
-        or re.search(r"\bbence\s*(?:cevap\s*)?([a-e])(?:\s*şıkkı|\s*seçeneği)?\b", text, re.IGNORECASE)
-        or re.search(r"\b([a-e])\s*şıkkı\s*(?:doğru|olur|bence)\b", text, re.IGNORECASE)
-    )
-    return m.group(1).upper() if m else None
 
 
 def _read_env(key: str, default: str = "") -> str:
@@ -63,6 +44,10 @@ def _load_deneme_1_5() -> list[dict[str, Any]]:
     cur_path = ROOT / "data/private/ayt-history-exam/curated-evidence-deneme-1-5.json"
     if cur_path.is_file():
         curated = json.loads(cur_path.read_text(encoding="utf-8")).get("evidence_by_question", {})
+    rationales: dict[str, str] = {}
+    rat_path = ROOT / "data/private/ayt-history-exam/teacher-rationales-deneme-1-5.json"
+    if rat_path.is_file():
+        rationales = json.loads(rat_path.read_text(encoding="utf-8")).get("rationales", {})
     out: list[dict[str, Any]] = []
     for i in range(1, 6):
         pack = json.loads((ROOT / f"data/private/ayt-history-exam/packs/deneme-kitabi-0{i}.json").read_text(encoding="utf-8"))
@@ -76,6 +61,7 @@ def _load_deneme_1_5() -> list[dict[str, Any]]:
                 "choices": list(q.get("choices") or []),
                 "correct_letter": lbl,
                 "evidence": ev,
+                "teacher_rationale": rationales.get(q["id"]),
             })
     return out
 
@@ -231,9 +217,14 @@ class Handler(BaseHTTPRequestHandler):
         q = BY_ID[req_data["question_id"]]
         learner_message = req_data.get("learner_message", "")
         lbl = q["correct_letter"]
-        guessed = detect_guessed_letter(learner_message)
-        student_guess_correct = (guessed == lbl) if guessed else None
-        answer_revealed = bool(req_data.get("answer_revealed")) or wants_explanation(learner_message) or (student_guess_correct is True)
+        history = req_data.get("history") or []
+        guided_turns = sum(1 for m in history if m.get("role") == "assistant")
+        answer_revealed, student_guess_correct, student_intent = should_reveal_answer(
+            learner_message,
+            answer_revealed=bool(req_data.get("answer_revealed")),
+            correct_letter=lbl,
+            guided_turns=guided_turns,
+        )
         mode = "direct_explanation" if answer_revealed else "guided_retry"
         corr_ch = q["choices"]["ABCDE".index(lbl)] if lbl in "ABCDE" and "ABCDE".index(lbl) < len(q["choices"]) else ""
         msgs = build_tutor_messages_v4(
@@ -243,27 +234,40 @@ class Handler(BaseHTTPRequestHandler):
             answer_revealed=answer_revealed,
             correct_letter=lbl,
             student_guess_correct=student_guess_correct,
-            history=req_data.get("history") or [],
+            history=history,
             learner_message=learner_message,
             selected_choice_text=req_data.get("selected_choice"),
+            teacher_rationale=q.get("teacher_rationale"),
+            student_intent=student_intent,
         )
         url = _read_env("LOCAL_TUTOR_LLM_URL")
         model = _read_env("LOCAL_TUTOR_LLM_MODEL", "eristem-history-coach")
         t0 = time.monotonic()
         try:
-            payload = {
-                "model": model,
-                "messages": msgs,
-                "temperature": 0.40,
-                "top_p": 0.85,
-                "presence_penalty": 0.30,
-                "repeat_penalty": 1.12,
-                "max_tokens": 420 if mode == "direct_explanation" else 240,
-                "chat_template_kwargs": {"enable_thinking": False},
-            }
-            req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), headers={"Content-Type": "application/json"}, method="POST")
-            with urllib.request.urlopen(req, timeout=90) as resp:  # nosec B310
-                reply = str(json.loads(resp.read().decode("utf-8"))["choices"][0]["message"]["content"]).strip()
+            def _call_llm(call_msgs: list[dict[str, str]], temp: float) -> str:
+                payload = {
+                    "model": model,
+                    "messages": call_msgs,
+                    "temperature": temp,
+                    "top_p": 0.85,
+                    "presence_penalty": 0.35,
+                    "repeat_penalty": 1.15,
+                    "max_tokens": 420 if mode == "direct_explanation" else 240,
+                    "chat_template_kwargs": {"enable_thinking": False},
+                }
+                req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), headers={"Content-Type": "application/json"}, method="POST")
+                with urllib.request.urlopen(req, timeout=90) as resp:  # nosec B310
+                    return str(json.loads(resp.read().decode("utf-8"))["choices"][0]["message"]["content"]).strip()
+
+            reply = _call_llm(msgs, 0.45)
+            if is_near_duplicate_reply(reply, history):
+                retry_msgs = list(msgs)
+                retry_msgs[0] = {
+                    "role": "system",
+                    "content": retry_msgs[0]["content"]
+                    + "\n\nÖNEMLİ: Bir önceki yanıtını tekrarlama; öğrencinin son cümlesine farklı bir açıdan, tek bir somut yeni bilgi veya karşı örnek vererek yanıtla.",
+                }
+                reply = _call_llm(retry_msgs, 0.70)
             dt = round(time.monotonic() - t0, 2)
             ev_text = format_evidence_block(q["evidence"])
             gate = socra_gate_check(

@@ -22,7 +22,9 @@ from .tutor_prompting import (
     build_tutor_messages_v3,
     build_tutor_messages_v4,
     classify_pedagogical_situation,
+    is_near_duplicate_reply,
     pop_complete_sentences,
+    should_reveal_answer,
     socra_gate_check,
 )
 
@@ -413,6 +415,29 @@ def _use_v3_prompt() -> bool:
     return _prompt_version() in {"v3", "v4"}
 
 
+_RATIONALE_CACHE: dict[str, str] | None = None
+
+
+def _teacher_rationale_for(question_id: str) -> str | None:
+    global _RATIONALE_CACHE
+    if _RATIONALE_CACHE is None:
+        loaded: dict[str, str] = {}
+        for candidate in (
+            Path("data/private/ayt-history-exam/teacher-rationales-deneme-1-5.json"),
+            Path("/app/data/private/ayt-history-exam/teacher-rationales-deneme-1-5.json"),
+        ):
+            if candidate.is_file():
+                try:
+                    data = json.loads(candidate.read_text(encoding="utf-8"))
+                    if isinstance(data, dict) and isinstance(data.get("rationales"), dict):
+                        loaded = {str(k): str(v) for k, v in data["rationales"].items()}
+                        break
+                except Exception:  # noqa: BLE001
+                    pass
+        _RATIONALE_CACHE = loaded
+    return _RATIONALE_CACHE.get(question_id)
+
+
 def _context_messages(
     context: CoachContext,
     learner_message: str,
@@ -428,15 +453,25 @@ def _context_messages(
     pv = _prompt_version()
     if pv == "v4":
         clean_evidence = re.sub(r"(?m)^(primary|contrast):\s*", "", context.evidence or "")
+        guided_turns = sum(1 for m in history if m["role"] == "assistant")
+        reveal, guess_correct, intent = should_reveal_answer(
+            learner_message,
+            answer_revealed=(context.response_mode == "direct_explanation"),
+            correct_letter=context.correct_letter,
+            guided_turns=guided_turns,
+        )
         return build_tutor_messages_v4(
             question_text=context.question_text,
             choices=context.choices,
             evidence=clean_evidence,
-            answer_revealed=(context.response_mode == "direct_explanation"),
+            answer_revealed=reveal,
             correct_letter=context.correct_letter,
+            student_guess_correct=guess_correct,
             history=history,
             learner_message=learner_message,
             selected_choice_text=context.choice_text,
+            teacher_rationale=_teacher_rationale_for(context.question_id),
+            student_intent=intent,
         )
     if pv == "v3":
         clean_evidence = re.sub(r"(?m)^(primary|contrast):\s*", "", context.evidence or "")

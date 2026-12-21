@@ -7,8 +7,8 @@
   "homepage": "https://github.com/can-ozyasar/ErisSTEM-accessible-learning",
   "main": "main.cjs",
   "scripts": {
-    "dev": "electron .",
-    "start": "electron .",
+    "dev": "env -u ELECTRON_RUN_AS_NODE electron .",
+    "start": "env -u ELECTRON_RUN_AS_NODE electron .",
     "package:linux": "electron-builder --linux deb",
     "check": "node --check main.cjs && node --check preload.cjs && node --check intent_llm.cjs"
   },

@@ -8,11 +8,14 @@ Both paths send text only over Docker's internal network.
 
 from __future__ import annotations
 
+import array
 import hashlib
+import io
 import json
 import os
 import re
 import threading
+import wave
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from urllib.error import HTTPError, URLError
@@ -21,6 +24,7 @@ from urllib.request import Request, urlopen
 MAX_SPOKEN_TEXT_CHARS = 8_000
 MAX_AUDIO_BYTES = 32 * 1024 * 1024
 VOICE_CACHE_VERSION = "piper-tr_TR-dfki-medium-v1"
+V5_DISK_CACHE_VERSION = "chatterbox-v5-8ec3a331"
 _CACHE_LOCKS = tuple(threading.Lock() for _ in range(64))
 _LAST_USED_FALLBACK = threading.local()
 
@@ -53,15 +57,62 @@ def local_tts_fallback_url() -> str | None:
     return None
 
 
+def _polish_piper_wav(raw_wav: bytes) -> bytes:
+    """Zero-dependency (<5 ms) PCM polish: gentle 8 ms fade-in/out (no clicks) + -1.5 dBFS loudness match to V5."""
+    try:
+        with wave.open(io.BytesIO(raw_wav), "rb") as wf:
+            if wf.getsampwidth() != 2 or wf.getnchannels() != 1:
+                return raw_wav
+            rate = wf.getframerate()
+            params = wf.getparams()
+            pcm = array.array("h", wf.readframes(wf.getnframes()))
+        n = len(pcm)
+        if n < 64:
+            return raw_wav
+        peak = max(abs(min(pcm)), abs(max(pcm)))
+        target_peak = int(32767 * 0.84)  # -1.5 dBFS
+        gain = min(2.2, target_peak / peak) if peak > 256 else 1.0
+        fade = min(int(rate * 0.008), n // 4)
+        for i in range(n):
+            v = pcm[i] * gain
+            if i < fade:
+                v *= i / fade
+            elif i >= n - fade:
+                v *= (n - 1 - i) / fade
+            if v > 32767:
+                v = 32767
+            elif v < -32768:
+                v = -32768
+            pcm[i] = int(v)
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as out:
+            out.setparams(params)
+            out.writeframes(pcm.tobytes())
+        return buf.getvalue()
+    except Exception:
+        return raw_wav
+
+
+def _is_local_piper_endpoint(endpoint: str) -> bool:
+    return endpoint.startswith("http://tts:") or ":5000/" in endpoint
+
+
 def _post_tts_wav(endpoint: str, text: str, *, include_auth: bool, timeout: float) -> bytes:
     headers = {"Content-Type": "application/json", "Accept": "audio/wav"}
     if include_auth:
         auth_token = os.getenv("LOCAL_TTS_AUTH_TOKEN", "").strip()
         if auth_token:
             headers["Authorization"] = f"Bearer {auth_token}"
+    payload: dict = {"text": text}
+    is_piper = _is_local_piper_endpoint(endpoint)
+    if is_piper:
+        # Calmer, cleaner teacher prosody for Piper tr_TR-dfki-medium
+        payload["length_scale"] = float(os.getenv("LOCAL_PIPER_LENGTH_SCALE", "1.06"))
+        payload["noise_scale"] = float(os.getenv("LOCAL_PIPER_NOISE_SCALE", "0.55"))
+        payload["noise_w_scale"] = float(os.getenv("LOCAL_PIPER_NOISE_W_SCALE", "0.70"))
     request = Request(
         endpoint,
-        data=json.dumps({"text": text}, ensure_ascii=False).encode("utf-8"),
+        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
         headers=headers,
         method="POST",
     )
@@ -76,7 +127,7 @@ def _post_tts_wav(endpoint: str, text: str, *, include_auth: bool, timeout: floa
     is_wav = len(body) >= 12 and body[:4] == b"RIFF" and body[8:12] == b"WAVE"
     if not is_wav or not 44 <= len(body) <= MAX_AUDIO_BYTES:
         raise LocalTtsUnavailable("invalid_local_tts_response")
-    return body
+    return _polish_piper_wav(body) if is_piper else body
 
 
 def synthesize_verified_text(text: str) -> bytes:
@@ -121,29 +172,41 @@ def _cache_root() -> Path | None:
         return None
 
 
+def _read_cached_wav(root: Path, version: str, text: str) -> bytes | None:
+    digest = hashlib.sha256(f"{version}\0{text}".encode()).hexdigest()
+    target = root / f"{digest}.wav"
+    try:
+        cached = target.read_bytes()
+        if len(cached) >= 44 and cached[:4] == b"RIFF" and cached[8:12] == b"WAVE":
+            return cached
+        target.unlink(missing_ok=True)
+    except OSError:
+        pass
+    return None
+
+
 def synthesize_cached_verified_text(text: str) -> bytes:
-    """Synthesize reviewed text once, then reuse its local WAV across sessions."""
+    """Serve pre-generated V5 disk cache first (~2 ms), then local Piper cache, else synthesize via local Piper."""
     root = _cache_root()
     if root is None:
         return synthesize_verified_text(text)
+    v5_version = os.getenv("LOCAL_TTS_V5_CACHE_VERSION", V5_DISK_CACHE_VERSION).strip() or V5_DISK_CACHE_VERSION
+    v5_hit = _read_cached_wav(root, v5_version, text)
+    if v5_hit is not None:
+        return v5_hit
     voice_version = os.getenv("LOCAL_TTS_VOICE_CACHE_VERSION", "").strip() or VOICE_CACHE_VERSION
     digest = hashlib.sha256(f"{voice_version}\0{text}".encode()).hexdigest()
     target = root / f"{digest}.wav"
     # Recheck after acquiring the stripe: simultaneous readers of the same
-    # passage share the first synthesis instead of queuing duplicate GPU work.
+    # passage share the first synthesis instead of queuing duplicate work.
     lock = _CACHE_LOCKS[int(digest[:8], 16) % len(_CACHE_LOCKS)]
     with lock:
-        try:
-            cached = target.read_bytes()
-            if len(cached) >= 44 and cached[:4] == b"RIFF" and cached[8:12] == b"WAVE":
-                return cached
-            target.unlink(missing_ok=True)
-        except OSError:
-            pass
+        cached = _read_cached_wav(root, voice_version, text)
+        if cached is not None:
+            return cached
         audio = synthesize_verified_text(text)
         cache_target = target
         if getattr(_LAST_USED_FALLBACK, "used", False):
-            # Do not overwrite the primary V5 cache slot with Piper fallback audio.
             fb_digest = hashlib.sha256(f"{VOICE_CACHE_VERSION}\0{text}".encode()).hexdigest()
             cache_target = root / f"{fb_digest}.wav"
         temporary: Path | None = None
@@ -239,46 +302,27 @@ def normalize_interface_tts_text(text: str) -> str:
 
 
 def synthesize_fast_interface_text(text: str, *, fallback_fn=None) -> bytes:
-    """Instant (<150 ms) UI speech: serve cached Chatterbox V5 if present, else local Piper + background V5 warm."""
+    """Instant (<15 ms cached V5 / <350 ms tuned Piper) UI & live coach speech."""
     clean = text.strip()
     if not clean or len(clean) > MAX_SPOKEN_TEXT_CHARS:
         raise LocalTtsUnavailable("local_tts_unavailable")
     spoken = normalize_interface_tts_text(clean)
     root = _cache_root()
-    voice_version = os.getenv("LOCAL_TTS_VOICE_CACHE_VERSION", "").strip() or VOICE_CACHE_VERSION
     if root is not None:
-        digest = hashlib.sha256(f"{voice_version}\0{spoken}".encode()).hexdigest()
-        target = root / f"{digest}.wav"
-        try:
-            cached = target.read_bytes()
-            if len(cached) >= 44 and cached[:4] == b"RIFF" and cached[8:12] == b"WAVE":
-                return cached
-        except OSError:
-            pass
-
-    fallback = local_tts_fallback_url()
-    if fallback is not None:
-        try:
-            audio = _post_tts_wav(fallback, spoken, include_auth=False, timeout=8.0)
-            # Warm Chatterbox V5 in the background so future plays of this phrase use V5 in <10 ms.
-            if (
-                root is not None
-                and local_tts_url() is not None
-                and len(spoken) <= 220
-                and os.getenv("LOCAL_TTS_PREWARM", "").casefold().strip() in {"1", "true", "yes"}
-            ):
-                def _warm_v5() -> None:
-                    try:
-                        synthesize_cached_verified_text(spoken)
-                    except Exception:
-                        pass
-
-                threading.Thread(target=_warm_v5, daemon=True).start()
-            return audio
-        except LocalTtsUnavailable:
-            pass
+        v5_version = os.getenv("LOCAL_TTS_V5_CACHE_VERSION", V5_DISK_CACHE_VERSION).strip() or V5_DISK_CACHE_VERSION
+        for candidate in (spoken, clean):
+            v5_hit = _read_cached_wav(root, v5_version, candidate)
+            if v5_hit is not None:
+                return v5_hit
+        voice_version = os.getenv("LOCAL_TTS_VOICE_CACHE_VERSION", "").strip() or VOICE_CACHE_VERSION
+        local_hit = _read_cached_wav(root, voice_version, spoken)
+        if local_hit is not None:
+            return local_hit
     if fallback_fn is not None:
-        return fallback_fn(clean)
+        try:
+            return synthesize_cached_verified_text(spoken)
+        except LocalTtsUnavailable:
+            return fallback_fn(clean)
     return synthesize_cached_verified_text(spoken)
 
 

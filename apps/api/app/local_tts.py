@@ -164,6 +164,10 @@ _UI_ABBREV_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bYKS\b"), "Ye ke se"),
     (re.compile(r"\bTBMM\b"), "Te be me me"),
     (re.compile(r"\bSSCB\b"), "Se se ce be"),
+    (re.compile(r"\bMEB['’]in\b"), "Millî Eğitim'in"),
+    (re.compile(r"\bMEB['’]e\b"), "Millî Eğitim'e"),
+    (re.compile(r"\bMEB['’]de\b"), "Millî Eğitim'de"),
+    (re.compile(r"\bMEB\b"), "Millî Eğitim"),
     (re.compile(r"\bHz\.\s*"), "Hazreti "),
 )
 

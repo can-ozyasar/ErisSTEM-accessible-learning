@@ -160,4 +160,8 @@ def history_spoken_text(text: str) -> str:
     text = YKS_ROMAN_LIST.sub(_spoken_yks_roman_list, text)
     text = YKS_ROMAN_PREMISE.sub(lambda m: f"{CENTURY_ORDINALS[['I','II','III','IV','V'].index(m.group(1)) + 1]} öncül: ", text)
     text = CHOICE_LABEL_PREFIX.sub(lambda m: f"{_CHOICE_SPOKEN_LETTERS[m.group(1)]} {m.group(2)}", text)
+    text = re.sub(r"\bMEB['’]in\b", "Millî Eğitim'in", text)
+    text = re.sub(r"\bMEB['’]e\b", "Millî Eğitim'e", text)
+    text = re.sub(r"\bMEB['’]de\b", "Millî Eğitim'de", text)
+    text = re.sub(r"\bMEB\b", "Millî Eğitim", text)
     return text.replace(MUSEUM_NAME, SPOKEN_MUSEUM_NAME)

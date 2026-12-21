@@ -173,6 +173,7 @@ export function VoiceCaneProvider({
   const pending = useRef<string | null>(null);
   const live = useRef(true);
   const listeningRef = useRef(listening);
+  const autoFollowupRef = useRef(false);
   const assistantEnabledRef = useRef(assistantEnabled);
   const wakeEnabledRef = useRef(wakeEnabled);
 
@@ -207,11 +208,11 @@ export function VoiceCaneProvider({
     };
   }, []);
 
-  const speakGuide = useCallback((message: string) => {
+  const speakGuide = useCallback((message: string, listenAfter = false) => {
     if (!message) return;
     lastSpokenRef.current = message;
     setStatus(message);
-    guideSpeak(message);
+    guideSpeak(message, listenAfter);
   }, []);
 
   const stopGuide = useCallback(() => {
@@ -322,13 +323,13 @@ export function VoiceCaneProvider({
       playCue("success");
       const where = active?.whereAmI() ?? "ErişSTEM öğrenci uygulamasındasın.";
       if (command.topic === "greeting") {
-        speakGuide(`Merhaba, ben Eriş! ${where} İstersen soruyu oku, şıkları oku ya da koçla çözelim diyebilirsin.`);
+        speakGuide(`Merhaba, ben Eriş! ${where} İstersen soruyu oku, şıkları oku ya da koçla çözelim diyebilirsin.`, true);
       } else if (command.topic === "how_are_you") {
-        speakGuide("Harikayım, seninle çalışmaya hazırım! Nasıl yardımcı olayım?");
+        speakGuide("Harikayım, seninle çalışmaya hazırım! Nasıl yardımcı olayım?", true);
       } else if (command.topic === "thanks") {
         speakGuide("Rica ederim, her zaman yanındayım! Hazır olduğunda devam edelim.");
       } else {
-        speakGuide("Ben Eriş, ErişSTEM sesli çalışma arkadaşınım. Ekranı aramadan sorularını okur, şıkları seçtirir ve tarih koçunu açarım.");
+        speakGuide("Ben Eriş, ErişSTEM sesli çalışma arkadaşınım. Ekranı aramadan sorularını okur, şıkları seçtirir ve tarih koçunu açarım.", true);
       }
       return true;
     }
@@ -347,19 +348,19 @@ export function VoiceCaneProvider({
       } else {
         const location = active?.whereAmI() ?? "ErişSTEM öğrenci uygulamasındasın.";
         const actions = active?.whatCanIDo() ?? "";
-        speakGuide(`${location} ${actions}`);
+        speakGuide(`${location} ${actions}`, true);
       }
       return true;
     }
     if (command.kind === "repeat_last") {
       playCue("success");
-      speakGuide(lastSpokenRef.current);
+      speakGuide(lastSpokenRef.current, true);
       return true;
     }
     if (command.kind === "help") {
       playCue("success");
       const helpText = active?.whatCanIDo() ?? "Denemeyi aç, tarih kitabı, koçla çözelim veya neredeyim diyebilirsin.";
-      speakGuide(`Burada şunları yapabilirsin: ${helpText} ${clarifyText().helpTail}`);
+      speakGuide(`Burada şunları yapabilirsin: ${helpText} ${clarifyText().helpTail}`, true);
       return true;
     }
     if (GLOBAL_ACCESSIBILITY_KINDS.includes(command.kind)) {
@@ -462,6 +463,8 @@ export function VoiceCaneProvider({
   const route = useCallback((transcript: string) => {
     const clean = transcript.trim();
     if (!clean) return;
+    const wasAutoFollowup = autoFollowupRef.current;
+    autoFollowupRef.current = false;
     setStatus(`Duyulan: "${clean}"`);
 
     // On active exam questions, let bare "oku" resolve contextually (read choices after stem, else read stem).
@@ -470,6 +473,14 @@ export function VoiceCaneProvider({
       playCue("success");
       activeBeforeTier1.onFreeText(clean);
       return;
+    }
+    // On the MEB textbook library screen, let book-switching & continuous-read phrases resolve BEFORE global open_history swallows them.
+    if (activeBeforeTier1?.screenId.startsWith("history-") && activeBeforeTier1.onFreeText) {
+      const handledHistory = activeBeforeTier1.onFreeText(clean);
+      if (handledHistory !== false) {
+        playCue("success");
+        return;
+      }
     }
 
     // Tier 1 (<5 ms): typed local intent engine (scored rules + strict grammar), filtered by what this screen allows.
@@ -499,6 +510,12 @@ export function VoiceCaneProvider({
     setStatus(`Anlamlandırılıyor: "${clean}"`);
     const bridge = desktopSpeechBridge();
     const clarify = () => {
+      // Smart self-talk protection: if the mic opened automatically after a prompt
+      // and the utterance isn't a valid command, quietly return to wake standby instead of spamming errors.
+      if (wasAutoFollowup) {
+        setStatus("Beklemede. Konuşmak için 'Eriş' diyebilirsin.");
+        return;
+      }
       playCue("select");
       const cur = configRef.current;
       const hint = cur?.whatCanIDo() ?? "Neredeyim veya ne yapabilirim diyebilirsin.";
@@ -588,9 +605,11 @@ export function VoiceCaneProvider({
         playCue("mic_close");
         route(event.text);
       } else if (event.type === "command_timeout") {
+        const silentAuto = autoFollowupRef.current;
+        autoFollowupRef.current = false;
         setListeningSync(false);
-        playCue("mic_close");
-        setStatus("Komut duyulmadı; tekrar 'Eriş' diyebilirsin.");
+        if (!silentAuto) playCue("mic_close");
+        setStatus("Beklemede. Konuşmak için 'Eriş' diyebilirsin.");
       } else if (event.type === "error" && event.message) {
         playCue("error");
         setStatus(event.message);
@@ -835,7 +854,12 @@ export function VoiceCaneProvider({
   }, []);
 
   useEffect(() => {
-    const listenAfterGuide = () => { if (assistantEnabledRef.current) void startListening(); };
+    const listenAfterGuide = () => {
+      if (assistantEnabledRef.current) {
+        autoFollowupRef.current = true;
+        void startListening();
+      }
+    };
     window.addEventListener(GUIDE_SPEAK_FINISHED_EVENT, listenAfterGuide);
     return () => window.removeEventListener(GUIDE_SPEAK_FINISHED_EVENT, listenAfterGuide);
   }, [startListening]);

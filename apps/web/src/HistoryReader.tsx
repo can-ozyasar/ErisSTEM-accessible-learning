@@ -473,23 +473,23 @@ export function HistoryReader({
         saveCurrentBookmark();
         return true;
       }
-      if (/dokuz|9\.?\s*sınıf/.test(norm)) {
-        switchBook("tarih-9");
-        return true;
-      }
-      if (/onuncu|10\.?\s*sınıf/.test(norm)) {
-        switchBook("tarih-10");
-        return true;
-      }
-      if (/on birinci|11\.?\s*sınıf/.test(norm)) {
-        switchBook("tarih-11");
-        return true;
-      }
-      if (/on ikinci|12\.?\s*sınıf|inkılap/.test(norm)) {
+      if (/ink[ıi]l[aâ]p|inklap|\b(?:12|on\s*iki(?:nci)?)\b.*(?:sınıf|kitap|tarih|oku|aç)/.test(norm)) {
         switchBook("inkilap-12");
         return true;
       }
-      if (/özet|ayt/.test(norm)) {
+      if (/\b(?:11|on\s*bir(?:inci)?)\b.*(?:sınıf|kitap|tarih|oku|aç)|^(?:11|on\s*birinci)\s*sınıf/.test(norm)) {
+        switchBook("tarih-11");
+        return true;
+      }
+      if (/\b(?:10|on(?:uncu)?)\b.*(?:sınıf|kitap|tarih|oku|aç)|^(?:10|onuncu)\s*sınıf/.test(norm)) {
+        switchBook("tarih-10");
+        return true;
+      }
+      if (/\b(?:9|dokuz(?:uncu)?)\b.*(?:sınıf|kitap|tarih|oku|aç)|^(?:9|dokuzuncu)\s*sınıf/.test(norm)) {
+        switchBook("tarih-9");
+        return true;
+      }
+      if (/\b(?:özet|ozet|konu\s*özet|ayt\s*özet)/.test(norm)) {
         switchBook("ayt-ozet");
         return true;
       }

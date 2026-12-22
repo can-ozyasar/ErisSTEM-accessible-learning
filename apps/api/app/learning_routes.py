@@ -18,7 +18,8 @@ from .learning_operations import (
     RevisionRequest,
     marking_keys,
 )
-from .local_tts import LocalTtsUnavailable, synthesize_history_text
+from .history_speech import history_spoken_text
+from .local_tts import LocalTtsUnavailable, has_v5_cached_text, synthesize_history_text
 from .pipeline.learning_experience import module_catalog, read_module
 from .pipeline.prepare_ayt_history_v5_audio_manifest import _normalized, _question_ordinal
 from .prewarm_exam_audio import summarize_exam_audio_status
@@ -122,27 +123,41 @@ def learning_router(store: LearningOperationsStore, exams: ExamStore):
         if match is None:
             raise HTTPException(404, "Soru bulunamadı")
         position, task = match
+        stem_text = _normalized(f"{_question_ordinal(position + 1)} soru. {task.get('spoken_question', task['question'])}")
+        choice_texts: list[str] = []
+        for idx, ch in enumerate(task["choices"]):
+            ltr = "ABCDE"[idx]
+            spoken_letter = {"A": "A", "B": "Be", "C": "Ce", "D": "De", "E": "E"}[ltr]
+            choice_texts.append(_normalized(f"{spoken_letter} şıkkı. {ch}"))
+
         if unit == "stem":
-            text = f"{_question_ordinal(position + 1)} soru. {task.get('spoken_question', task['question'])}"
+            text = stem_text
         elif unit in {f"choice-{letter}" for letter in "ABCDE"}:
             index = "ABCDE".index(unit[-1])
-            if index >= len(task["choices"]):
+            if index >= len(choice_texts):
                 raise HTTPException(404, "Ses birimi bulunamadı")
-            spoken_letter = {"A": "A", "B": "Be", "C": "Ce", "D": "De", "E": "E"}[unit[-1]]
-            text = f"{spoken_letter} şıkkı. {task['choices'][index]}"
+            text = choice_texts[index]
         else:
             raise HTTPException(404, "Ses birimi bulunamadı")
-        text = _normalized(text)
+
+        # Atomic single-voice integrity: only serve V5 if ALL 6 units (stem + A..E) of this question exist in V5 cache.
+        # Otherwise serve ALL 6 units consistently in local Piper so A/E and B/C/D never have different voices!
+        all_units_v5 = all(has_v5_cached_text(history_spoken_text(t)) for t in (stem_text, *choice_texts))
+
         source_path = exams.pack_file_path(record.get("pack_id"))
         audio_id = f"{question_id}:{unit.lower()}"
-        prerecorded = resolve_demo_audio("question", audio_id, text, source_path) if source_path else None
+        prerecorded = resolve_demo_audio("question", audio_id, text, source_path) if (source_path and all_units_v5) else None
         if prerecorded is not None:
             return Response(content=prerecorded, media_type="audio/wav", headers={"Cache-Control": "no-store", "X-Audio-Source": "fine-tuned-v5"})
         try:
-            audio = synthesize_history_text(text)
+            audio = synthesize_history_text(text, allow_v5=all_units_v5)
         except LocalTtsUnavailable as error:
             raise HTTPException(503, "Yerel Türkçe ses hizmeti kullanılamıyor") from error
-        return Response(content=audio, media_type="audio/wav", headers={"Cache-Control": "no-store", "X-Audio-Source": "piper"})
+        return Response(
+            content=audio,
+            media_type="audio/wav",
+            headers={"Cache-Control": "no-store", "X-Audio-Source": "chatterbox-v5" if all_units_v5 else "piper"},
+        )
 
     @router.put("/v1/student/exams/sessions/{exam_id}/answer")
     def answer(exam_id: str, request: ExamAnswer, _: Role = student):

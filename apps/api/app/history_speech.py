@@ -13,9 +13,21 @@ SOURCE_A_OBJECT = re.compile(r"\bKaynak\s+A['’]yı\b")
 # ``Kaynak H'den`` has Turkish morphologic information and is left for a
 # reviewed rule rather than guessed by a broad replacement.
 SOURCE_BARE_LABEL = re.compile(r"\bKaynak\s+([A-ZÇĞİÖŞÜ])\b(?!['’])")
-BEFORE_COMMON_ERA = re.compile(r"\bMÖ\b")
+BEFORE_COMMON_ERA = re.compile(r"\bM\.?\s*Ö\.?\b")
+AFTER_COMMON_ERA = re.compile(r"\bM\.?\s*S\.?\b")
 HONORIFIC_HAZRETI = re.compile(r"\bHz\.\s*")
 ABBREV_CENTURY = re.compile(r"\byy\.(?=\s|$|[.,;:])")
+ABBREV_ETC = re.compile(r"\bvb\.(?=\s|$|[.,;:])")
+UNIT_MEASURES = re.compile(r"\b(\d{1,4})\s*(km|cm|mm|kg|m)\b(?!['’\w])", re.IGNORECASE)
+PERCENT_PREFIX = re.compile(r"%\s*(\d{1,3})\b")
+STANDALONE_YEAR = re.compile(r"(?<![\w.\-/])(1\d{3}|20[0-2]\d)(?![\w.\-/])")
+_UNIT_WORDS = {
+    "km": "kilometre",
+    "m": "metre",
+    "cm": "santimetre",
+    "mm": "milimetre",
+    "kg": "kilogram",
+}
 _YKS_ROMAN_WORDS = {"I": "bir", "II": "iki", "III": "üç", "IV": "dört", "V": "beş"}
 YKS_ROMAN_ONLY = re.compile(r"\b(Yalnız|yalnız)\s+(I|II|III|IV|V)\b")
 YKS_ROMAN_LIST = re.compile(r"\b(I|II|III|IV|V)(?:\s*,\s*(I|II|III|IV|V))*\s+ve\s+(I|II|III|IV|V)\b")
@@ -151,15 +163,27 @@ def history_spoken_text(text: str) -> str:
     text = NAMED_DURATION_OR_WAR.sub(_spoken_named_span, text)
     text = YEAR_WITH_SUFFIX.sub(_spoken_suffixed_year, text)
     text = YEAR_BEFORE_UNIT.sub(lambda match: _year_words(int(match.group(1))), text)
+    text = STANDALONE_YEAR.sub(lambda match: _year_words(int(match.group(1))), text)
+    text = UNIT_MEASURES.sub(lambda m: f"{_year_words(int(m.group(1)))} {_UNIT_WORDS[m.group(2).casefold()]}", text)
+    text = PERCENT_PREFIX.sub(lambda m: f"yüzde {_year_words(int(m.group(1)))}", text)
     text = BEFORE_COMMON_ERA.sub("Milattan önce", text)
+    text = AFTER_COMMON_ERA.sub("Milattan sonra", text)
     text = HONORIFIC_HAZRETI.sub("Hazreti ", text)
     text = ABBREV_CENTURY.sub("yüzyıl", text)
+    text = ABBREV_ETC.sub("ve benzeri", text)
     text = ROMAN_CENTURY.sub(_spoken_century, text)
     text = ROMAN_HISTORICAL_PREFIX.sub(_spoken_roman_prefix, text)
     text = YKS_ROMAN_ONLY.sub(lambda m: f"{m.group(1)} {_YKS_ROMAN_WORDS[m.group(2)]}", text)
     text = YKS_ROMAN_LIST.sub(_spoken_yks_roman_list, text)
     text = YKS_ROMAN_PREMISE.sub(lambda m: f"{CENTURY_ORDINALS[['I','II','III','IV','V'].index(m.group(1)) + 1]} öncül: ", text)
     text = CHOICE_LABEL_PREFIX.sub(lambda m: f"{_CHOICE_SPOKEN_LETTERS[m.group(1)]} {m.group(2)}", text)
+    text = re.sub(r"\bT\.C\.\s*", "Türkiye Cumhuriyeti ", text)
+    text = re.sub(r"\bTBMM\b", "Te be me me", text)
+    text = re.sub(r"\bBMM\b", "Be me me", text)
+    text = re.sub(r"\bOGM\b", "O ge me", text)
+    text = re.sub(r"\bAYT\b", "A ye te", text)
+    text = re.sub(r"\bTYT\b", "Te ye te", text)
+    text = re.sub(r"\bYKS\b", "Ye ke se", text)
     text = re.sub(r"\bMEB['’]in\b", "Millî Eğitim'in", text)
     text = re.sub(r"\bMEB['’]e\b", "Millî Eğitim'e", text)
     text = re.sub(r"\bMEB['’]de\b", "Millî Eğitim'de", text)

@@ -185,15 +185,25 @@ def _read_cached_wav(root: Path, version: str, text: str) -> bytes | None:
     return None
 
 
-def synthesize_cached_verified_text(text: str) -> bytes:
-    """Serve pre-generated V5 disk cache first (~2 ms), then local Piper cache, else synthesize via local Piper."""
+def has_v5_cached_text(text: str) -> bool:
+    """Return True if a validated Chatterbox V5 WAV exists in disk cache for this exact text."""
+    root = _cache_root()
+    if root is None:
+        return False
+    v5_version = os.getenv("LOCAL_TTS_V5_CACHE_VERSION", V5_DISK_CACHE_VERSION).strip() or V5_DISK_CACHE_VERSION
+    return _read_cached_wav(root, v5_version, text) is not None
+
+
+def synthesize_cached_verified_text(text: str, *, allow_v5: bool = True) -> bytes:
+    """Serve pre-generated V5 disk cache first (~2 ms) when allowed, then local Piper cache, else synthesize via local Piper."""
     root = _cache_root()
     if root is None:
         return synthesize_verified_text(text)
-    v5_version = os.getenv("LOCAL_TTS_V5_CACHE_VERSION", V5_DISK_CACHE_VERSION).strip() or V5_DISK_CACHE_VERSION
-    v5_hit = _read_cached_wav(root, v5_version, text)
-    if v5_hit is not None:
-        return v5_hit
+    if allow_v5:
+        v5_version = os.getenv("LOCAL_TTS_V5_CACHE_VERSION", V5_DISK_CACHE_VERSION).strip() or V5_DISK_CACHE_VERSION
+        v5_hit = _read_cached_wav(root, v5_version, text)
+        if v5_hit is not None:
+            return v5_hit
     voice_version = os.getenv("LOCAL_TTS_VOICE_CACHE_VERSION", "").strip() or VOICE_CACHE_VERSION
     digest = hashlib.sha256(f"{voice_version}\0{text}".encode()).hexdigest()
     target = root / f"{digest}.wav"
@@ -226,11 +236,17 @@ _UI_ABBREV_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bTYT\b"), "Te ye te"),
     (re.compile(r"\bYKS\b"), "Ye ke se"),
     (re.compile(r"\bTBMM\b"), "Te be me me"),
+    (re.compile(r"\bBMM\b"), "Be me me"),
+    (re.compile(r"\bOGM\b"), "O ge me"),
+    (re.compile(r"\bT\.C\.\s*"), "Türkiye Cumhuriyeti "),
     (re.compile(r"\bSSCB\b"), "Se se ce be"),
     (re.compile(r"\bMEB['’]in\b"), "Millî Eğitim'in"),
     (re.compile(r"\bMEB['’]e\b"), "Millî Eğitim'e"),
     (re.compile(r"\bMEB['’]de\b"), "Millî Eğitim'de"),
     (re.compile(r"\bMEB\b"), "Millî Eğitim"),
+    (re.compile(r"\bM\.?\s*Ö\.?\b"), "Milattan önce"),
+    (re.compile(r"\bM\.?\s*S\.?\b"), "Milattan sonra"),
+    (re.compile(r"\bvb\.(?=\s|$|[.,;:])"), "ve benzeri"),
     (re.compile(r"\bHz\.\s*"), "Hazreti "),
 )
 
@@ -326,11 +342,11 @@ def synthesize_fast_interface_text(text: str, *, fallback_fn=None) -> bytes:
     return synthesize_cached_verified_text(spoken)
 
 
-def synthesize_history_text(text: str) -> bytes:
+def synthesize_history_text(text: str, *, allow_v5: bool = True) -> bytes:
     """Prepare history pronunciation and speak the entire turn in one voice."""
     from .history_speech import history_spoken_text
 
-    return synthesize_cached_verified_text(history_spoken_text(text))
+    return synthesize_cached_verified_text(history_spoken_text(text), allow_v5=allow_v5)
 
 
 def prewarm_history_speech_async(text: str) -> None:

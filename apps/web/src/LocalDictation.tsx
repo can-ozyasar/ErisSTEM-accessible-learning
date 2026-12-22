@@ -24,8 +24,9 @@ export function LocalDictation({ onText, disabled = false }: { onText: (value: s
     const browser = window as Window & { SpeechRecognition?: RecognitionCtor; webkitSpeechRecognition?: RecognitionCtor };
     const Ctor = browser.SpeechRecognition ?? browser.webkitSpeechRecognition;
     if (!Ctor) { playCue("error"); setStatus("Bu tarayıcı konuşma tanımayı desteklemiyor; düşünceni yazabilirsin."); return; }
+    const isElectron = /Electron\//i.test(navigator.userAgent) || Boolean((window as Window & { eristemDesktop?: unknown }).eristemDesktop);
     let preferLocal = false;
-    if (Ctor.available) {
+    if (!isElectron && Ctor.available) {
       try {
         const state = await Ctor.available({ langs: ["tr-TR"], processLocally: true, quality: "command" });
         if (!active.current) return;

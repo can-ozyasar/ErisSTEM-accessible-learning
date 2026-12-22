@@ -104,8 +104,9 @@ export function QuestionTutor({
     const Ctor = browser.SpeechRecognition ?? browser.webkitSpeechRecognition;
     if (!Ctor) { playCue("error"); setNotice("Bu tarayıcı konuşma tanımayı desteklemiyor. Metni yazabilirsin."); return; }
 
+    const isElectron = /Electron\//i.test(navigator.userAgent) || Boolean((window as Window & { eristemDesktop?: unknown }).eristemDesktop);
     let preferLocal = false;
-    if (Ctor.available) {
+    if (!isElectron && Ctor.available) {
       try {
         const state = await Ctor.available({ langs: ["tr-TR"], processLocally: true, quality: "command" });
         preferLocal = state === "available";

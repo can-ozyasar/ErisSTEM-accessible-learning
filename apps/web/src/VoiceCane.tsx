@@ -219,6 +219,15 @@ export function VoiceCaneProvider({
     guideStop();
   }, []);
 
+  const announceWhereAmI = useCallback(() => {
+    const active = configRef.current;
+    const where = active?.whereAmI() ?? "ErişSTEM öğrenci uygulamasındasın.";
+    const what = active?.whatCanIDo?.() ?? "";
+    const combined = what && !where.includes("diyebilirsin") ? `${where} ${what}` : where;
+    playCue("success");
+    speakGuide(combined, true);
+  }, [speakGuide]);
+
   const registerScreen = useCallback((next: VoiceCaneScreenConfig) => {
     configRef.current = next;
     setConfig(next);
@@ -335,9 +344,7 @@ export function VoiceCaneProvider({
     }
 
     if (command.kind === "where_am_i") {
-      playCue("success");
-      const summary = active?.whereAmI() ?? "ErişSTEM öğrenci uygulamasındasın.";
-      speakGuide(summary);
+      announceWhereAmI();
       return true;
     }
     if (command.kind === "read_screen") {
@@ -911,6 +918,9 @@ export function VoiceCaneProvider({
       } else if (key === "y") {
         event.preventDefault();
         openProgressAssistant();
+      } else if (key === "w") {
+        event.preventDefault();
+        announceWhereAmI();
       } else if (key === "u" && micAvailable) {
         event.preventDefault();
         void applyWakeEnabled(!wakeEnabledRef.current, true);
@@ -944,7 +954,7 @@ export function VoiceCaneProvider({
               <button
                 type="button"
                 className="quiet-button"
-                onClick={() => speakGuide(configRef.current?.whereAmI() ?? "ErişSTEM uygulamasındasın.")}
+                onClick={announceWhereAmI}
               >
                 Neredeyim?
               </button>
@@ -1000,6 +1010,15 @@ export function VoiceCaneProvider({
               <span>{wakeEnabled ? "Eriş" : "Uyandır"}</span>
             </button>
           )}
+          <button
+            type="button"
+            className="voice-cane-wake-btn"
+            aria-keyshortcuts="Alt+W"
+            aria-label="Hangi sayfadayım ve bu sayfa ne işe yarar? Alt artı W."
+            onClick={announceWhereAmI}
+          >
+            <span>Neredeyim?</span>
+          </button>
           <button
             type="button"
             className={`voice-cane-mic ${listening ? "is-listening" : ""}`}

@@ -54,7 +54,7 @@ export function WritingSpace({ writing, onWriting, status, onStatus, onBack }: {
   useVoiceCaneScreen({
     screenId: "writing",
     arrivalMessage: "Braille ile yazma alanı. Yazdığımı oku, yazı alanına geç veya ana menüye dön diyebilirsin.",
-    whereAmI: () => `Yazma alanındasın. Şu an ${writing.length} karakter notun var.`,
+    whereAmI: () => `Braille ile yazma alanındasın. Burada kısa ders notları yazıp sesli dinleyebilirsin. Şu an ${writing.length} karakter notun var.`,
     whatCanIDo: () => "Yazı alanına geç, yazdığımı oku veya ana menüye dön diyebilirsin.",
     examples: ["yazı alanına geç", "yazdığımı oku", "ana menüye dön"],
     available: ["focus_writing", "read_written", "stop_audio", "back"],

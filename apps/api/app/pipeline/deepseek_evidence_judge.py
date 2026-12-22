@@ -78,8 +78,9 @@ def _parse_response(body: dict) -> dict:
 
 
 def _call(request_body: dict, api_key: str, timeout_s: float) -> dict:
+    endpoint = os.getenv("EXTERNAL_COACH_API_URL", "").strip() or API_URL
     request = urllib.request.Request(
-        API_URL, data=json.dumps(request_body).encode("utf-8"), method="POST",
+        endpoint, data=json.dumps(request_body).encode("utf-8"), method="POST",
         headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
     )
     try:

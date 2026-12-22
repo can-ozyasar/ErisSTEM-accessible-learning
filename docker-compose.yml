@@ -51,6 +51,9 @@ services:
       # Separate rights/data-processing gate; student consent alone is insufficient.
       DEEPSEEK_SOURCE_PROCESSING_AUTHORIZED: ${DEEPSEEK_SOURCE_PROCESSING_AUTHORIZED:-false}
       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      EXTERNAL_COACH_API_URL: ${EXTERNAL_COACH_API_URL:-}
+      EXTERNAL_COACH_API_KEY: ${EXTERNAL_COACH_API_KEY:-}
+      EXTERNAL_COACH_MODEL: ${EXTERNAL_COACH_MODEL:-}
       # Optional AYT graph runtime. Empty by default: the route fails closed
       # until a teacher-approved private graph is mounted.
       AYT_APPROVED_GRAPH_PATH: ${AYT_APPROVED_GRAPH_PATH:-/private/architecture/ayt-target-approved-graph-v1.json}

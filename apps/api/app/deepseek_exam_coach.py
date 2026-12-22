@@ -45,6 +45,14 @@ def question_direction(question_text: str) -> str:
     return "OLUMSUZ (doğru şık, ifadenin YANLIŞ / kapsam dışı olanıdır)" if NEGATIVE_ROOT.search(tail) else "OLUMLU"
 
 
+def _coach_api_key() -> str:
+    return os.getenv("EXTERNAL_COACH_API_KEY", "").strip() or os.getenv("DEEPSEEK_API_KEY", "").strip()
+
+
+def _coach_model() -> str:
+    return os.getenv("EXTERNAL_COACH_MODEL", "").strip() or "deepseek-chat"
+
+
 def teach(context: CoachContext, learner_message: str, correct_index: int, *, request_fn=_call,
           diagnostic: dict | None = None) -> str | None:
     """Real-teacher explanation: states the answer, explains why, grounded only in verified evidence."""
@@ -52,7 +60,7 @@ def teach(context: CoachContext, learner_message: str, correct_index: int, *, re
         if diagnostic is not None:
             diagnostic["reason"] = reason
 
-    key = os.getenv("DEEPSEEK_API_KEY", "")
+    key = _coach_api_key()
     if not is_configured() or not key or not context.evidence or not context.choices:
         outcome("unconfigured_or_missing_evidence")
         return None
@@ -89,7 +97,7 @@ def teach(context: CoachContext, learner_message: str, correct_index: int, *, re
         "En fazla 5-6 akıcı cümle (sesli okumaya uygun), en fazla 900 karakter, madde işareti/başlık/kalın yazı yok. "
         "Yalnız JSON: {\"aciklama\":\"...\"}.\n" + json.dumps(payload, ensure_ascii=False)
     )
-    request = {"model": "deepseek-chat", "temperature": 0.3, "max_tokens": 520,
+    request = {"model": _coach_model(), "temperature": 0.3, "max_tokens": 520,
                "response_format": {"type": "json_object"}, "messages": [{"role": "user", "content": prompt}]}
     try:
         response = request_fn(request, key, 25)
@@ -118,7 +126,7 @@ def is_configured() -> bool:
     return (
         os.getenv("DEEPSEEK_COACH_ENABLED", "").lower() in {"1", "true"}
         and os.getenv("DEEPSEEK_SOURCE_PROCESSING_AUTHORIZED", "").lower() in {"1", "true"}
-        and bool(os.getenv("DEEPSEEK_API_KEY", "").strip())
+        and bool(_coach_api_key())
     )
 
 
@@ -131,7 +139,7 @@ def hint(context: CoachContext, learner_message: str, correct_text: str, *, requ
     if not is_configured() or not context.source_ids or not context.evidence:
         outcome("unconfigured_or_missing_evidence")
         return None
-    key = os.getenv("DEEPSEEK_API_KEY", "")
+    key = _coach_api_key()
     if not key:
         outcome("unconfigured_or_missing_evidence")
         return None
@@ -162,7 +170,7 @@ def hint(context: CoachContext, learner_message: str, correct_text: str, *, requ
         "source_card_opened yanlışsa öğrenciye 'kaynağı açmadın' deme; gerekli bilgiyi kendi sözlerinle aktar. "
         "Yalnız JSON: {\"question\":\"...\"}.\n" + json.dumps(payload, ensure_ascii=False)
     )
-    request = {"model": "deepseek-chat", "temperature": 0.25, "max_tokens": 240,
+    request = {"model": _coach_model(), "temperature": 0.25, "max_tokens": 240,
                "response_format": {"type": "json_object"}, "messages": [{"role": "user", "content": prompt}]}
     try:
         response = request_fn(request, key, 15)

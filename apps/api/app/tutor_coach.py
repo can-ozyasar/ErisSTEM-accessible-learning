@@ -21,11 +21,13 @@ from .tutor_prompting import (
     build_tutor_messages,
     build_tutor_messages_v3,
     build_tutor_messages_v4,
+    build_tutor_messages_v5,
     classify_pedagogical_situation,
     is_near_duplicate_reply,
     pop_complete_sentences,
     should_reveal_answer,
     socra_gate_check,
+    strip_thinking_block,
 )
 
 STAGES = (
@@ -339,8 +341,9 @@ def stream_openai_dialogue_sentences(
     max_tokens: int = 160,
     temperature: float = 0.25,
     timeout: int = 12,
+    enable_thinking: bool = False,
 ) -> Iterator[tuple[str, int | None]]:
-    """Stream complete Turkish sentences from an OpenAI-compatible vLLM/Ollama endpoint."""
+    """Stream complete Turkish sentences from an OpenAI-compatible vLLM/Ollama/llama.cpp endpoint."""
     started = time.monotonic()
     first_token_ms: int | None = None
     payload = {
@@ -350,7 +353,7 @@ def stream_openai_dialogue_sentences(
         "temperature": temperature,
         "top_p": 0.85,
         "stream": True,
-        "chat_template_kwargs": {"enable_thinking": False},
+        "chat_template_kwargs": {"enable_thinking": enable_thinking},
     }
     req = Request(
         endpoint,
@@ -359,6 +362,9 @@ def stream_openai_dialogue_sentences(
         method="POST",
     )
     buf = ""
+    raw_prefix = ""
+    in_think = False
+    think_done = not enable_thinking
     with urlopen(req, timeout=timeout) as resp:  # nosec B310 -- configured endpoint
         for raw_line in resp:
             line = raw_line.decode("utf-8", errors="ignore").strip()
@@ -371,13 +377,36 @@ def stream_openai_dialogue_sentences(
             delta = (chunk.get("choices") or [{}])[0].get("delta", {}).get("content", "")
             if not delta:
                 continue
+            if enable_thinking and not think_done:
+                raw_prefix += delta
+                if "<think>" in raw_prefix:
+                    in_think = True
+                if in_think:
+                    if "</think>" in raw_prefix:
+                        after = raw_prefix.split("</think>", 1)[1].lstrip()
+                        think_done = True
+                        raw_prefix = ""
+                        delta = after
+                        if not delta:
+                            continue
+                    else:
+                        continue
+                elif len(raw_prefix) >= 7:
+                    # Server already stripped <think> into reasoning_content; flush buffered spoken text.
+                    think_done = True
+                    delta = raw_prefix
+                    raw_prefix = ""
+                else:
+                    continue
             if first_token_ms is None:
                 first_token_ms = int((time.monotonic() - started) * 1000)
             buf += delta
             sentences, buf = pop_complete_sentences(buf, flush=False)
             for sent in sentences:
                 yield sent, first_token_ms
-    tail, _ = pop_complete_sentences(buf, flush=True)
+    if raw_prefix and not in_think:
+        buf += raw_prefix
+    tail, _ = pop_complete_sentences(strip_thinking_block(buf), flush=True)
     for sent in tail:
         yield sent, first_token_ms
 
@@ -390,6 +419,7 @@ def _call_openai_once(
     max_tokens: int = 160,
     temperature: float = 0.25,
     timeout: int = 25,
+    enable_thinking: bool = False,
 ) -> str:
     payload = {
         "model": model_name or os.getenv("LOCAL_TUTOR_LLM_MODEL", "eristem-history-coach"),
@@ -399,12 +429,13 @@ def _call_openai_once(
         "top_p": 0.85,
         "presence_penalty": 0.30,
         "repeat_penalty": 1.12,
-        "chat_template_kwargs": {"enable_thinking": False},
+        "chat_template_kwargs": {"enable_thinking": enable_thinking},
     }
     req = Request(endpoint, data=json.dumps(payload).encode("utf-8"), headers=_openai_headers(), method="POST")
     with urlopen(req, timeout=timeout) as response:  # nosec B310 -- configured endpoint
         decoded = json.loads(response.read().decode("utf-8"))
-    return str(((decoded.get("choices") or [{}])[0].get("message") or {}).get("content", "") or "")
+    raw = str(((decoded.get("choices") or [{}])[0].get("message") or {}).get("content", "") or "")
+    return strip_thinking_block(raw)
 
 
 def _prompt_version() -> str:
@@ -412,7 +443,11 @@ def _prompt_version() -> str:
 
 
 def _use_v3_prompt() -> bool:
-    return _prompt_version() in {"v3", "v4"}
+    return _prompt_version() in {"v3", "v4", "v5"}
+
+
+def _use_thinking_scratchpad() -> bool:
+    return _prompt_version() == "v5"
 
 
 _RATIONALE_CACHE: dict[str, str] | None = None
@@ -452,7 +487,7 @@ def _context_messages(
         if t.get("role") in {"Öğrenci", "Koç"} and str(t.get("content", "")).strip()
     ]
     pv = _prompt_version()
-    if pv == "v4":
+    if pv in {"v4", "v5"}:
         clean_evidence = re.sub(r"(?m)^(primary|contrast):\s*", "", context.evidence or "")
         guided_turns = sum(1 for m in history if m["role"] == "assistant")
         reveal, guess_correct, intent = should_reveal_answer(
@@ -461,7 +496,8 @@ def _context_messages(
             correct_letter=context.correct_letter,
             guided_turns=guided_turns,
         )
-        return build_tutor_messages_v4(
+        builder = build_tutor_messages_v5 if pv == "v5" else build_tutor_messages_v4
+        return builder(
             question_text=context.question_text,
             choices=context.choices,
             evidence=clean_evidence,
@@ -624,6 +660,7 @@ def _llm_hint(stage: str, context: CoachContext, learner_message: str) -> tuple[
     if not health.get("online"):
         return None, {"llm": 0, "first_token": 0}
     v3_mode = _use_v3_prompt()
+    thinking_mode = _use_thinking_scratchpad()
     active_mode = context.response_mode if v3_mode else "guided_retry"
     dialogue_v2 = v3_mode or os.getenv("LOCAL_TUTOR_DIALOGUE_V2", "").casefold() in {"1", "true", "yes"}
     bridge_enabled = (not v3_mode) and os.getenv("LOCAL_TUTOR_BRIDGE_HINTS", "").casefold() in {"1", "true", "yes"}
@@ -632,7 +669,10 @@ def _llm_hint(stage: str, context: CoachContext, learner_message: str) -> tuple[
         choice_text=context.choice_text,
         question_text=context.question_text,
     )
-    max_tokens = 380 if active_mode == "direct_explanation" else (280 if dialogue_v2 else 96)
+    if thinking_mode:
+        max_tokens = 520 if active_mode == "direct_explanation" else 380
+    else:
+        max_tokens = 380 if active_mode == "direct_explanation" else (280 if dialogue_v2 else 96)
     started = time.monotonic()
     first_token_ms: int | None = None
     self_repaired = 0
@@ -647,14 +687,24 @@ def _llm_hint(stage: str, context: CoachContext, learner_message: str) -> tuple[
             if use_stream:
                 parts: list[str] = []
                 for sent, ft in stream_openai_dialogue_sentences(
-                    endpoint, messages, max_tokens=max_tokens, temperature=0.25
+                    endpoint,
+                    messages,
+                    max_tokens=max_tokens,
+                    temperature=0.25,
+                    enable_thinking=thinking_mode,
                 ):
                     parts.append(sent)
                     if first_token_ms is None:
                         first_token_ms = ft
-                text = " ".join(parts).strip()
+                text = strip_thinking_block(" ".join(parts))
             else:
-                text = _call_openai_once(endpoint, messages, max_tokens=max_tokens, temperature=0.25)
+                text = _call_openai_once(
+                    endpoint,
+                    messages,
+                    max_tokens=max_tokens,
+                    temperature=0.25,
+                    enable_thinking=thinking_mode,
+                )
         else:
             messages = []
             payload = {"prompt": _prompt(stage, context, learner_message), "max_tokens": max_tokens,
@@ -706,7 +756,7 @@ def _llm_hint(stage: str, context: CoachContext, learner_message: str) -> tuple[
             self_repaired = 1
             repair_msgs = build_self_repair_messages(messages, text, reasons)
             repaired_text = _call_openai_once(
-                endpoint, repair_msgs, max_tokens=max_tokens, temperature=0.1
+                endpoint, repair_msgs, max_tokens=max_tokens, temperature=0.1, enable_thinking=thinking_mode
             ).strip()
             repaired_ok, repaired_reasons = _passes(repaired_text)
             _log_flywheel_event(

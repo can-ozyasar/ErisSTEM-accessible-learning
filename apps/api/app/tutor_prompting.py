@@ -69,6 +69,30 @@ SITUATION_REMEDIATION_HINTS: dict[str, str] = {
 }
 
 
+THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", re.S | re.IGNORECASE)
+UNCLOSED_THINK_RE = re.compile(r"<think>.*\Z", re.S | re.IGNORECASE)
+
+
+def strip_thinking_block(text: str) -> str:
+    """Strip native Qwen3 <think>...</think> (or unclosed <think>...) before UI, TTS, and SocraGate."""
+    cleaned = THINK_BLOCK_RE.sub("", text or "")
+    cleaned = UNCLOSED_THINK_RE.sub("", cleaned)
+    cleaned = cleaned.replace("</think>", "")
+    return cleaned.strip()
+
+
+def extract_thinking_block(text: str) -> str:
+    """Return the trimmed inner text of the first <think>...</think> block, or empty string."""
+    match = re.search(r"<think>(.*?)</think>", text or "", re.S | re.IGNORECASE)
+    return match.group(1).strip() if match else ""
+
+
+def has_closed_thinking_block(text: str, *, min_chars: int = 15) -> bool:
+    """Return True iff text contains a properly closed <think>...</think> block with non-trivial content."""
+    inner = extract_thinking_block(text)
+    return len(inner) >= min_chars
+
+
 def is_negative_question_stem(question_text: str) -> bool:
     """Detect Turkish negative-exclusion stems ('değildir', 'yer almaz', etc.)."""
     compact = re.sub(r"\s+", " ", (question_text or "")).strip()
@@ -422,7 +446,7 @@ def extract_prompt_context(messages: list[dict[str, str]]) -> tuple[str, list[st
         choices = [re.sub(r"^[A-E]\)\s*", "", line).strip() for line in c_match.group(1).splitlines() if line.strip()]
 
     e_match = re.search(
-        r"Öğretmen MEB kanıtı:\n(.*?)(?=\n\n(?:Çeldirici karşıt kanıtı:|Öğrencinin|Pedagojik hamle:)|\Z)",
+        r"(?:Öğretmen MEB kanıtı|Destekleyici MEB notu \(ikincil\)):\n(.*?)(?=\n\n(?:Çeldirici karşıt kanıtı:|Öğrencinin|Pedagojik hamle:)|\Z)",
         sys_content,
         re.S,
     )
@@ -777,6 +801,129 @@ def build_tutor_messages_v4(
     for turn in history or ():
         role = turn.get("role")
         content = (turn.get("content") or "").strip()
+        if role in {"user", "assistant"} and content:
+            messages.append({"role": role, "content": content})
+    if learner_message.strip():
+        messages.append({"role": "user", "content": learner_message.strip()})
+    if teacher_target is not None:
+        messages.append({"role": "assistant", "content": teacher_target.strip()})
+    return messages
+
+
+def build_tutor_messages_v5(
+    *,
+    question_text: str,
+    choices: list[str] | tuple[str, ...] = (),
+    evidence: Iterable[dict] | str | None = None,
+    answer_revealed: bool = False,
+    correct_letter: str | None = None,
+    student_guess_correct: bool | None = None,
+    history: list[dict[str, str]] | None = None,
+    learner_message: str = "",
+    teacher_target: str | None = None,
+    selected_choice_text: str | None = None,
+    teacher_rationale: str | None = None,
+    student_intent: str | None = None,
+) -> list[dict[str, str]]:
+    """v5 zero-contradiction ChatML prompt paired with Qwen3 native <think> scratchpad and obstacle-clearing pedagogy."""
+    choice_lines = [
+        f"{CHOICE_LETTERS[idx]}) {c}" if idx < len(CHOICE_LETTERS) else f"- {c}"
+        for idx, c in enumerate(choices)
+    ]
+    evidence_block = format_evidence_block(evidence)
+    has_evidence = evidence_block != "Onaylı MEB kaynağı yok."
+    text_logic = is_text_comprehension_question(question_text)
+    neg_stem = is_negative_question_stem(question_text)
+    direction = (
+        "OLUMSUZ (doğru şık, soru kökündeki ifadeye uymayan / kapsam dışı olanıdır)"
+        if neg_stem
+        else "OLUMLU"
+    )
+
+    revealed_state = bool(answer_revealed or student_guess_correct is True)
+    if revealed_state:
+        mode_rule = (
+            "Durum: Çözüm açık (öğrenci cevabı görmek istedi veya doğru cevabı zaten buldu). "
+            "Doğru şıkkı ve tarihsel gerekçesini verilen MEB kanıtına (veya metin sorusuysa soru metnine) dayanarak "
+            "3-5 akıcı cümlede sade ve doğal bir öğretmen diliyle açıkla; öğrenci doğru cevabı zaten söylediyse sıcak biçimde onayla. "
+            "Öğrenci 'anladım', 'teşekkürler', 'tamam' derse yeni soru sormadan sohbeti 1-2 cümlede nazikçe kapat. "
+            "Yanıtın sonuna yapay kontrol sorusu (?) ekleme."
+        )
+    else:
+        extra_guidance = (
+            " Öğrenci konuyu bilmediğini veya karıştırdığını söyledi: cevabı vermeden önce takıldığı temel kavramı "
+            "1-2 somut cümleyle kısaca öğret, sonra şıkları bu ölçütle tartmasını iste."
+            if student_intent == "needs_teaching"
+            else ""
+        )
+        mode_rule = (
+            "Durum: Rehberli öğretim (çözüm kapalı). "
+            "Doğru şık harfini, doğru şıkkın metnini, eş anlamlı tarifini veya hangi öncülün (I, II, III) doğru ya da yanlış olduğunu ASLA söyleme. "
+            "Eleme yaparak tek bir şıkkı işaret etme ve öğrencinin kısmi çıkarımını onaylayıp soruyu kapatma. "
+            "Öğrenci bir kavramı veya belirli bir şıkkı sorduysa, o şıkkın cevap olup olmadığını belli etmeden yalnızca kavramın genel anlamını "
+            "veya MEB kanıtındaki bağlamını 1-2 sade cümlede netleştir; ardından şıkları ya da öncülleri bu ölçütle kendi karşılaştırmasına bırak."
+            + extra_guidance
+        )
+
+    if text_logic:
+        source_rule = (
+            "Soru tipi: Metne dayalı mantık / okuduğunu anlama sorusu. "
+            "Öncelikli kaynağın sorunun kendi metnidir; şıkları soru metnindeki ifadelerle karşılaştır. "
+            "Soruda ve kanıtta geçmeyen yıl, olay veya dış bilgi uydurma."
+        )
+    elif has_evidence:
+        source_rule = (
+            "Kaynak durumu: MEB kanıtı mevcut. Yalnızca sorudaki ve MEB kanıtındaki doğrulanmış bilgilere dayan; "
+            "kanıtta geçmeyen yıl, isim, olay veya dış yorum uydurma. Öğrenci kanıtta olmayan bir dış varsayım söylerse bunu kesin bilgi gibi onaylama."
+        )
+    else:
+        source_rule = (
+            "Kaynak durumu: Onaylı MEB kanıtı yok. Tarih veya tarihsel bilgi uydurma; elinde doğrulanmış MEB kaynak pasajı "
+            "olmadığını dürüstçe söyleyip öğrenciyi yalnızca sorunun kendi metnine döndür."
+        )
+
+    sections = [
+        "Sen görme engelli ve lise düzeyindeki öğrenciler için sabırlı, doğal ve samimi bir Türkçe AYT Tarih öğretmenisin.",
+        "Üslup: Öğrencinin son sözüne doğrudan, doğal ve akıcı Türkçe ile karşılık ver; robotik kalıp, madde işareti, tireli liste, "
+        "başlık veya kalın biçimlendirme kullanma. Önceki yanıtlarını tekrarlama. Sesli okuma (TTS) için yanıtların duru ve en fazla 3-5 akıcı cümle olsun.",
+        "İç kontrol: Yanıt vermeden önce kısa bir iç düşünme adımıyla (2-3 kısa cümle) soru yönünü, MEB kanıtındaki kesin bilgiyi, "
+        "öğrencinin takıldığı engeli ve çözüm kapalıysa hangi şıkkı/öncülü kesinlikle söylememen gerektiğini kontrol et; sonra öğrenciye yalnızca temiz Türkçe yanıtını ver.",
+        mode_rule,
+        source_rule,
+        f"Soru yönü: {direction}",
+        f"Soru:\n{question_text.strip()}",
+    ]
+    if choice_lines:
+        sections.append("Şıklar:\n" + "\n".join(choice_lines))
+    if revealed_state and correct_letter and correct_letter in CHOICE_LETTERS:
+        sections.append(f"Öğretmen anahtarı: Doğru şık {correct_letter}")
+    if teacher_rationale and teacher_rationale.strip():
+        cleaned_rat = re.sub(r"\s+", " ", teacher_rationale).strip()
+        if revealed_state:
+            sections.append(f"Doğrulanmış öğretmen çözüm mantığı (buna sadık kal, kendiyle çelişme):\n{cleaned_rat}")
+        else:
+            guided_rat = re.sub(
+                r"(?:[;,.]\s*)?(?:bu\s+yüzden\s+|dolayısıyla\s+)?doğru\s+(?:şık|cevap|yanıt)\s+[A-E](?:'[a-zçğıöşü]+)?(?:\s*\([^)]*\))?\.?",
+                ".",
+                cleaned_rat,
+                flags=re.IGNORECASE,
+            )
+            guided_rat = re.sub(r"\s*\([A-E](?:\s*[,;][^)]*)?\)", "", guided_rat)
+            guided_rat = re.sub(r"\s*\.\.+", ".", guided_rat).strip()
+            sections.append(
+                f"Gizli öğretmen bilgi notu (yalnızca yanlış iddiaları düzeltmek içindir; doğru şıkkı, şık metnini veya öncül sonucunu ASLA söyleme):\n{guided_rat}"
+            )
+    if has_evidence and not text_logic:
+        sections.append(f"Öğretmen MEB kanıtı:\n{evidence_block}")
+    elif has_evidence and text_logic:
+        sections.append(f"Destekleyici MEB notu (ikincil):\n{evidence_block}")
+    if selected_choice_text:
+        sections.append(f"Öğrencinin işaretlediği seçenek: {selected_choice_text.strip()}")
+
+    messages: list[dict[str, str]] = [{"role": "system", "content": "\n\n".join(sections)}]
+    for turn in history or ():
+        role = turn.get("role")
+        content = strip_thinking_block(str(turn.get("content") or "")) if role == "assistant" else str(turn.get("content") or "").strip()
         if role in {"user", "assistant"} and content:
             messages.append({"role": role, "content": content})
     if learner_message.strip():

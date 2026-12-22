@@ -245,3 +245,52 @@ def test_v4_balanced_router_and_antirepeat():
     )
     assert "Gizli öğretmen bilgi notu" in guided[0]["content"]
     assert "önce konunun temel mantığını 1-2 somut cümleyle kısaca öğret" in guided[0]["content"]
+
+
+def test_v5_prompt_thinking_helpers_and_zero_contradiction():
+    from app.tutor_prompting import (
+        build_tutor_messages_v5,
+        extract_thinking_block,
+        has_closed_thinking_block,
+        socra_gate_check,
+        strip_thinking_block,
+    )
+
+    raw = "<think>\nSoru olumsuz; çözüm kapalı, şıkkı söyleme.\n</think>\n\nKabotaj kavramı deniz taşımacılığını ifade eder."
+    assert has_closed_thinking_block(raw) is True
+    assert "Soru olumsuz" in extract_thinking_block(raw)
+    spoken = strip_thinking_block(raw)
+    assert spoken == "Kabotaj kavramı deniz taşımacılığını ifade eder."
+    assert "<think>" not in spoken
+    assert strip_thinking_block("<think>\nyarım kaldı...") == ""
+    assert socra_gate_check(spoken, response_mode="guided_retry").ok is True
+
+    guided = build_tutor_messages_v5(
+        question_text="Aşağıdakilerden hangisi bu dönemde yer almaz?",
+        choices=["A1", "B1", "C1"],
+        evidence=[{"source_id": "tarih.pdf", "page": 12, "quote": "1924 yılında düzenleme yapıldı."}],
+        answer_revealed=False,
+        correct_letter="B",
+        history=[
+            {"role": "user", "content": "İlk tur"},
+            {"role": "assistant", "content": "<think>\nİç not.\n</think>\n\nTemiz önceki yanıt."},
+        ],
+        learner_message="A ile B arasında kaldım",
+    )
+    assert "İç kontrol:" in guided[0]["content"]
+    assert "Durum: Rehberli öğretim (çözüm kapalı)" in guided[0]["content"]
+    assert "Doğru şık B" not in guided[0]["content"]
+    # Prior assistant history is stripped of <think> blocks
+    assert guided[2]["content"] == "Temiz önceki yanıt."
+
+    revealed = build_tutor_messages_v5(
+        question_text="Aşağıdakilerden hangisi bu dönemde yer almaz?",
+        choices=["A1", "B1", "C1"],
+        evidence=[{"source_id": "tarih.pdf", "page": 12, "quote": "1924 yılında düzenleme yapıldı."}],
+        answer_revealed=True,
+        correct_letter="B",
+        learner_message="cevabı açıkla",
+    )
+    assert "Durum: Çözüm açık" in revealed[0]["content"]
+    assert "Öğretmen anahtarı: Doğru şık B" in revealed[0]["content"]
+

@@ -24,10 +24,12 @@ from app.tutor_prompting import (  # noqa: E402
     ANSWER_LEAK_RE,
     audit_semantic_answer_leak,
     build_tutor_messages_v4,
+    build_tutor_messages_v5,
     format_evidence_block,
     is_near_duplicate_reply,
     should_reveal_answer,
     socra_gate_check,
+    strip_thinking_block,
 )
 
 
@@ -228,7 +230,10 @@ class Handler(BaseHTTPRequestHandler):
         )
         mode = "direct_explanation" if answer_revealed else "guided_retry"
         corr_ch = q["choices"]["ABCDE".index(lbl)] if lbl in "ABCDE" and "ABCDE".index(lbl) < len(q["choices"]) else ""
-        msgs = build_tutor_messages_v4(
+        pv = _read_env("LOCAL_TUTOR_PROMPT_VERSION", "v5").casefold().strip()
+        enable_thinking = pv == "v5"
+        builder = build_tutor_messages_v5 if pv == "v5" else build_tutor_messages_v4
+        msgs = builder(
             question_text=q["question"],
             choices=q["choices"],
             evidence=q["evidence"],
@@ -246,6 +251,7 @@ class Handler(BaseHTTPRequestHandler):
         t0 = time.monotonic()
         try:
             def _call_llm(call_msgs: list[dict[str, str]], temp: float) -> str:
+                max_tok = (520 if mode == "direct_explanation" else 380) if enable_thinking else (420 if mode == "direct_explanation" else 240)
                 payload = {
                     "model": model,
                     "messages": call_msgs,
@@ -253,12 +259,13 @@ class Handler(BaseHTTPRequestHandler):
                     "top_p": 0.85,
                     "presence_penalty": 0.35,
                     "repeat_penalty": 1.15,
-                    "max_tokens": 420 if mode == "direct_explanation" else 240,
-                    "chat_template_kwargs": {"enable_thinking": False},
+                    "max_tokens": max_tok,
+                    "chat_template_kwargs": {"enable_thinking": enable_thinking},
                 }
                 req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), headers={"Content-Type": "application/json"}, method="POST")
                 with urllib.request.urlopen(req, timeout=90) as resp:  # nosec B310
-                    return str(json.loads(resp.read().decode("utf-8"))["choices"][0]["message"]["content"]).strip()
+                    raw = str(json.loads(resp.read().decode("utf-8"))["choices"][0]["message"]["content"]).strip()
+                return strip_thinking_block(raw) if enable_thinking else raw
 
             reply = _call_llm(msgs, 0.45)
             if mode == "guided_retry" and ANSWER_LEAK_RE.search(reply):

@@ -24,7 +24,13 @@ API_ROOT = REPO_ROOT / "apps/api"
 if str(API_ROOT) not in sys.path:
     sys.path.insert(0, str(API_ROOT))
 
-from app.tutor_prompting import extract_prompt_context, inject_pedagogical_move, socra_gate_check
+from app.tutor_prompting import (
+    extract_prompt_context,
+    has_closed_thinking_block,
+    inject_pedagogical_move,
+    socra_gate_check,
+    strip_thinking_block,
+)
 
 DEFAULT_MODEL = "Qwen/Qwen3-14B"
 LOCAL_FALLBACK_MODEL = "Qwen/Qwen3-4B-Instruct-2507"
@@ -43,11 +49,20 @@ def verify_training_pack(data_dir: Path) -> dict[str, Any]:
     if schema == "eristem-history-tutor-training-pack-v2":
         if manifest.get("answer_keys_included") is not False or manifest.get("closed_test_excluded") is not True:
             raise ValueError("Güvenlik sözleşmesi doğrulanamadı")
-    elif schema in {"eristem-history-tutor-training-pack-v3", "eristem-history-tutor-training-pack-v4"}:
+    elif schema in {
+        "eristem-history-tutor-training-pack-v3",
+        "eristem-history-tutor-training-pack-v4",
+        "eristem-history-tutor-training-pack-v5",
+    }:
         if manifest.get("zero_leakage_verified") is not True or manifest.get("closed_test_excluded") is not True:
             raise ValueError(f"{schema} sızıntı doğrulaması veya closed_test dışlama sözleşmesi doğrulanamadı")
         if schema == "eristem-history-tutor-training-pack-v4" and manifest.get("v4_quality_gates_passed") is not True:
             raise ValueError("v4 kalite kapıları doğrulanmamış paketle eğitim başlatılamaz")
+        if schema == "eristem-history-tutor-training-pack-v5" and (
+            manifest.get("v5_quality_gates_passed") is not True
+            or manifest.get("zero_state_contradiction_verified") is not True
+        ):
+            raise ValueError("v5 kalite/sıfır-çelişki kapıları doğrulanmamış paketle eğitim başlatılamaz")
     else:
         raise ValueError(f"Beklenmeyen manifest şeması: {schema}")
     for fname, expected_sha in manifest.get("files_sha256", {}).items():
@@ -571,10 +586,13 @@ def tokenize_with_assistant_mask(
     *,
     max_length: int = 2048,
     train_on_all_assistant_turns: bool = False,
+    enable_thinking: bool = False,
 ) -> dict[str, list[int]]:
-    """Tokenize ChatML messages with enable_thinking=False and mask non-target tokens to -100."""
+    """Tokenize ChatML messages and mask non-target tokens to -100."""
     if not messages or messages[-1].get("role") != "assistant":
         raise ValueError("SFT örneği assistant yanıtıyla bitmelidir")
+    if enable_thinking and train_on_all_assistant_turns:
+        raise ValueError("enable_thinking=True ile train_on_all_assistant_turns birlikte kullanılamaz (per-turn unrolling kullanın)")
 
     def _apply(msgs: list[dict[str, str]], *, add_gen: bool) -> list[int]:
         try:
@@ -582,7 +600,7 @@ def tokenize_with_assistant_mask(
                 msgs,
                 tokenize=False,
                 add_generation_prompt=add_gen,
-                enable_thinking=False,
+                enable_thinking=enable_thinking,
             )
         except TypeError:
             text = tokenizer.apply_chat_template(msgs, tokenize=False, add_generation_prompt=add_gen)
@@ -690,6 +708,7 @@ def mine_on_policy_simpo_pairs(
     max_new_tokens: int = 280,
     batch_size: int = 8,
     use_bridge_hints: bool = False,
+    enable_thinking: bool = False,
     output_dir: Path | None = None,
     stage_index: int = 3,
     total_stages: int = 5,
@@ -703,6 +722,7 @@ def mine_on_policy_simpo_pairs(
     mined: list[dict[str, Any]] = []
     reason_counts: Counter[str] = Counter()
     probe_rows = _select_probe_rows(train_rows, max_probe_prompts)
+    effective_max_new = max(max_new_tokens, 380) if enable_thinking else max_new_tokens
 
     prev_use_cache = getattr(model.config, "use_cache", None)
     prev_padding_side = getattr(tokenizer, "padding_side", "right")
@@ -719,7 +739,7 @@ def mine_on_policy_simpo_pairs(
                 batch_msgs.append(prompt_msgs)
                 try:
                     prompt_text = tokenizer.apply_chat_template(
-                        prompt_msgs, tokenize=False, add_generation_prompt=True, enable_thinking=False
+                        prompt_msgs, tokenize=False, add_generation_prompt=True, enable_thinking=enable_thinking
                     )
                 except TypeError:
                     prompt_text = tokenizer.apply_chat_template(prompt_msgs, tokenize=False, add_generation_prompt=True)
@@ -730,7 +750,7 @@ def mine_on_policy_simpo_pairs(
             with torch.no_grad():
                 out_ids = model.generate(
                     **inputs,
-                    max_new_tokens=max_new_tokens,
+                    max_new_tokens=effective_max_new,
                     do_sample=True,
                     temperature=0.75,
                     top_p=0.9,
@@ -742,9 +762,11 @@ def mine_on_policy_simpo_pairs(
                 prompt_msgs = batch_msgs[b_idx]
                 chosen = row["messages"][-1]["content"]
                 gen_text = tokenizer.decode(out_ids[b_idx][prompt_width:], skip_special_tokens=True).strip()
+                spoken_gen = strip_thinking_block(gen_text) if enable_thinking else gen_text
+                spoken_chosen = strip_thinking_block(chosen) if enable_thinking else chosen
                 q_text, ch_list, ev_text = extract_prompt_context(prompt_msgs)
                 gate = socra_gate_check(
-                    gen_text,
+                    spoken_gen,
                     response_mode=row.get("response_mode", "guided_retry"),
                     has_evidence=bool(row.get("has_evidence", True)),
                     check_groundedness=True,
@@ -753,10 +775,12 @@ def mine_on_policy_simpo_pairs(
                     evidence_text=ev_text,
                 )
                 reasons = list(gate.reasons)
+                if enable_thinking and (not has_closed_thinking_block(gen_text) or not spoken_gen):
+                    reasons.append("unclosed_or_empty_thinking_block")
                 if (
                     row.get("response_mode") == "guided_retry"
-                    and _has_verbatim_parrot_opener(prompt_msgs, gen_text)
-                    and not _has_verbatim_parrot_opener(prompt_msgs, chosen)
+                    and _has_verbatim_parrot_opener(prompt_msgs, spoken_gen)
+                    and not _has_verbatim_parrot_opener(prompt_msgs, spoken_chosen)
                 ):
                     reasons.append("parrot_quote_opener")
                 if reasons and gen_text != chosen:
@@ -863,6 +887,7 @@ def run_simpo_stage(
     gamma: float = 0.5,
     sft_weight: float = 0.25,
     use_bridge_hints: bool = False,
+    enable_thinking: bool = False,
     simpo_save_steps: int = 5,
     resume_state_path: Path | None = None,
     stage_index: int = 3,
@@ -885,8 +910,18 @@ def run_simpo_stage(
             if use_bridge_hints
             else p["prompt"]
         )
-        enc_c = tokenize_with_assistant_mask([*base_prompt, {"role": "assistant", "content": p["chosen"]}], tokenizer, max_length=max_length)
-        enc_r = tokenize_with_assistant_mask([*base_prompt, {"role": "assistant", "content": p["rejected"]}], tokenizer, max_length=max_length)
+        enc_c = tokenize_with_assistant_mask(
+            [*base_prompt, {"role": "assistant", "content": p["chosen"]}],
+            tokenizer,
+            max_length=max_length,
+            enable_thinking=enable_thinking,
+        )
+        enc_r = tokenize_with_assistant_mask(
+            [*base_prompt, {"role": "assistant", "content": p["rejected"]}],
+            tokenizer,
+            max_length=max_length,
+            enable_thinking=enable_thinking,
+        )
         encoded_pairs.append((enc_c, enc_r))
 
     losses: list[float] = []
@@ -1105,7 +1140,9 @@ def main() -> None:
     parser.add_argument("--llama-cpp-dir", type=Path, default=Path("/content/llama.cpp"))
     parser.add_argument("--save-steps", type=int, default=20, help="HF Trainer checkpoint interval in optimizer steps")
     parser.add_argument("--simpo-save-steps", type=int, default=5, help="SimPO checkpoint interval in optimizer steps")
+    parser.add_argument("--simpo-lr", type=float, default=1e-5, help="SimPO learning rate (e.g. 3e-6 for v5)")
     parser.add_argument("--simpo-sft-weight", type=float, default=0.25, help="SFT regularizer weight inside SimPO to preserve Turkish fluency")
+    parser.add_argument("--enable-thinking", action="store_true", help="Train with native Qwen3 <think>...</think> scratchpad (auto for v5 packs)")
     parser.add_argument("--gguf-quant", default="Q4_K_M", choices=("Q4_K_M", "Q8_0"), help="GGUF quantization target")
     parser.add_argument("--force-restart", action="store_true", help="Ignore prior checkpoints and restart from scratch")
     parser.add_argument("--bundle", action="store_true", help="Create reusable offline tar.gz bundle + SHA-256 manifest")
@@ -1128,7 +1165,8 @@ def main() -> None:
         print(json.dumps(bundle_info, ensure_ascii=False, indent=2))
         return
 
-    verify_training_pack(args.data_dir)
+    manifest = verify_training_pack(args.data_dir)
+    enable_thinking = bool(args.enable_thinking or manifest.get("enable_thinking"))
     input_manifest_sha256 = hashlib.sha256((args.data_dir / "manifest.json").read_bytes()).hexdigest()
     train_sft_sha256 = hashlib.sha256((args.data_dir / "train_sft.jsonl").read_bytes()).hexdigest()
     dev_sft_sha256 = hashlib.sha256((args.data_dir / "dev_sft.jsonl").read_bytes()).hexdigest()
@@ -1213,6 +1251,7 @@ def main() -> None:
             "dora": not args.no_dora,
             "rslora": True,
             "use_bridge_hints": args.use_bridge_hints,
+            "enable_thinking": enable_thinking,
             "train_examples": len(train_rows),
             "dev_examples": len(dev_rows),
             "input_manifest_sha256": input_manifest_sha256,
@@ -1258,6 +1297,7 @@ def main() -> None:
                 tokenizer,
                 max_length=args.max_length,
                 train_on_all_assistant_turns=args.train_all_turns,
+                enable_thinking=enable_thinking,
             )
             for r in train_rows
         ]
@@ -1267,6 +1307,7 @@ def main() -> None:
                 tokenizer,
                 max_length=args.max_length,
                 train_on_all_assistant_turns=args.train_all_turns,
+                enable_thinking=enable_thinking,
             )
             for r in dev_rows
         ]
@@ -1346,6 +1387,7 @@ def main() -> None:
                 train_rows,
                 seed_pairs,
                 use_bridge_hints=args.use_bridge_hints,
+                enable_thinking=enable_thinking,
                 output_dir=args.output_dir,
                 stage_index=3,
                 total_stages=total_stages,
@@ -1360,9 +1402,11 @@ def main() -> None:
             tokenizer,
             pairs,
             args.output_dir,
+            lr=args.simpo_lr,
             max_length=args.max_length,
             sft_weight=args.simpo_sft_weight,
             use_bridge_hints=args.use_bridge_hints,
+            enable_thinking=enable_thinking,
             simpo_save_steps=args.simpo_save_steps,
             resume_state_path=simpo_resume_state if simpo_resume_state.is_file() and verify_complete_marker(simpo_resume_adapter) else None,
             stage_index=3,

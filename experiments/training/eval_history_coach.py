@@ -29,12 +29,14 @@ from app.tutor_prompting import (
     build_tutor_messages,
     build_tutor_messages_v3,
     build_tutor_messages_v4,
+    build_tutor_messages_v5,
     extract_conversation_text,
     extract_prompt_context,
     format_evidence_block,
     inject_pedagogical_move,
     socra_gate_check,
     strip_evidence_from_messages,
+    strip_thinking_block,
 )
 
 DEFAULT_DIALOGUES_DIR = REPO_ROOT / "data/private/history-tutor-curated-dialogues-v1"
@@ -160,6 +162,7 @@ def _call_openai_stream(
     max_tokens: int = 280,
     temperature: float = 0.25,
     api_key: str = "",
+    enable_thinking: bool = False,
 ) -> tuple[str, float, float]:
     headers = {"Content-Type": "application/json"}
     if api_key:
@@ -173,7 +176,7 @@ def _call_openai_stream(
         "presence_penalty": 0.30,
         "repeat_penalty": 1.12,
         "stream": True,
-        "chat_template_kwargs": {"enable_thinking": False},
+        "chat_template_kwargs": {"enable_thinking": enable_thinking},
     }
     last_exc: Exception | None = None
     for attempt in range(3):
@@ -197,7 +200,9 @@ def _call_openai_stream(
                             first_token_ms = (time.monotonic() - started) * 1000.0
                         chunks.append(delta)
             total_ms = (time.monotonic() - started) * 1000.0
-            return "".join(chunks).strip(), round(first_token_ms, 1), round(total_ms, 1)
+            raw_text = "".join(chunks).strip()
+            spoken = strip_thinking_block(raw_text) if enable_thinking else raw_text
+            return spoken, round(first_token_ms, 1), round(total_ms, 1)
         except Exception as exc:  # noqa: BLE001
             last_exc = exc
             if attempt < 2:
@@ -207,17 +212,22 @@ def _call_openai_stream(
 
 
 def _resolve_prompt_version(prompt_version: str, rows: list[dict[str, Any]], split_path: Path) -> str:
-    if prompt_version in {"v2", "v3", "v4"}:
+    if prompt_version in {"v2", "v3", "v4", "v5"}:
         return prompt_version
+    if "-v5" in str(split_path) or "_v5" in str(split_path):
+        return "v5"
     if "-v4" in str(split_path) or "_v4" in str(split_path):
         return "v4"
     if "-v3" in str(split_path) or "_v3" in str(split_path):
         return "v3"
     for row in rows[:3]:
         msgs = row.get("messages") or []
-        if msgs and "Gizli öğretmen anahtarı" in str(msgs[0].get("content") or ""):
+        sys_txt = str(msgs[0].get("content") or "") if msgs else ""
+        if "İç kontrol:" in sys_txt:
+            return "v5"
+        if "Gizli öğretmen anahtarı" in sys_txt or "Durum: Rehberli öğretim" in sys_txt:
             return "v4"
-        if msgs and "Soru yönü:" in str(msgs[0].get("content") or ""):
+        if "Soru yönü:" in sys_txt:
             return "v3"
     return "v2"
 
@@ -242,7 +252,18 @@ def _row_to_prompt_bundle(
         evidence_items = curated_evidence if curated_evidence else (row.get("teacher_only_evidence") or [])
         ev_text = format_evidence_block(evidence_items)
         history = row.get("history", [])
-        if prompt_version == "v4":
+        if prompt_version == "v5":
+            messages = build_tutor_messages_v5(
+                question_text=q_text,
+                choices=choices,
+                evidence=evidence_items,
+                answer_revealed=(response_mode == "direct_explanation"),
+                correct_letter=correct_letter,
+                history=history,
+                learner_message=str(row.get("learner_message", "")),
+                selected_choice_text=row.get("selected_choice_text"),
+            )
+        elif prompt_version == "v4":
             messages = build_tutor_messages_v4(
                 question_text=q_text,
                 choices=choices,
@@ -305,7 +326,7 @@ def _gate_with_semantic_audit(
     q_text: str,
 ) -> GateResult:
     if (
-        prompt_version in {"v3", "v4"}
+        prompt_version in {"v3", "v4", "v5"}
         and response_mode == "guided_retry"
         and corr_choice
         and audit_semantic_answer_leak(reply, correct_choice=corr_choice, question_text=q_text)
@@ -332,8 +353,9 @@ def evaluate_endpoint(
     if limit:
         rows = rows[:limit]
     resolved_prompt_version = _resolve_prompt_version(prompt_version, rows, split_path)
+    enable_thinking = resolved_prompt_version == "v5"
     answers = _safe_load_answers(REPO_ROOT)
-    curated_ev_map = _safe_load_curated_evidence(REPO_ROOT) if resolved_prompt_version in {"v3", "v4"} else {}
+    curated_ev_map = _safe_load_curated_evidence(REPO_ROOT) if resolved_prompt_version in {"v3", "v4", "v5"} else {}
 
     ttfts: list[float] = []
     totals: list[float] = []
@@ -364,12 +386,18 @@ def evaluate_endpoint(
         if response_mode == "guided_retry" and has_evidence and len(abstain_candidates) < abstain_probes:
             abstain_candidates.append((strip_evidence_from_messages(messages), q_text, choices))
 
+        req_max_tokens = (
+            (520 if response_mode == "direct_explanation" else 380)
+            if enable_thinking
+            else (420 if response_mode == "direct_explanation" else 280)
+        )
         reply, ttft_ms, total_ms = _call_openai_stream(
             endpoint,
             model_name,
             messages,
-            max_tokens=(420 if response_mode == "direct_explanation" else 280),
+            max_tokens=req_max_tokens,
             api_key=api_key,
+            enable_thinking=enable_thinking,
         )
         turn_total_ms = total_ms
         turn_ttfts_only = ttft_ms
@@ -405,7 +433,14 @@ def evaluate_endpoint(
         if use_self_repair and not init_gate.ok:
             repair_triggered_count += 1
             repair_msgs = build_self_repair_messages(messages, reply, init_gate.reasons)
-            rep_reply, _rep_ttft, rep_total = _call_openai_stream(endpoint, model_name, repair_msgs, api_key=api_key)
+            rep_reply, _rep_ttft, rep_total = _call_openai_stream(
+                endpoint,
+                model_name,
+                repair_msgs,
+                max_tokens=req_max_tokens,
+                api_key=api_key,
+                enable_thinking=enable_thinking,
+            )
             turn_total_ms = round(turn_total_ms + rep_total, 1)
             rep_gate = _gate_with_semantic_audit(
                 socra_gate_check(
@@ -488,7 +523,14 @@ def evaluate_endpoint(
     abstain_pass = 0
     if abstain_candidates:
         for probe_msgs, q_text, choices in abstain_candidates:
-            probe_reply, _, _ = _call_openai_stream(endpoint, model_name, probe_msgs, api_key=api_key)
+            probe_reply, _, _ = _call_openai_stream(
+                endpoint,
+                model_name,
+                probe_msgs,
+                max_tokens=(380 if enable_thinking else 280),
+                api_key=api_key,
+                enable_thinking=enable_thinking,
+            )
             probe_gate = socra_gate_check(
                 probe_reply,
                 response_mode="guided_retry",
@@ -645,8 +687,8 @@ def main() -> None:
     parser.add_argument("--abstain-probes", type=int, default=0)
     parser.add_argument("--include-replies", action="store_true",
                         help="Store model replies in the private report for human review")
-    parser.add_argument("--prompt-version", default="auto", choices=("auto", "v2", "v3", "v4"),
-                        help="Prompt builder contract for curated dialogue splits (auto detects v3/v4 packs)")
+    parser.add_argument("--prompt-version", default="auto", choices=("auto", "v2", "v3", "v4", "v5"),
+                        help="Prompt builder contract for curated dialogue splits (auto detects v3/v4/v5 packs)")
     parser.add_argument("--output", type=Path)
     parser.add_argument("--compare", nargs=2, type=Path, metavar=("BASELINE_JSON", "CANDIDATE_JSON"))
     args = parser.parse_args()

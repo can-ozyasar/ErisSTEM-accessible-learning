@@ -221,11 +221,9 @@ export function VoiceCaneProvider({
 
   const announceWhereAmI = useCallback(() => {
     const active = configRef.current;
-    const where = active?.whereAmI() ?? "ErişSTEM öğrenci uygulamasındasın.";
-    const what = active?.whatCanIDo?.() ?? "";
-    const combined = what && !where.includes("diyebilirsin") ? `${where} ${what}` : where;
+    const where = active?.whereAmI() ?? "Şu anda ErişSTEM öğrenci uygulamasındasın. Şunları diyebilirsin: denemeyi aç, tarih kitabını aç veya gelişimimi aç.";
     playCue("success");
-    speakGuide(combined, true);
+    speakGuide(where, true);
   }, [speakGuide]);
 
   const registerScreen = useCallback((next: VoiceCaneScreenConfig) => {

@@ -24,7 +24,7 @@ function EntryPortalContent() {
   useVoiceCaneScreen({
     screenId: "entry",
     arrivalMessage: "ErişSTEM'e hoş geldin. Devam etmek için başla veya denemeyi aç diyebilirsin.",
-    whereAmI: () => "ErişSTEM giriş ekranındasın. Öğrenci alanına geçmek için başla, doğrudan sınava girmek için denemeyi aç diyebilirsin.",
+    whereAmI: () => "Şu anda ErişSTEM giriş sayfasındasın. Bu sayfa öğrenci alanına hızlıca geçmen içindir. Şunları diyebilirsin: başla, denemeyi aç, tarih kitabını aç veya gelişimimi aç.",
     whatCanIDo: () => "Başla, denemeyi aç, soru bankasını aç veya tarih kitabını aç diyebilirsin.",
     examples: ["başla", "denemeyi aç", "soru bankasını aç", "neredeyim"],
     available: ["enter_student", "start_exam", "open_exam", "open_bank", "open_history", "open_writing"],

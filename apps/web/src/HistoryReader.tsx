@@ -448,7 +448,7 @@ export function HistoryReader({
     screenId: `history-${bookId}-p-${pageNumber}`,
     arrivalMessage: `${activeBookTitle}, sayfa ${pageNumber}. Sayfayı baştan sona dinlemek için baştan sona oku, kitap değiştirmek için onuncu sınıf veya inkılap kitabı diyebilirsin.`,
     whereAmI: () =>
-      `MEB Tarih Kitaplığı sayfasındasın; burada 9, 10, 11, 12. sınıf kitaplarını ve AYT özetlerini sesli dinleyebilirsin. Şu an ${activeBookTitle}, ${pageNumber}. sayfadasın. Bu sayfada ${page?.regions.length ?? 0} bölüm var. ${selectedIndex >= 0 ? `${selectedIndex + 1}. bölüm seçili.` : "Henüz bölüm seçmedin."}`,
+      `Şu anda Millî Eğitim tarih kitaplığı sayfasındasın, ${activeBookTitle}, ${pageNumber}. sayfadasın. Bu sayfa 9, 10, 11, 12. sınıf ders kitaplarını ve konu özetlerini sesli dinlemen içindir. Şunları diyebilirsin: baştan sona oku, sonraki sayfa, yer imi ekle, onuncu sınıf kitabı veya inkılap kitabı.`,
     whatCanIDo: () =>
       "Baştan sona oku, seçili bölümü oku, sonraki sayfa, yer imi ekle, onuncu sınıf kitabı, on birinci sınıf kitabı, inkılap kitabı veya konu özetleri diyebilirsin.",
     examples: ["baştan sona oku", "yer imi ekle", "onuncu sınıf kitabı", "inkılap kitabı"],

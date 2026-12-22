@@ -42,7 +42,7 @@ export function StudentLibrary({ onNavigate }: { onNavigate: (view: "history" | 
   useVoiceCaneScreen({
     screenId: "student-hub",
     arrivalMessage: "Ana menüdesin. Tarih denemesi, soru bankası, MEB tarih kitaplığı, gelişim raporu veya Braille not alma açabilirsin.",
-    whereAmI: () => "Ana menüdesin. Deneme, soru bankası, MEB tarih kitaplığı, gelişim raporu veya not alma açabilirsin.",
+    whereAmI: () => "Şu anda ana menü sayfasındasın. Bu sayfa çalışmak istediğin bölümü seçmen içindir. Burada deneme çözebilir, soru bankasına girebilir, Millî Eğitim tarih kitaplarını dinleyebilir, gelişim raporuna bakabilir veya Braille ile not yazabilirsin. Şunları diyebilirsin: denemeyi aç, tarih kitabını aç, gelişimimi aç veya Braille ile yaz.",
     whatCanIDo: () => "Denemeyi aç, soru bankasını aç, tarih kitaplığını aç, gelişimimi aç veya Braille ile yaz diyebilirsin.",
     examples: ["denemeyi aç", "tarih kitabını aç", "gelişimimi aç", "neredeyim"],
     available: ["open_exam", "open_bank", "open_history", "open_progress", "open_writing"],

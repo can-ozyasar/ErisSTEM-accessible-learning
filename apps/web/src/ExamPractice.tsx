@@ -1173,15 +1173,15 @@ export function ExamPractice({ api, onBack }: { api: string; onBack: () => void 
         : "",
     whereAmI: () => {
       if (!exam) {
-        if (setupStep === "category") return "Deneme kurulumu, birinci adım: Kaynak seçimi. Deneme kitabı, çıkmış sorular, tarama testleri veya dört dörtlük diyebilirsin.";
-        if (setupStep === "pack") return "Deneme kurulumu, ikinci adım: Deneme veya test seçimi. Birinci, ikinci gibi numara söyleyebilirsin.";
-        if (setupStep === "duration") return "Deneme kurulumu, üçüncü adım: Süre seçimi. Beş, on, on beş veya otuz dakika diyebilirsin.";
-        return `Deneme kurulumu, son adım: Onay. ${selectedPack ? cleanSpokenPackTitle(selectedPack.title) : "Deneme"}, ${mode === "full" ? (slot ? slot.base_minutes + slot.extra_minutes : 80) : minutes} dakika hazır. Onaylıyor musun, başlatayım mı?`;
+        if (setupStep === "category") return "Şu anda AYT Tarih deneme kurulum sayfasındasın, birinci adım: kaynak seçimi. Bu sayfa çözmek istediğin soru kaynağını seçmen içindir. Şunları diyebilirsin: deneme kitabı, çıkmış sorular, tarama testleri veya ana menüye dön.";
+        if (setupStep === "pack") return "Şu anda AYT Tarih deneme seçim sayfasındasın, ikinci adım: test seçimi. Bu sayfa çözmek istediğin denemeyi seçmen içindir. Şunları diyebilirsin: birinci deneme, ikinci deneme veya geri dön.";
+        if (setupStep === "duration") return "Şu anda deneme süre seçim sayfasındasın, üçüncü adım. Bu sayfa deneme süreni belirlemen içindir. Şunları diyebilirsin: beş dakika, on dakika, on beş dakika, otuz dakika veya geri dön.";
+        return `Şu anda deneme onay sayfasındasın. ${selectedPack ? cleanSpokenPackTitle(selectedPack.title) : "Deneme"}, ${mode === "full" ? (slot ? slot.base_minutes + slot.extra_minutes : 80) : minutes} dakika hazır. Şunları diyebilirsin: onayla, başlat veya geri dön.`;
       }
       if (exam.state === "finished") {
-        return `Deneme sonuçlarındasın. ${correctCount} doğru, ${wrongCount} yanlış, ${blankCount} boş var.`;
+        return `Şu anda deneme sonuç ve koç inceleme sayfasındasın. Bu sayfa yanlışlarını görüp tarih koçuyla çalışman içindir. ${correctCount} doğru, ${wrongCount} yanlış, ${blankCount} boş var. Şunları diyebilirsin: sonraki yanlış, koçla çözelim, sonuçları oku veya ana menüye dön.`;
       }
-      return `Tarih denemesinde ${index + 1}. sorudasın. ${selectedChoiceLetter ? `Şu an ${selectedChoiceLetter} şıkkı seçili.` : "Henüz şık seçmedin."}`;
+      return `Şu anda AYT Tarih denemesi ${index + 1}. soru sayfasındasın. Bu sayfa soruyu sesli dinleyip şık işaretlemen içindir. ${selectedChoiceLetter ? `Şu an ${selectedChoiceLetter} şıkkı seçili.` : "Henüz şık seçmedin."} Şunları diyebilirsin: soruyu oku, şıkları oku, B şıkkını seç, sonraki soru veya denemeyi bitir.`;
     },
     whatCanIDo: () => {
       if (!exam) {

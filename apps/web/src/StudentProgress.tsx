@@ -190,7 +190,7 @@ export function StudentProgress({
   useVoiceCaneScreen({
     screenId: "student-progress",
     arrivalMessage: "Gelişim ve rapor ekranındasın. Sesli özet için özeti oku, denemeye dönmek için denemeyi aç diyebilirsin.",
-    whereAmI: () => `Gelişim raporundasın. ${buildFullSpokenReport()}`,
+    whereAmI: () => "Şu anda gelişim ve rapor sayfasındasın. Bu sayfa deneme başarını, hata defterini ve kayıtlı yer imlerini takip etmen içindir. Şunları diyebilirsin: özeti oku, denemeyi aç, tarih kitabını aç veya ana menüye dön.",
     whatCanIDo: () => "Özeti oku, durdur, denemeyi aç, tarih kitabını aç veya ana menüye dön diyebilirsin.",
     examples: ["özeti oku", "denemeyi aç", "tarih kitabını aç", "ana menü"],
     available: ["back", "stop_audio", "read_selected", "open_exam", "open_history"],

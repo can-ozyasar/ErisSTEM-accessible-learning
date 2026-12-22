@@ -168,13 +168,14 @@ def hint(context: CoachContext, learner_message: str, correct_text: str, *, requ
         "yalnızca o yanlış noktayı tek somut bilgiyle nazikçe düzelt. Olumsuz soru kökünde kapsam dışı şıkkın doğru cevap olduğunu unutma. "
         "Önceki mesajlarını tekrarlama, madde işareti kullanma, en fazla 380 karakter akıcı Türkçe düz metin yaz. "
         "source_card_opened yanlışsa öğrenciye 'kaynağı açmadın' deme; gerekli bilgiyi kendi sözlerinle aktar. "
-        "Yalnız JSON: {\"question\":\"...\"}.\n" + json.dumps(payload, ensure_ascii=False)
+        "Yalnız JSON: {\"ipucu\":\"...\"}.\n" + json.dumps(payload, ensure_ascii=False)
     )
-    request = {"model": _coach_model(), "temperature": 0.25, "max_tokens": 240,
+    request = {"model": _coach_model(), "temperature": 0.25, "max_tokens": 360,
                "response_format": {"type": "json_object"}, "messages": [{"role": "user", "content": prompt}]}
     try:
         response = request_fn(request, key, 15)
-        text = json.loads(response["choices"][0]["message"]["content"])["question"]
+        parsed = json.loads(response["choices"][0]["message"]["content"])
+        text = parsed.get("ipucu") or parsed.get("question")
         if not isinstance(text, str) or not 15 <= len(text) <= 440 or ANSWER_LABEL.search(text):
             outcome("unsafe_question_format_or_label")
             return None

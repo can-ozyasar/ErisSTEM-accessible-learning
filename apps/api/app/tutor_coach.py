@@ -423,6 +423,7 @@ def _teacher_rationale_for(question_id: str) -> str | None:
     if _RATIONALE_CACHE is None:
         loaded: dict[str, str] = {}
         for candidate in (
+            Path("/private/ayt-history-exam/teacher-rationales-deneme-1-5.json"),
             Path("data/private/ayt-history-exam/teacher-rationales-deneme-1-5.json"),
             Path("/app/data/private/ayt-history-exam/teacher-rationales-deneme-1-5.json"),
         ):

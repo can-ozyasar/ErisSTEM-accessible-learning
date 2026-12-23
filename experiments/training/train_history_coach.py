@@ -721,8 +721,11 @@ def mine_on_policy_simpo_pairs(
     device = next(model.parameters()).device
     mined: list[dict[str, Any]] = []
     reason_counts: Counter[str] = Counter()
-    probe_rows = _select_probe_rows(train_rows, max_probe_prompts)
-    effective_max_new = max(max_new_tokens, 380) if enable_thinking else max_new_tokens
+    probe_rows = _select_probe_rows(train_rows, min(max_probe_prompts, 64) if enable_thinking else max_probe_prompts)
+    effective_batch = min(batch_size, 4) if enable_thinking else max(1, batch_size)
+    effective_max_new = max(max_new_tokens, 360) if enable_thinking else max_new_tokens
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
 
     prev_use_cache = getattr(model.config, "use_cache", None)
     prev_padding_side = getattr(tokenizer, "padding_side", "right")
@@ -730,8 +733,8 @@ def mine_on_policy_simpo_pairs(
         model.config.use_cache = True
         tokenizer.padding_side = "left"
 
-        for start in range(0, len(probe_rows), max(1, batch_size)):
-            batch_rows = probe_rows[start : start + max(1, batch_size)]
+        for start in range(0, len(probe_rows), effective_batch):
+            batch_rows = probe_rows[start : start + effective_batch]
             batch_msgs: list[list[dict[str, str]]] = []
             batch_texts: list[str] = []
             for row in batch_rows:
@@ -757,6 +760,9 @@ def mine_on_policy_simpo_pairs(
                     use_cache=True,
                     pad_token_id=tokenizer.pad_token_id,
                 )
+            if torch.cuda.is_available():
+                del inputs
+                torch.cuda.empty_cache()
 
             for b_idx, row in enumerate(batch_rows):
                 prompt_msgs = batch_msgs[b_idx]

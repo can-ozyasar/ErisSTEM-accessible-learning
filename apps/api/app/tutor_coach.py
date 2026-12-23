@@ -346,12 +346,16 @@ def stream_openai_dialogue_sentences(
     """Stream complete Turkish sentences from an OpenAI-compatible vLLM/Ollama/llama.cpp endpoint."""
     started = time.monotonic()
     first_token_ms: int | None = None
+    eff_temp = 0.6 if enable_thinking else temperature
     payload = {
         "model": model_name or os.getenv("LOCAL_TUTOR_LLM_MODEL", "eristem-history-coach"),
         "messages": messages,
         "max_tokens": max_tokens,
-        "temperature": temperature,
-        "top_p": 0.85,
+        "temperature": eff_temp,
+        "top_p": 0.95 if enable_thinking else 0.85,
+        "top_k": 20,
+        "min_p": 0.0,
+        "repeat_penalty": 1.0 if enable_thinking else 1.05,
         "stream": True,
         "chat_template_kwargs": {"enable_thinking": enable_thinking},
     }
@@ -421,14 +425,17 @@ def _call_openai_once(
     timeout: int = 25,
     enable_thinking: bool = False,
 ) -> str:
+    eff_temp = (0.55 if temperature < 0.5 else 0.6) if enable_thinking else temperature
     payload = {
         "model": model_name or os.getenv("LOCAL_TUTOR_LLM_MODEL", "eristem-history-coach"),
         "messages": messages,
         "max_tokens": max_tokens,
-        "temperature": temperature,
-        "top_p": 0.85,
-        "presence_penalty": 0.30,
-        "repeat_penalty": 1.12,
+        "temperature": eff_temp,
+        "top_p": 0.95 if enable_thinking else 0.85,
+        "top_k": 20,
+        "min_p": 0.0,
+        "presence_penalty": 0.0 if enable_thinking else 0.15,
+        "repeat_penalty": 1.0 if enable_thinking else 1.05,
         "chat_template_kwargs": {"enable_thinking": enable_thinking},
     }
     req = Request(endpoint, data=json.dumps(payload).encode("utf-8"), headers=_openai_headers(), method="POST")
@@ -670,7 +677,7 @@ def _llm_hint(stage: str, context: CoachContext, learner_message: str) -> tuple[
         question_text=context.question_text,
     )
     if thinking_mode:
-        max_tokens = 520 if active_mode == "direct_explanation" else 380
+        max_tokens = 900 if active_mode == "direct_explanation" else 768
     else:
         max_tokens = 380 if active_mode == "direct_explanation" else (280 if dialogue_v2 else 96)
     started = time.monotonic()

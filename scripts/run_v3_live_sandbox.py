@@ -251,14 +251,16 @@ class Handler(BaseHTTPRequestHandler):
         t0 = time.monotonic()
         try:
             def _call_llm(call_msgs: list[dict[str, str]], temp: float) -> str:
-                max_tok = (520 if mode == "direct_explanation" else 380) if enable_thinking else (420 if mode == "direct_explanation" else 240)
+                max_tok = (900 if mode == "direct_explanation" else 768) if enable_thinking else (420 if mode == "direct_explanation" else 240)
                 payload = {
                     "model": model,
                     "messages": call_msgs,
-                    "temperature": temp,
-                    "top_p": 0.85,
-                    "presence_penalty": 0.35,
-                    "repeat_penalty": 1.15,
+                    "temperature": 0.6 if enable_thinking else temp,
+                    "top_p": 0.95 if enable_thinking else 0.85,
+                    "top_k": 20,
+                    "min_p": 0.0,
+                    "presence_penalty": 0.0 if enable_thinking else 0.20,
+                    "repeat_penalty": 1.0 if enable_thinking else 1.08,
                     "max_tokens": max_tok,
                     "chat_template_kwargs": {"enable_thinking": enable_thinking},
                 }

@@ -160,21 +160,25 @@ def _call_openai_stream(
     messages: list[dict[str, str]],
     *,
     max_tokens: int = 280,
-    temperature: float = 0.25,
+    temperature: float | None = None,
     api_key: str = "",
     enable_thinking: bool = False,
 ) -> tuple[str, float, float]:
     headers = {"Content-Type": "application/json"}
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
-    payload = {
+    # Match official Qwen3-14B generation_config.json in thinking mode (temp=0.6, top_p=0.95, top_k=20, min_p=0, no morphological repeat_penalty).
+    eff_temp = (0.6 if enable_thinking else 0.35) if temperature is None else temperature
+    payload: dict[str, Any] = {
         "model": model_name,
         "messages": messages,
         "max_tokens": max_tokens,
-        "temperature": temperature,
-        "top_p": 0.85,
-        "presence_penalty": 0.30,
-        "repeat_penalty": 1.12,
+        "temperature": eff_temp,
+        "top_p": 0.95 if enable_thinking else 0.85,
+        "top_k": 20,
+        "min_p": 0.0,
+        "presence_penalty": 0.0 if enable_thinking else 0.15,
+        "repeat_penalty": 1.0 if enable_thinking else 1.05,
         "stream": True,
         "chat_template_kwargs": {"enable_thinking": enable_thinking},
     }
@@ -387,7 +391,7 @@ def evaluate_endpoint(
             abstain_candidates.append((strip_evidence_from_messages(messages), q_text, choices))
 
         req_max_tokens = (
-            (520 if response_mode == "direct_explanation" else 380)
+            (1024 if response_mode == "direct_explanation" else 900)
             if enable_thinking
             else (420 if response_mode == "direct_explanation" else 280)
         )
@@ -527,7 +531,7 @@ def evaluate_endpoint(
                 endpoint,
                 model_name,
                 probe_msgs,
-                max_tokens=(380 if enable_thinking else 280),
+                max_tokens=(900 if enable_thinking else 280),
                 api_key=api_key,
                 enable_thinking=enable_thinking,
             )

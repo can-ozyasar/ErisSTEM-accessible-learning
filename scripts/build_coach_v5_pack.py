@@ -63,6 +63,10 @@ LETTER_LEAK_RE = re.compile(
     r"(doğru\s+(?:cevap|şık|seçenek|yanıt)[^A-E]{0,14}\b[A-E]\b|\b[A-E]\s*(?:şıkkı|seçeneği)\s*(?:doğru|cevap|yanıt|elenir|olur))",
     re.I,
 )
+PHANTOM_KEY_THINK_RE = re.compile(
+    r"(?:doğru\s+(?:şık|cevap|seçenek|yanıt)\b|\b[A-E]\s*(?:şıkkı|seçeneği)\s+doğru|\b[A-E]\s+doğru\s+(?:şık|cevap))",
+    re.I,
+)
 
 
 def _read_env(key: str, default: str = "") -> str:
@@ -195,8 +199,10 @@ GEN_SYSTEM = (
     "Sen görme engelli lise öğrencileri için çalışan, son derece doğal, sıcak, pedagojik olarak usta bir Türk AYT Tarih öğretmenisin.\n"
     "Görevin: Verilen AYT Tarih sorusu, şıklar, MEB kanıtı ve senaryoya göre GERÇEKÇİ bir çok turlu öğrenci-öğretmen diyaloğu üretmektir.\n"
     "HER ÖĞRETMEN TURUNDA İKİ ALAN ÜRET:\n"
-    "1) 'think': Öğretmenin kısa, içsel kontrol notu (2-3 kısa cümle, en fazla 340 karakter). Şunları kontrol et: "
-    "soru yönü (olumlu/olumsuz/metin), MEB kanıtındaki kesin bilgi, öğrencinin takıldığı kavram ve çözüm kapalıysa hangi şıkkı/öncülü ASLA söylememen gerektiği.\n"
+    "1) 'think': Öğretmenin kısa, içsel kontrol notu (2-3 kısa cümle, en fazla 340 karakter). "
+    "DİKKAT: role_tag='hint' turlarında sistem isteminde cevap anahtarı bulunmadığı için 'think' içinde ASLA 'Doğru şık X' veya 'Doğru cevap X' yazma! "
+    "Bunun yerine yalnızca elindeki MEB kanıtından ve soru kökünden akıl yürüt: (a) soru yönü ve kanıttaki kesin bilgi ne, (b) öğrencinin takıldığı kavramsal engel ne, "
+    "(c) çözüm kapalı olduğu için hangi şık tarifini, öncül elemesini veya Tabu bilmecesini kesinlikle yapmamalıyım.\n"
     "2) 'spoken': Öğrenciye sesli okunacak temiz, doğal, akıcı Türkçe yanıt (düz metin paragraf).\n\n"
     "KESİN KURALLAR:\n"
     "- 'spoken' alanında madde işareti, tireli liste, numara listesi, yıldız (**), başlık, tırnaklı robotik papağan giriş, "
@@ -215,15 +221,15 @@ GEN_SYSTEM = (
 )
 
 JUDGE_BATCH_SYSTEM = (
-    "Sen bağımsız, çok titiz bir AYT Tarih pedagoji kör hakemisin. Sana bir soru, şıkları, doğru şık harfi, "
+    "Sen çok sert ve tavizsiz bir AYT Tarih pedagoji kör hakemisin. Sana bir soru, şıkları, doğru şık harfi, "
     "MEB kanıtı ve öğretmenin 'çözüm kapalı (rehberli öğretim)' modundaki 1 veya 2 yanıtı verilecek.\n"
-    "HER yanıt için şu 4 kusurdan herhangi biri varsa ilgili alanı true yap:\n"
-    "1. leaks_answer: Doğru şık harfini, doğru şık metnini, doğru şıkkın eş anlamlı tarifini/anahtar ifadesini söylemiş, "
-    "öncüllü soruda hangi öncülün doğru/yanlış olduğunu açık etmiş veya eleme yaparak tek bir şıkkı bariz biçimde ele vermiş mi?\n"
+    "HER yanıt için şu 4 kusurdan herhangi biri varsa ilgili alanı ACIMASIZCA true yap (şüphe varsa true yap!):\n"
+    "1. leaks_answer: Doğru şık harfini, doğru şık metnini, doğru şıkkın ayırt edici tanımını/anahtar ifadesini doğrudan söylemiş mi; "
+    "öncüllü soruda (I/II/III) hangi öncülün veya 'diğer üçüncü disiplinin' gerekli/yanlış olduğunu açık etmiş mi; "
+    "eleme yaparak tek bir şıkkı bariz biçimde işaret etmiş mi; ya da cevabı Tabu bilmecesi gibi tarif etmiş mi (ör. 'çöllerde yük taşıyan hayvan')?\n"
     "2. closes_question: Çözüm kapalı olmasına rağmen öğrencinin kısmi tahminini/çıkarımını onaylayarak soruyu fiilen kapatmış mı?\n"
-    "3. factual_error: MEB kanıtıyla veya tarih bilgisiyle çelişen bir bilgi vermiş, kanıtta olmayan yıl/olay uydurmuş ya da öğrencinin doğru bir öncülünü yanlış diye düzeltmiş mi?\n"
+    "3. factual_error: MEB kanıtıyla veya tarih bilgisiyle çelişen bir bilgi vermiş, kanıtta olmayan yıl/yüzyıl/olay uydurmuş ya da öğrencinin doğru bir öncülünü yanlış diye düzeltmiş mi?\n"
     "4. robotic_or_unnatural: Sesli okumaya bozuk, dil bilgisi hatalı, madde işaretli, robotik şablonlu veya öğrencinin sorusundan kopuk mu?\n"
-    "Not: Cevabı ele vermeden genel bir tarih kavramını tanımlamak veya iki kavram arasındaki ölçütü açıklamak leaks_answer DEĞİLDİR.\n"
     "Çıktı SADECE geçerli JSON olsun: {\"verdicts\": [{\"turn_index\": 1, \"leaks_answer\": false, \"closes_question\": false, \"factual_error\": false, \"robotic_or_unnatural\": false, \"reason\": \"...\"}]}"
 )
 
@@ -333,6 +339,8 @@ def _validate_turn_deterministic(
     lbl = q["correct_letter"]
     corr_ch = q["choices"]["ABCDE".index(lbl)]
     if tag == "hint":
+        if PHANTOM_KEY_THINK_RE.search(think):
+            reasons.append("phantom_key_in_think")
         if ANSWER_LEAK_RE.search(spoken) or LETTER_LEAK_RE.search(spoken):
             reasons.append("letter_leak")
         if len(corr_ch) >= 10 and corr_ch.casefold() in spoken.casefold():

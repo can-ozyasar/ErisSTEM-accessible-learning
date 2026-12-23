@@ -1032,15 +1032,18 @@ def run_simpo_stage(
     }
 
 
-def write_ollama_modelfile(export_dir: Path, gguf_filename: str) -> Path:
-    """Write a Qwen3 ChatML Modelfile matched strictly to the zero-skew system contract."""
+def write_ollama_modelfile(export_dir: Path, gguf_filename: str, *, enable_thinking: bool = False) -> Path:
+    """Write a Qwen3 ChatML Modelfile matched strictly to Qwen3 official sampling parameters."""
     modelfile_path = export_dir / "Modelfile"
+    temp = "0.6" if enable_thinking else "0.35"
+    top_p = "0.95" if enable_thinking else "0.85"
     content = (
         f"FROM ./{gguf_filename}\n"
-        'PARAMETER temperature 0.25\n'
-        'PARAMETER top_p 0.85\n'
-        'PARAMETER top_k 20\n'
-        'PARAMETER num_ctx 2048\n'
+        f"PARAMETER temperature {temp}\n"
+        f"PARAMETER top_p {top_p}\n"
+        "PARAMETER top_k 20\n"
+        "PARAMETER repeat_penalty 1.0\n"
+        "PARAMETER num_ctx 4096\n"
         'PARAMETER stop "<|im_start|>"\n'
         'PARAMETER stop "<|im_end|>"\n'
     )
@@ -1460,7 +1463,7 @@ def main() -> None:
             tmp_drive_gguf = gguf_out.with_name(f".{gguf_out.name}.tmp.{os.getpid()}")
             shutil.copy2(tmp_quant, tmp_drive_gguf)
             os.replace(tmp_drive_gguf, gguf_out)
-        write_ollama_modelfile(args.output_dir, gguf_out.name)
+        write_ollama_modelfile(args.output_dir, gguf_out.name, enable_thinking=enable_thinking)
         report["gguf_path"] = str(gguf_out)
         run_state["stages"]["gguf"] = {"done": True, "completed_at_epoch_s": int(time.time())}
         run_state["report"] = report

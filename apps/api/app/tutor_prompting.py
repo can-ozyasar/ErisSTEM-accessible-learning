@@ -26,6 +26,13 @@ FORBIDDEN_OPENERS_RE = re.compile(
 
 BULLET_OR_LIST_RE = re.compile(r"(?:^|\n)\s*(?:[-*•]|\d+\.)\s+")
 
+THIRD_PERSON_META_RE = re.compile(
+    r"(?:^\s*Öğrenci\s+(?:doğru|yanlış|soruyu|cevabı|şıkkı|kavramı|burada)\b|"
+    r"\bkısa\s+bir\s+onayla\s+konuyu\s+kapatıyorum\b|"
+    r"\bkonuyu\s+kapatıyorum\.)",
+    re.IGNORECASE,
+)
+
 EMPTY_COLLAPSE_RE = re.compile(
     r"^\s*(?:Hadi tekrar düşün|Sence hangisi doğru|Ne dersin|Tekrar oku|Kaynakta ne yazıyor)\s*\??\s*$",
     re.IGNORECASE,
@@ -294,6 +301,8 @@ def socra_gate_check(
         reasons.append("forbidden_canned_opener")
     if BULLET_OR_LIST_RE.search(reply or ""):
         reasons.append("markdown_or_numbered_list")
+    if THIRD_PERSON_META_RE.search(text):
+        reasons.append("third_person_meta_leak")
     if EMPTY_COLLAPSE_RE.match(text):
         reasons.append("evasive_empty_question")
     fluency_ok, _ = check_tts_turkish_fluency(text)
@@ -346,6 +355,7 @@ def build_self_repair_messages(
         "correct_choice_verbatim_leak": "doğru şıkkın metnini doğrudan yazma",
         "forbidden_canned_opener": "'Aynen, Evet, Harika, İyi yakaladın, Tam da' gibi kalıp açılış kullanma",
         "markdown_or_numbered_list": "madde işareti veya numaralı liste kullanma; düz 1-3 cümle yaz",
+        "third_person_meta_leak": "üçüncü tekil anlatımla ('Öğrenci doğru şıkkı buldu...') konuşma; doğrudan öğrenciye 'sen' diye hitap et",
         "evasive_empty_question": "somut tarihsel ipucu veya tek düşünme adımı ekle",
         "ungrounded_date_claim": "soru ve MEB kanıtında açıkça geçmeyen yeni yıl, yüzyıl veya olgu uydurma",
         "turkish_fluency_or_typo": "bozuk birleşik fiil/ek (ör. 'katli ederek' yerine 'katlederek') kullanma; yalnızca soru ve MEB kanıtındaki bilgileri akıcı Türkçe ile yaz",
@@ -874,7 +884,9 @@ def build_tutor_messages_v5(
     elif has_evidence:
         source_rule = (
             "Kaynak durumu: MEB kanıtı mevcut. Yalnızca sorudaki ve MEB kanıtındaki doğrulanmış bilgilere dayan; "
-            "kanıtta geçmeyen yıl, isim, olay veya dış yorum uydurma. Öğrenci kanıtta olmayan bir dış varsayım söylerse bunu kesin bilgi gibi onaylama."
+            "kanıtta geçmeyen yıl, isim, olay veya dış yorum uydurma. Öğrencinin sorduğu belirli bir terim veya kavram "
+            "verilen MEB kanıtında doğrudan geçmiyorsa hafızandan tanım uydurma; o terimin elindeki kaynak parçasında "
+            "yer almadığını dürüstçe söyleyip yalnızca kanıtta doğrulanmış kavramlarla yönlendir."
         )
     else:
         source_rule = (

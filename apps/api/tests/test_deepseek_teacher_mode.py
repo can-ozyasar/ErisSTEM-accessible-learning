@@ -293,4 +293,9 @@ def test_v5_prompt_thinking_helpers_and_zero_contradiction():
     )
     assert "Durum: Çözüm açık" in revealed[0]["content"]
     assert "Öğretmen anahtarı: Doğru şık B" in revealed[0]["content"]
+    assert "hafızandan tanım uydurma" in guided[0]["content"]
+    assert "third_person_meta_leak" in socra_gate_check(
+        "Öğrenci doğru şıkkı buldu, kısa bir onayla konuyu kapatıyorum.",
+        response_mode="direct_explanation",
+    ).reasons
 

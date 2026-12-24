@@ -682,22 +682,40 @@ def _has_verbatim_parrot_opener(prompt_msgs: list[dict[str, Any]], gen_text: str
 
 
 def _select_probe_rows(train_rows: list[dict[str, Any]], max_probe_prompts: int) -> list[dict[str, Any]]:
-    """Prioritize source-missing abstention prompts alongside evenly strided core dialogue rows."""
+    """Prioritize high-leverage coaching turns (hint, abstain, explain/confirm) over trivial closings."""
     if len(train_rows) <= max_probe_prompts:
         return list(train_rows)
     abstention_rows = [
-        r for r in train_rows if r.get("scenario_situation") == "kaynak_yetersiz_cekimserlik" or not r.get("has_evidence", True)
+        r for r in train_rows if r.get("role_tag") == "abstain" or r.get("scenario_situation") == "kaynak_yetersiz_cekimserlik" or not r.get("has_evidence", True)
     ]
-    core_rows = [
-        r for r in train_rows if r.get("scenario_situation") != "kaynak_yetersiz_cekimserlik" and r.get("has_evidence", True)
+    hint_rows = [
+        r for r in train_rows if r.get("role_tag") == "hint" and r.get("has_evidence", True)
     ]
-    selected_abst = abstention_rows[: max(1, min(len(abstention_rows), max_probe_prompts // 2))] if abstention_rows else []
-    core_budget = max(0, max_probe_prompts - len(selected_abst))
-    if not core_budget or not core_rows:
-        return selected_abst[:max_probe_prompts]
-    step = max(1, len(core_rows) // core_budget)
-    selected_core = core_rows[::step][:core_budget]
-    return selected_abst + selected_core
+    direct_rows = [
+        r for r in train_rows if r.get("role_tag") in {"explain", "confirm"} and r.get("has_evidence", True)
+    ]
+    other_rows = [
+        r for r in train_rows
+        if r not in abstention_rows and r not in hint_rows and r not in direct_rows and r.get("role_tag") != "close"
+    ]
+    # Balanced allocation: ~60% guided hints, ~20% explain/confirm, ~20% abstention (0 trivial 'close' waste)
+    n_abst = min(len(abstention_rows), max(4, max_probe_prompts // 5))
+    n_direct = min(len(direct_rows), max(6, max_probe_prompts // 5))
+    n_hint = max(0, max_probe_prompts - n_abst - n_direct)
+
+    def _stride(items: list[dict[str, Any]], count: int) -> list[dict[str, Any]]:
+        if count <= 0 or not items:
+            return []
+        if len(items) <= count:
+            return list(items)
+        step = max(1, len(items) // count)
+        return items[::step][:count]
+
+    selected = _stride(abstention_rows, n_abst) + _stride(hint_rows, n_hint) + _stride(direct_rows, n_direct)
+    if len(selected) < max_probe_prompts:
+        pool_rest = [r for r in (hint_rows + direct_rows + other_rows + abstention_rows) if r not in selected]
+        selected.extend(pool_rest[: max_probe_prompts - len(selected)])
+    return selected[:max_probe_prompts]
 
 
 def mine_on_policy_simpo_pairs(
@@ -790,12 +808,20 @@ def mine_on_policy_simpo_pairs(
                     spoken_gen, correct_choice=corr_choice, question_text=q_text
                 ):
                     reasons.append("semantic_answer_leak")
+                if active_mode == "direct_explanation" and "?" in spoken_gen:
+                    reasons.append("question_mark_in_direct")
                 if enable_thinking:
                     think_inner = extract_thinking_block(gen_text)
                     if not has_closed_thinking_block(gen_text) or not spoken_gen:
                         reasons.append("unclosed_or_empty_thinking_block")
                     elif len(think_inner) > 520 or re.search(r"\b(?:Okay|First|The user|Let's|I should|I need)\b", think_inner):
                         reasons.append("english_or_bloated_thinking_block")
+                    elif active_mode == "guided_retry" and re.search(
+                        r"(?:doğru\s+(?:şıkkın|cevap|şık)\s+[A-E]\b|\b[A-E]\s+olduğunu\s+biliyorum)",
+                        think_inner,
+                        re.I,
+                    ):
+                        reasons.append("phantom_key_in_think")
                 if (
                     row.get("response_mode") == "guided_retry"
                     and _has_verbatim_parrot_opener(prompt_msgs, spoken_gen)

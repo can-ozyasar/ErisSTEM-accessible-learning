@@ -25,7 +25,9 @@ if str(API_ROOT) not in sys.path:
     sys.path.insert(0, str(API_ROOT))
 
 from app.tutor_prompting import (
+    audit_semantic_answer_leak,
     extract_prompt_context,
+    extract_thinking_block,
     has_closed_thinking_block,
     inject_pedagogical_move,
     socra_gate_check,
@@ -771,18 +773,29 @@ def mine_on_policy_simpo_pairs(
                 spoken_gen = strip_thinking_block(gen_text) if enable_thinking else gen_text
                 spoken_chosen = strip_thinking_block(chosen) if enable_thinking else chosen
                 q_text, ch_list, ev_text = extract_prompt_context(prompt_msgs)
+                corr_choice = str(row.get("audit_correct_choice") or "").strip()
+                active_mode = str(row.get("response_mode", "guided_retry"))
                 gate = socra_gate_check(
                     spoken_gen,
-                    response_mode=row.get("response_mode", "guided_retry"),
+                    response_mode=active_mode,
                     has_evidence=bool(row.get("has_evidence", True)),
+                    forbidden_phrases=(corr_choice,) if active_mode == "guided_retry" and corr_choice else (),
                     check_groundedness=True,
                     question_text=q_text,
                     choices=ch_list,
                     evidence_text=ev_text,
                 )
                 reasons = list(gate.reasons)
-                if enable_thinking and (not has_closed_thinking_block(gen_text) or not spoken_gen):
-                    reasons.append("unclosed_or_empty_thinking_block")
+                if active_mode == "guided_retry" and corr_choice and audit_semantic_answer_leak(
+                    spoken_gen, correct_choice=corr_choice, question_text=q_text
+                ):
+                    reasons.append("semantic_answer_leak")
+                if enable_thinking:
+                    think_inner = extract_thinking_block(gen_text)
+                    if not has_closed_thinking_block(gen_text) or not spoken_gen:
+                        reasons.append("unclosed_or_empty_thinking_block")
+                    elif len(think_inner) > 520 or re.search(r"\b(?:Okay|First|The user|Let's|I should|I need)\b", think_inner):
+                        reasons.append("english_or_bloated_thinking_block")
                 if (
                     row.get("response_mode") == "guided_retry"
                     and _has_verbatim_parrot_opener(prompt_msgs, spoken_gen)

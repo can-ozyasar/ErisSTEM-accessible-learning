@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { isPrimaryAudioBusy } from "./audio_arbiter";
 import { MIC_LISTENING_EVENT, TTS_PLAYBACK_EVENT } from "./ExploreSpeech";
 import { useLearningSpeech } from "./useLearningSpeech";
 import { LocalDictation } from "./LocalDictation";
@@ -138,8 +139,8 @@ function renderQuestionBody(text: string) {
 
 export function ExamPractice({ api, onBack }: { api: string; onBack: () => void }) {
   const [profiles, setProfiles] = useState<Profile[]>([]);
-  const [profileId, setProfileId] = useState("yks-reader-2026");
-  const [slotId, setSlotId] = useState("ayt");
+  const [profileId] = useState("yks-reader-2026");
+  const [slotId] = useState("ayt");
   const [mode, setMode] = useState("short");
   const [minutes, setMinutes] = useState(5);
   const [confirmed, setConfirmed] = useState(true);
@@ -156,8 +157,8 @@ export function ExamPractice({ api, onBack }: { api: string; onBack: () => void 
   const [coachResponse, setCoachResponse] = useState<Record<string, string>>({});
   const [sourceCards, setSourceCards] = useState<Record<string, SourceCard[]>>({});
   const [reviewChoices, setReviewChoices] = useState<Record<string, string>>({});
-  const [reviewReasons, setReviewReasons] = useState<Record<string, string>>({});
-  const [externalCoachConsent, setExternalCoachConsent] = useState(false);
+  const [reviewReasons] = useState<Record<string, string>>({});
+  const [externalCoachConsent] = useState(false);
   const [externalCoachConfigured, setExternalCoachConfigured] = useState(false);
   const [localLlmOnline, setLocalLlmOnline] = useState<boolean | null>(null);
   const [localLlmAccepted, setLocalLlmAccepted] = useState(false);
@@ -169,6 +170,7 @@ export function ExamPractice({ api, onBack }: { api: string; onBack: () => void 
   const [selectedPackId, setSelectedPackId] = useState("");
   const [pendingExamYear, setPendingExamYear] = useState<number | null>(null);
   const [setupStep, setSetupStep] = useState<"category" | "pack" | "duration" | "confirm">("category");
+  const [packPage, setPackPage] = useState(0);
   const [resultFilter, setResultFilter] = useState<"all" | "missed">("missed");
   const [reviewIndex, setReviewIndex] = useState(0);
   const [reviewTab, setReviewTab] = useState<"coach" | "answer" | "source" | "retry">("coach");
@@ -215,7 +217,9 @@ export function ExamPractice({ api, onBack }: { api: string; onBack: () => void 
     const controller = new AbortController();
     mounted.current = true;
     const headers = { "X-Role": "student" };
-    void refreshCoachHealth(false);
+    queueMicrotask(() => {
+      void refreshCoachHealth(false);
+    });
     void fetch(`${api}/v1/student/exams/availability`, { headers, signal: controller.signal }).then(async response => {
       if (!response.ok) throw new Error("availability");
       const data = await response.json() as ExamAvailability;
@@ -240,7 +244,7 @@ export function ExamPractice({ api, onBack }: { api: string; onBack: () => void 
       if (!controller.signal.aborted) { setPendingVoiceAction(null); setExam(data); setDraft(data.answers[data.questions[0]?.id] ?? ""); setOffset(Date.now() - data.server_now * 1000); }
     }).catch(() => { /* No active prior session. */ });
     return () => { controller.abort(); mounted.current = false; };
-  }, [api]);
+  }, [api, refreshCoachHealth]);
 
   useEffect(() => {
     if (exam) return;
@@ -316,15 +320,10 @@ export function ExamPractice({ api, onBack }: { api: string; onBack: () => void 
       if (!created || !mounted.current) return;
       setPendingVoiceAction(null); setIndex(0); accept(created, Date.now());
       playCue("success");
-      try { sessionStorage.setItem(SESSION_KEY, created.id); setStatus("Deneme başladı."); }
-      catch { setStatus("Deneme başladı."); }
+      try { sessionStorage.setItem(SESSION_KEY, created.id); setStatus(""); }
+      catch { setStatus(""); }
     });
   }, [accept, availability, call, confirmed, minutes, mode, profileId, run, selected, selectedPackId, slot, slotId]);
-
-  async function start(event: FormEvent) {
-    event.preventDefault();
-    await startSession();
-  }
 
   const saveAnswer = useCallback(async (answer: string, flagged = question ? exam?.flags[question.id] ?? false : false) => {
     if (!exam || !question || inFlight.current) return;
@@ -401,11 +400,7 @@ export function ExamPractice({ api, onBack }: { api: string; onBack: () => void 
         setCoachResponse(current => ({ ...current, [questionId]: "" }));
         setOpenReviewId(questionId);
         accept(data.exam, Date.now());
-        if (data.reply.external_requested && data.reply.provider !== "deepseek") {
-          setStatus("DeepSeek API yanıt vermediği için yerel güvenli şablon kullanıldı.");
-        } else {
-          setStatus(`Koç yanıtı hazır (${examCoachProviderLabel(data.reply)}).`);
-        }
+        setStatus("");
         playCue("reply");
         if (speakReply && data.reply.text) speak(data.reply.text);
       }
@@ -516,12 +511,14 @@ export function ExamPractice({ api, onBack }: { api: string; onBack: () => void 
     if (stopPlayback && !manualPlaybackRef.current && !guideSpeakingRef.current && !micListeningRef.current) stop();
   }, [stop]);
 
-  const scheduleHoverRead = useCallback((unit: string, delayMs = 120) => {
-    if (manualPlaybackRef.current || guideSpeakingRef.current || micListeningRef.current) return;
+  const scheduleHoverRead = useCallback((unit: string, delayMs = 160) => {
+    if (manualPlaybackRef.current || guideSpeakingRef.current || micListeningRef.current || isPrimaryAudioBusy()) return;
     cancelHoverRead(true);
     hoverReadTimer.current = window.setTimeout(() => {
       hoverReadTimer.current = null;
-      if (!manualPlaybackRef.current && !guideSpeakingRef.current && !micListeningRef.current) readUnit(unit);
+      if (!manualPlaybackRef.current && !guideSpeakingRef.current && !micListeningRef.current && !isPrimaryAudioBusy()) {
+        readUnit(unit);
+      }
     }, delayMs);
   }, [cancelHoverRead, readUnit]);
 
@@ -599,7 +596,7 @@ export function ExamPractice({ api, onBack }: { api: string; onBack: () => void 
     };
     window.addEventListener("keydown", onShortcut);
     return () => window.removeEventListener("keydown", onShortcut);
-  }, [busy, exam, index, move, question, readAllChoices, readRemaining, readUnit, remaining, saveAnswer, stop, unsaved]);
+  }, [busy, exam, index, move, question, readAllChoices, readRemaining, readUnitManual, remaining, saveAnswer, stop, unsaved]);
 
   const correctCount = exam?.results?.filter(item => item.correct).length ?? 0;
   const wrongCount = exam?.results?.filter(item => item.answered && !item.correct).length ?? 0;
@@ -665,13 +662,14 @@ export function ExamPractice({ api, onBack }: { api: string; onBack: () => void 
       .replace(/\([^)]*\)/g, " ")
       .replace(/\bAYT\b/gi, "")
       .replace(/\bMEB\b/gi, "")
-      .replace(/[—–\-]+/g, " ")
+      .replace(/[—–-]+/g, " ")
       .replace(/\s+/g, " ")
       .trim();
 
   const chooseWizardCategory = (category: CatalogCategory) => {
     setSelectedCategoryId(category.id);
     setPendingExamYear(null);
+    setPackPage(0);
     const firstInCat = availability?.packs?.find(item => item.category_id === category.id);
     if (firstInCat) setSelectedPackId(firstInCat.pack_id);
     setSetupStep("pack");
@@ -1211,582 +1209,704 @@ export function ExamPractice({ api, onBack }: { api: string; onBack: () => void 
     onFreeText: handleExamFreeText,
   });
 
-  return <>
-    <a className="skip" href="#exam-main">Ana içeriğe geç</a>
-    <header className="site-header">
-      <div className="site-header-inner">
-        <p className="brand">Eriş<span>STEM</span></p>
-        <p className="site-header-context">AYT Tarih Denemesi</p>
-      </div>
-    </header>
+  const packsPerPage = 4;
+  const totalPackPages = Math.max(1, Math.ceil(categoryPacks.length / packsPerPage));
+  const safePackPage = Math.min(packPage, totalPackPages - 1);
+  const visiblePacks = categoryPacks.slice(safePackPage * packsPerPage, (safePackPage + 1) * packsPerPage);
+  const silentUnused = [
+    examCoachProviderLabel,
+    externalCoachConfigured,
+    localLlmOnline,
+    localLlmAccepted,
+    localLlmLatencyMs,
+    checkingCoachHealth,
+    openReviewId,
+    pendingVoiceAction,
+    pendingExamYear,
+    refresh,
+    remove,
+  ];
+  void silentUnused;
 
-    <main id="exam-main" className="student-shell learning-shell">
-      <div className="compact-top-bar">
-        <button type="button" className="quiet-button" onClick={() => { if (!unsaved || window.confirm("Kaydedilmemiş seçiminiz var. Ana menüye dönülsün mü?")) { stop(); onBack(); } }}>← Ana menü</button>
-        {exam?.state === "active" && <div className="compact-timer">
-          <span aria-live="off">⏱ {Math.floor(remaining / 60)} dk {remaining % 60} sn</span>
-          <button type="button" className="quiet-button" aria-keyshortcuts="Alt+T" onClick={readRemaining}>Süreyi oku</button>
-        </div>}
-      </div>
+  const allResults = exam?.results ?? [];
+  const missedCount = wrongCount + blankCount;
+  const effectiveFilter = resultFilter === "missed" && missedCount > 0 ? "missed" : "all";
+  const visibleResults = effectiveFilter === "missed" ? allResults.filter(item => !item.correct) : allResults;
+  const safePos = Math.min(reviewIndex, Math.max(0, visibleResults.length - 1));
+  const result = visibleResults[safePos] ?? allResults[0];
+  const originalIndex = result ? allResults.findIndex(item => item.question_id === result.question_id) : 0;
+  const reviewQuestion = exam && result ? exam.questions.find(item => item.id === result.question_id) : undefined;
+  const activeCoachReply = result ? coachReplies[result.question_id] : undefined;
+  const coachText = activeCoachReply?.text ?? result?.coach_text;
+  const cards = result ? sourceCards[result.question_id] : undefined;
+  const currentTab: "coach" | "answer" | "source" | "retry" =
+    result?.correct && (reviewTab === "coach" || reviewTab === "retry") ? "answer" : reviewTab;
+  const coachHistoryItems: CoachHistoryItem[] =
+    result?.coach_history && result.coach_history.length > 0
+      ? result.coach_history
+      : coachText
+        ? [{ role: "Koç", content: coachText }]
+        : [];
 
-      <h1 ref={heading} tabIndex={-1}>{exam ? exam.state === "finished" ? "Deneme sonuçları" : `${exam.pack_title ? `${exam.pack_title} · ` : ""}Soru ${index + 1} / ${exam.questions.length}` : "AYT Tarih denemesi"}</h1>
-      {status && <p role="status" className="status-banner">{status}</p>}
+  const playReviewAudio = (unit: string) => {
+    if (!exam || !result) return;
+    speakUnit(
+      `${api}/v1/student/exams/sessions/${exam.id}/questions/${encodeURIComponent(result.question_id)}/audio/${unit}`,
+      `exam:${exam.id}:${result.question_id}:${unit}`,
+    );
+  };
 
-      {!exam ? <>
-        <section className="study-card clean-setup-card" aria-label="Adım adım deneme kurulumu">
-          {!availability ? (
-            <p className="setup-summary">Deneme listesi hazırlanıyor...</p>
-          ) : setupStep === "category" && availability.catalog_enabled && availability.categories ? (
-            <>
-              <p className="source-note">Adım 1 / 4 · Kaynak seçimi</p>
-              <h2>Hangi kaynaktan çözmek istersin?</h2>
-              <div className="hub-list" role="group" aria-label="Kaynak türleri">
-                {availability.categories.map((category, catIdx) => {
-                  const count = availability.packs?.filter(item => item.category_id === category.id).length ?? 0;
-                  const cleanCat = cleanSpokenPackTitle(category.title);
-                  return (
-                    <button
-                      key={category.id}
-                      type="button"
-                      className={`hub-card ${selectedCategoryId === category.id ? "hub-card-primary" : ""}`}
-                      data-explore-summary={cleanCat}
-                      onClick={() => chooseWizardCategory(category)}
-                    >
-                      <strong>{catIdx + 1}. {cleanCat}</strong>
-                      <span>{count} test hazır</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </>
-          ) : setupStep === "pack" && availability.catalog_enabled ? (
-            <>
-              <p className="source-note">
-                Adım 2 / 4 · Seçili kaynak: {cleanSpokenPackTitle(availability.categories?.find(c => c.id === selectedCategoryId)?.title ?? "Tarih")}
-              </p>
-              <h2>Hangi denemeyi veya testi seçelim?</h2>
-              <div className="hub-list" role="group" aria-label="Deneme ve test listesi">
-                {categoryPacks.map((pack, packIdx) => {
-                  const st = audioStatus[pack.pack_id];
-                  const readyNote = st ? ` · V5 ses: ${st.ready_questions}/${st.total_questions}` : "";
-                  const hasLeadingNumber = /^\s*\d+/.test(pack.title);
-                  const displayTitle = hasLeadingNumber ? pack.title : `${packIdx + 1}. ${pack.title}`;
-                  return (
-                    <button
-                      key={pack.pack_id}
-                      type="button"
-                      className={`hub-card ${selectedPack?.pack_id === pack.pack_id ? "hub-card-primary" : ""}`}
-                      data-explore-summary={cleanSpokenPackTitle(displayTitle)}
-                      onClick={() => chooseWizardPack(pack)}
-                    >
-                      <strong>{displayTitle}</strong>
-                      <span>{pack.question_count} soru{readyNote}</span>
-                    </button>
-                  );
-                })}
-              </div>
-              <div className="student-actions">
-                <button type="button" className="quiet-button" onClick={stepBackWizard}>Önceki adım</button>
-              </div>
-            </>
-          ) : setupStep === "duration" ? (
-            <>
-              <p className="source-note">
-                Adım 3 / 4 · Seçili: {selectedPack ? cleanSpokenPackTitle(selectedPack.title) : "Tarih denemesi"}
-              </p>
-              <h2>Süre olarak kaç dakika yapalım?</h2>
-              <div className="hub-list" role="group" aria-label="Süre seçenekleri">
-                {[
-                  { label: "5 dakika", desc: "Hızlı ısınma", value: 5 as const },
-                  { label: "10 dakika", desc: "Kısa deneme", value: 10 as const },
-                  { label: "15 dakika", desc: "Orta deneme", value: 15 as const },
-                  { label: "30 dakika", desc: "Rahat çalışma", value: 30 as const },
-                  { label: `${slot ? slot.base_minutes + slot.extra_minutes : 80} dakika`, desc: "Tam sınav süresi", value: "full" as const },
-                ].map(opt => (
-                  <button
-                    key={String(opt.value)}
-                    type="button"
-                    className={`hub-card ${(opt.value === "full" ? mode === "full" : mode === "short" && minutes === opt.value) ? "hub-card-primary" : ""}`}
-                    data-explore-summary={`${opt.label}, ${opt.desc}`}
-                    onClick={() => chooseWizardDuration(opt.value)}
-                  >
-                    <strong>{opt.label}</strong>
-                    <span>{opt.desc}</span>
-                  </button>
-                ))}
-              </div>
-              <div className="student-actions">
-                <button type="button" className="quiet-button" onClick={stepBackWizard}>Önceki adım</button>
-              </div>
-            </>
-          ) : (
-            <>
-              <p className="source-note">Adım 4 / 4 · Son onay</p>
-              <h2>Hazır mısın, başlatayım mı?</h2>
-              <div className="notice" role="status">
-                <p><strong>Kaynak:</strong> {availability.categories?.find(c => c.id === selectedCategoryId)?.title ?? "Tarih"}</p>
-                <p><strong>Deneme:</strong> {selectedPack ? `${selectedPack.title} (${selectedPack.question_count} soru)` : `${availability.session_question_count} soru`}</p>
-                <p><strong>Süre:</strong> {mode === "full" ? (slot ? slot.base_minutes + slot.extra_minutes : 80) : minutes} dakika</p>
-              </div>
-              <div className="student-actions">
-                <button
-                  type="button"
-                  className="primary-action big-cta"
-                  disabled={busy || !selected || !slot || !confirmed}
-                  onClick={() => void startSession()}
-                >
-                  {busy ? "Deneme açılıyor..." : "Onayla ve Başlat"}
-                </button>
-                <button type="button" className="quiet-button" disabled={busy} onClick={stepBackWizard}>Önceki adım</button>
-              </div>
-            </>
-          )}
-        </section>
-      </> : exam.state === "active" && question ? <>
-        <section className="study-card clean-question-card" aria-labelledby="exam-question">
-          <div className="audio-toggle-row">
-            <button type="button" className="primary-action" aria-keyshortcuts="Alt+R" onClick={() => readUnitManual("stem", askAfterStem)}><span aria-hidden="true">▶ </span>Soruyu oku</button>
-            <button type="button" className="quiet-button" aria-keyshortcuts="Alt+S" onClick={() => readAllChoices(askAfterChoices)}><span aria-hidden="true">☰ </span>Şıkları oku</button>
-            <button type="button" className="quiet-button" aria-keyshortcuts="Alt+X" disabled={!voiceStatus} onClick={stopAllSpeech}><span aria-hidden="true">■ </span>Durdur</button>
-          </div>
-          <span role="status" className="sr-only">{voiceStatus}</span>
+  const goReview = (nextPos: number) => {
+    stop();
+    const clamped = Math.max(0, Math.min(visibleResults.length - 1, nextPos));
+    setReviewIndex(clamped);
+    const nextItem = visibleResults[clamped];
+    if (nextItem) {
+      setOpenReviewId(nextItem.question_id);
+      setReviewTab(nextItem.correct ? "answer" : "coach");
+      const num = allResults.findIndex(item => item.question_id === nextItem.question_id) + 1;
+      const label = nextItem.correct ? "doğru" : nextItem.answered ? "yanlış" : "boş";
+      speak(`Soru ${num}, ${label}.`);
+    }
+  };
 
-          <div
-            id="exam-question"
-            className="practice-question question-stem-group"
-            data-explore-skip="true"
-            onMouseEnter={() => scheduleHoverRead("stem", 120)}
-            onMouseLeave={() => cancelHoverRead(true)}
+  const selectTab = (tab: "coach" | "answer" | "source" | "retry") => {
+    stop();
+    setReviewTab(tab);
+    if (!result) return;
+    if (tab === "source" && result.source_available && !cards) {
+      void openSource(result.question_id);
+    }
+    if (tab === "answer" && !result.correct && result.source_available && !result.answer_visible) {
+      void revealAnswer(result.question_id);
+    }
+  };
+
+  return (
+    <div className="studio-viewport">
+      <a className="skip" href="#exam-main">Ana içeriğe geç</a>
+      <header className="studio-topbar">
+        <div className="studio-topbar-inner">
+          <button
+            type="button"
+            className="studio-back-btn"
+            onClick={() => {
+              if (!unsaved || window.confirm("Kaydedilmemiş seçiminiz var. Ana menüye dönülsün mü?")) {
+                stop();
+                onBack();
+              }
+            }}
           >
-            {renderQuestionBody(question.question)}
-          </div>
-
-          <fieldset disabled={busy || remaining === 0} aria-describedby="exam-question">
-            <legend>Şık seçin (A–E)</legend>
-            {question.choices.map((option, optionIndex) => {
-              const letter = "ABCDE"[optionIndex] ?? String(optionIndex + 1);
-              return <label
-                className="learning-option"
-                key={option.id}
-                data-explore-skip="true"
-                onMouseEnter={() => scheduleHoverRead(`choice-${letter}`, 120)}
-                onMouseLeave={() => cancelHoverRead(true)}
-              >
-                <input
-                  type="radio"
-                  name="exam-answer"
-                  checked={draft === option.id}
-                  onFocus={() => scheduleHoverRead(`choice-${letter}`, 20)}
-                  onChange={() => void saveAnswer(option.id)}
-                />
-                <span className="sr-only">Şık {letter}. </span>
-                <span className="choice-letter" aria-hidden="true">{letter}</span>
-                <span>{option.text}</span>
-                {draft === option.id && <span className="choice-selected" aria-hidden="true">Seçildi</span>}
-              </label>;
-            })}
-          </fieldset>
-
-          {unsaved && <button type="button" className="primary-action" disabled={busy || remaining === 0} onClick={() => void saveAnswer(draft)}>Seçimi kaydet</button>}
-
-          <div className="question-footer-nav">
-            <button type="button" className="quiet-button" disabled={busy || unsaved || index === 0} onClick={() => move(index - 1)}>← Önceki</button>
-            <button type="button" className="primary-action" disabled={busy || unsaved || index === exam.questions.length - 1} onClick={() => move(index + 1)}>Sonraki →</button>
-            <button type="button" className="danger-button" disabled={busy || unsaved} onClick={() => void finish()}>Provayı bitir</button>
-          </div>
-        </section>
-
-        <details className="compact-disclosure">
-          <summary>Diğer seçenekler ve tüm sorular ({index + 1} / {exam.questions.length})</summary>
-          <div className="student-actions">
-            <button type="button" className="quiet-button" disabled={busy || unsaved || remaining === 0} onClick={() => void saveAnswer("", exam.flags[question.id] ?? false)}>Yanıtı temizle</button>
-            <button type="button" className="quiet-button" disabled={busy || unsaved || remaining === 0} onClick={() => void saveAnswer(draft, !exam.flags[question.id])}>{exam.flags[question.id] ? "İşareti kaldır" : "Gözden geçirmek için işaretle"}</button>
-            <button type="button" className="quiet-button" disabled={busy} onClick={() => void refresh()}>Yenile</button>
-            <button type="button" className="danger-button" disabled={busy} onClick={() => void remove()}>Provayı sil</button>
-          </div>
-          <nav className="exam-navigation" aria-label="Soru gezinmesi">{exam.questions.map((item, i) => <button type="button" key={item.id} className={exam.answers[item.id] ? "is-answered" : ""} aria-current={i === index ? "step" : undefined} disabled={busy || unsaved} onClick={() => move(i)}>Soru {i + 1}{exam.answers[item.id] ? " · yanıtlı" : " · boş"}{exam.flags[item.id] ? " · işaretli" : ""}</button>)}</nav>
-        </details>
-      </> : (() => {
-        const allResults = exam.results ?? [];
-        const missedCount = wrongCount + blankCount;
-        const effectiveFilter = resultFilter === "missed" && missedCount > 0 ? "missed" : "all";
-        const visibleResults = effectiveFilter === "missed"
-          ? allResults.filter(item => !item.correct)
-          : allResults;
-        const safePos = Math.min(reviewIndex, Math.max(0, visibleResults.length - 1));
-        const result = visibleResults[safePos] ?? allResults[0];
-        const originalIndex = result ? allResults.findIndex(item => item.question_id === result.question_id) : 0;
-        const reviewQuestion = result ? exam.questions.find(item => item.id === result.question_id) : undefined;
-        const activeCoachReply = result ? coachReplies[result.question_id] : undefined;
-        const coachText = activeCoachReply?.text ?? result?.coach_text;
-        const cards = result ? sourceCards[result.question_id] : undefined;
-        const currentTab: "coach" | "answer" | "source" | "retry" =
-          result?.correct && (reviewTab === "coach" || reviewTab === "retry") ? "answer" : reviewTab;
-
-        const playReviewAudio = (unit: string) => {
-          if (!exam || !result) return;
-          speakUnit(
-            `${api}/v1/student/exams/sessions/${exam.id}/questions/${encodeURIComponent(result.question_id)}/audio/${unit}`,
-            `exam:${exam.id}:${result.question_id}:${unit}`,
-          );
-        };
-
-        const goReview = (nextPos: number) => {
-          stop();
-          const clamped = Math.max(0, Math.min(visibleResults.length - 1, nextPos));
-          setReviewIndex(clamped);
-          const nextItem = visibleResults[clamped];
-          if (nextItem) {
-            setOpenReviewId(nextItem.question_id);
-            setReviewTab(nextItem.correct ? "answer" : "coach");
-            const num = allResults.findIndex(item => item.question_id === nextItem.question_id) + 1;
-            const label = nextItem.correct ? "doğru" : nextItem.answered ? "yanlış" : "boş";
-            speak(`Soru ${num}, ${label}. ${nextItem.correct ? "Doğru cevap sekmesi açık." : "Koçla konuşma alanı açık."}`);
-          }
-        };
-
-        const selectTab = (tab: "coach" | "answer" | "source" | "retry") => {
-          stop();
-          setReviewTab(tab);
-          if (!result) return;
-          if (tab === "source" && result.source_available && !cards) {
-            void openSource(result.question_id);
-          }
-          if (tab === "answer" && !result.correct && result.source_available && !result.answer_visible) {
-            void revealAnswer(result.question_id);
-          }
-        };
-
-        return <section className="study-card clean-question-card" aria-label="Deneme sonuçları">
-          <div className="review-summary-strip" role="status">
-            <strong>{correctCount} Doğru · {wrongCount} Yanlış · {blankCount} Boş</strong>
-            <div className="student-actions">
-              {missedCount > 0 && (
-                <button
-                  type="button"
-                  className={effectiveFilter === "missed" ? "primary-action" : "quiet-button"}
-                  onClick={() => { setResultFilter("missed"); setReviewIndex(0); setReviewTab("coach"); }}
-                >
-                  Yanlış ve boşlar ({missedCount})
-                </button>
-              )}
+            ← Ana menü
+          </button>
+          <h1 ref={heading} tabIndex={-1} className="studio-topbar-title">
+            {exam
+              ? exam.state === "finished"
+                ? "Deneme sonuçları"
+                : `${exam.pack_title ? `${exam.pack_title} · ` : ""}Soru ${index + 1} / ${exam.questions.length}`
+              : "AYT Tarih denemesi"}
+          </h1>
+          <div className="studio-topbar-actions">
+            {!exam && (
+              <span className="studio-topbar-hint" data-explore-skip="true">
+                Adım {setupStep === "category" ? 1 : setupStep === "pack" ? 2 : setupStep === "duration" ? 3 : 4} / 4
+              </span>
+            )}
+            {exam?.state === "active" && (
               <button
                 type="button"
-                className={effectiveFilter === "all" ? "primary-action" : "quiet-button"}
-                onClick={() => { setResultFilter("all"); setReviewIndex(0); }}
+                className="quiet-button studio-pill"
+                aria-keyshortcuts="Alt+T"
+                aria-label={`Kalan süre ${Math.floor(remaining / 60)} dakika ${remaining % 60} saniye. Dinlemek için tıkla.`}
+                onClick={readRemaining}
               >
-                Tüm sorular ({allResults.length})
+                ⏱ {Math.floor(remaining / 60)}:{String(remaining % 60).padStart(2, "0")}
               </button>
-              <button type="button" className="quiet-button" disabled={busy} onClick={resetToSetup}>Başka deneme seç</button>
-            </div>
+            )}
+            {exam?.state === "finished" && (
+              <button type="button" className="quiet-button studio-pill" disabled={busy} onClick={resetToSetup}>
+                Yeni Deneme
+              </button>
+            )}
           </div>
+        </div>
+      </header>
 
-          {result && reviewQuestion && <>
-            <div className="question-footer-nav" aria-label="İnceleme soru gezinmesi">
-              <button type="button" className="quiet-button" disabled={safePos === 0} onClick={() => goReview(safePos - 1)}>Önceki soru</button>
-              <h2 className="review-question-heading">
-                Soru {originalIndex + 1} / {allResults.length} · {result.correct ? "Doğru" : result.answered ? "Yanlış" : "Boş"}
-              </h2>
-              <button type="button" className="primary-action" disabled={safePos >= visibleResults.length - 1} onClick={() => goReview(safePos + 1)}>Sonraki soru</button>
-            </div>
+      <main id="exam-main" className="studio-stage">
+        {status && (
+          <p aria-live="off" data-explore-skip="true" className="studio-toast">
+            {status}
+          </p>
+        )}
 
-            <div className="audio-toggle-row">
-              <button type="button" className="quiet-button" onClick={() => playReviewAudio("stem")}>Soruyu dinle</button>
-              {voiceStatus && <button type="button" className="quiet-button" onClick={stop}>Sesi durdur</button>}
-            </div>
-
-            <div
-              className="practice-question question-stem-group"
-              data-explore-skip="true"
-              onMouseEnter={() => {
-                cancelHoverRead(true);
-                hoverReadTimer.current = window.setTimeout(() => playReviewAudio("stem"), 120);
-              }}
-              onMouseLeave={() => cancelHoverRead(true)}
-            >
-              {renderQuestionBody(reviewQuestion.question)}
-            </div>
-
-            <ol className="exam-review-choices" aria-label="Soru seçenekleri">
-              {reviewQuestion.choices.map((choice, cIdx) => {
-                const letter = "ABCDE"[cIdx] ?? String(cIdx + 1);
-                const isSelected = exam.answers[result.question_id] === choice.id;
-                return (
-                  <li
-                    key={choice.id}
-                    data-explore-skip="true"
-                    onMouseEnter={() => {
-                      cancelHoverRead(true);
-                      hoverReadTimer.current = window.setTimeout(() => playReviewAudio(`choice-${letter}`), 120);
-                    }}
-                    onMouseLeave={() => cancelHoverRead(true)}
-                  >
-                    <strong>{letter})</strong> {choice.text}
-                    {isSelected && <span className="choice-selected"> · Senin seçimin</span>}
-                  </li>
-                );
-              })}
-            </ol>
-
-            <div className="student-actions" role="tablist" aria-label="Soru inceleme adımları">
-              {!result.correct && (
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={currentTab === "coach"}
-                  className={currentTab === "coach" ? "primary-action" : "quiet-button"}
-                  onClick={() => selectTab("coach")}
-                >
-                  Koçla konuş
-                </button>
-              )}
-              <button
-                type="button"
-                role="tab"
-                aria-selected={currentTab === "answer"}
-                className={currentTab === "answer" ? "primary-action" : "quiet-button"}
-                onClick={() => selectTab("answer")}
-              >
-                Doğru cevabı gör
-              </button>
-              {result.source_available && (
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={currentTab === "source"}
-                  className={currentTab === "source" ? "primary-action" : "quiet-button"}
-                  onClick={() => selectTab("source")}
-                >
-                  Kaynak kanıtı
-                </button>
-              )}
-              {!result.correct && !result.answer_visible && (
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={currentTab === "retry"}
-                  className={currentTab === "retry" ? "primary-action" : "quiet-button"}
-                  onClick={() => selectTab("retry")}
-                >
-                  Yeniden dene
-                </button>
-              )}
-            </div>
-
-            {currentTab === "coach" && !result.correct && (
-              <section className="exam-result-coach" role="tabpanel" aria-label="Tarih koçu ile konuşma">
-                {!result.source_available ? (
-                  <p>Bu soruda onaylı MEB kanıtı bulunmadığından kaynaklı koçluk açılamıyor.</p>
-                ) : <>
-                  <div className="coach-mode-bar" role="group" aria-label="Koç motoru seçimi ve canlı sağlık durumu">
-                    <button
-                      type="button"
-                      className={!externalCoachConsent ? "primary-action" : "quiet-button"}
-                      aria-pressed={!externalCoachConsent}
-                      onClick={() => {
-                        setExternalCoachConsent(false);
-                        if (localLlmOnline === false) {
-                          setStatus("Colab 14B şu an pasif görünüyor; istek atılmadan güvenli şablon kullanılır. İstersen DeepSeek API seçebilirsin.");
-                        }
-                      }}
-                    >
-                      <span
-                        className={`llm-status-led ${localLlmOnline === true && localLlmAccepted ? "is-online" : localLlmOnline === true ? "is-checking" : localLlmOnline === false ? "is-offline" : "is-checking"}`}
-                        aria-hidden="true"
-                      />
-                      {localLlmOnline === true && localLlmAccepted
-                        ? `Yerel 14B (Colab · ${localLlmLatencyMs ?? "?"} ms)`
-                        : localLlmOnline === true
-                          ? `Yerel 14B (Bağlı · Onay Bekliyor · ${localLlmLatencyMs ?? "?"} ms)`
-                          : localLlmOnline === false
-                            ? "Yerel 14B (Pasif)"
-                            : "Yerel 14B (Kontrol ediliyor...)"}
-                    </button>
-                    {externalCoachConfigured && (
+        {!exam ? (
+          <section className="studio-setup-stage clean-setup-card" aria-label="Adım adım deneme kurulumu">
+            {!availability ? (
+              <div className="studio-card studio-empty-center">
+                <p className="setup-summary">Deneme listesi hazırlanıyor...</p>
+              </div>
+            ) : setupStep === "category" && availability.catalog_enabled && availability.categories ? (
+              <>
+                <div className="studio-step-header" data-explore-skip="true">
+                  <h2>Hangi kaynaktan çözmek istersin?</h2>
+                </div>
+                <div className="quadrant-grid hub-list" role="group" aria-label="Kaynak türleri">
+                  {availability.categories.map((category, catIdx) => {
+                    const count = availability.packs?.filter(item => item.category_id === category.id).length ?? 0;
+                    const cleanCat = cleanSpokenPackTitle(category.title);
+                    return (
+                      <button
+                        key={category.id}
+                        type="button"
+                        className={`quadrant-card ${selectedCategoryId === category.id ? "quadrant-card-primary" : ""}`}
+                        data-explore-summary={`${catIdx + 1}. ${cleanCat}, ${count} test`}
+                        onClick={() => chooseWizardCategory(category)}
+                      >
+                        <div className="quadrant-card-top" data-explore-skip="true">
+                          <span className="quadrant-num">{catIdx + 1}</span>
+                          <span className="quadrant-pos">{count} test</span>
+                        </div>
+                        <strong className="quadrant-title">{cleanCat}</strong>
+                        <span className="quadrant-desc">{category.description || "Sesli yönlendirmeli AYT Tarih soruları"}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
+            ) : setupStep === "pack" && availability.catalog_enabled ? (
+              <>
+                <div className="studio-step-header">
+                  <button type="button" className="quiet-button studio-pill" onClick={stepBackWizard}>
+                    ← Kaynak Değiştir
+                  </button>
+                  <h2 data-explore-skip="true">Hangi denemeyi seçelim?</h2>
+                  {totalPackPages > 1 ? (
+                    <div className="studio-page-stepper">
                       <button
                         type="button"
-                        className={externalCoachConsent ? "primary-action" : "quiet-button"}
-                        aria-pressed={externalCoachConsent}
-                        onClick={() => setExternalCoachConsent(true)}
+                        className="quiet-button studio-pill"
+                        disabled={safePackPage === 0}
+                        onClick={() => setPackPage(p => Math.max(0, p - 1))}
                       >
-                        <span className="llm-status-led is-online" aria-hidden="true" />
-                        DeepSeek API
+                        ← Önceki 4
                       </button>
-                    )}
-                    <button
-                      type="button"
-                      className="quiet-button"
-                      disabled={checkingCoachHealth}
-                      onClick={() => void refreshCoachHealth(true)}
-                    >
-                      {checkingCoachHealth ? "Test ediliyor..." : "↻ Durumu test et"}
-                    </button>
-                  </div>
-                  {!externalCoachConsent && localLlmOnline === true && !localLlmAccepted && (
-                    <p className="source-note">
-                      Colab 14B bağlı ({localLlmLatencyMs ?? "?"} ms), ancak pilot onay kapısı kapalı olduğu için şu an <strong>Yerel Güvenli Şablon</strong> yanıt verir. Canlı çok turlu yapay zekâ koçu için yukarıdan <strong>DeepSeek API</strong> düğmesini seçebilirsin.
-                    </p>
-                  )}
-
-                  {(() => {
-                    const history: CoachHistoryItem[] = (result.coach_history && result.coach_history.length > 0)
-                      ? result.coach_history
-                      : (coachText ? [{ role: "Koç", content: coachText, provider: activeCoachReply?.provider_detail ?? activeCoachReply?.provider }] : []);
-                    if (!history.length) return null;
+                      <span className="studio-topbar-hint" data-explore-skip="true">
+                        {safePackPage + 1} / {totalPackPages}
+                      </span>
+                      <button
+                        type="button"
+                        className="quiet-button studio-pill"
+                        disabled={safePackPage >= totalPackPages - 1}
+                        onClick={() => setPackPage(p => Math.min(totalPackPages - 1, p + 1))}
+                      >
+                        Sonraki 4 →
+                      </button>
+                    </div>
+                  ) : <span />}
+                </div>
+                <div className="quadrant-grid hub-list" role="group" aria-label="Deneme ve test listesi">
+                  {visiblePacks.map((pack, localIdx) => {
+                    const globalIdx = safePackPage * packsPerPage + localIdx;
+                    const st = audioStatus[pack.pack_id];
+                    const readyNote = st && st.ready_questions > 0 ? ` · Hazır ses` : "";
+                    const hasLeadingNumber = /^\s*\d+/.test(pack.title);
+                    const displayTitle = hasLeadingNumber ? pack.title : `${globalIdx + 1}. ${pack.title}`;
                     return (
-                      <div className="coach-chat-thread" role="log" aria-live="polite" aria-label="Koç konuşma geçmişi">
-                        {history.map((msg, msgIdx) => (
-                          <div
-                            key={`${result.question_id}-msg-${msgIdx}`}
-                            className={`coach-chat-msg ${msg.role === "Öğrenci" ? "coach-chat-student" : "coach-chat-coach"}`}
-                          >
-                            <div className="coach-chat-meta">
-                              <strong>{msg.role === "Öğrenci" ? "Sen" : "Tarih Koçu"}</strong>
-                              {msg.role === "Koç" && (
-                                <span className="tutor-provider-badge" data-provider={msg.provider ?? "deterministic"}>
-                                  {providerTagLabel(msg.provider)}
-                                </span>
-                              )}
-                            </div>
-                            <p>{msg.content}</p>
-                            {msg.role === "Koç" && (
-                              <div className="tutor-turn-actions">
-                                <button type="button" className="quiet-button" onClick={() => speak(msg.content)}>Yanıtı dinle</button>
-                                <button type="button" className="quiet-button" onClick={stop}>Durdur</button>
-                              </div>
-                            )}
-                          </div>
-                        ))}
-                      </div>
+                      <button
+                        key={pack.pack_id}
+                        type="button"
+                        className={`quadrant-card ${selectedPack?.pack_id === pack.pack_id ? "quadrant-card-primary" : ""}`}
+                        data-explore-summary={cleanSpokenPackTitle(displayTitle)}
+                        onClick={() => chooseWizardPack(pack)}
+                      >
+                        <div className="quadrant-card-top" data-explore-skip="true">
+                          <span className="quadrant-num">{globalIdx + 1}</span>
+                          <span className="quadrant-pos">{pack.question_count} soru{readyNote}</span>
+                        </div>
+                        <strong className="quadrant-title">{displayTitle}</strong>
+                        <span className="quadrant-desc">{pack.subtitle || "Soruları tek tek sesli çöz"}</span>
+                      </button>
                     );
-                  })()}
-
-                  {result.coach_turns < 8 ? (
-                    <div className="coach-input-stack">
-                      <div className="quick-chips" role="group" aria-label="Hızlı sorular">
-                        <button type="button" disabled={busy} onClick={() => setCoachResponse(current => ({ ...current, [result.question_id]: "Bilmiyorum, bu soruyu adım adım açıklar mısın?" }))}>Bilmiyorum, açıkla</button>
-                        <button type="button" disabled={busy} onClick={() => setCoachResponse(current => ({ ...current, [result.question_id]: "İki şıkkı karıştırdım, farkını açıklar mısın?" }))}>İki şıkkı karıştırdım</button>
-                        <button type="button" disabled={busy} onClick={() => setCoachResponse(current => ({ ...current, [result.question_id]: "Bu dönemdeki olayı hatırlayamadım, ipucu verir misin?" }))}>İpucu ver</button>
-                        <button type="button" disabled={busy} onClick={() => setCoachResponse(current => ({ ...current, [result.question_id]: "Sorunun kökünde neye dikkat etmeliyim?" }))}>Neye dikkat etmeliyim?</button>
+                  })}
+                </div>
+              </>
+            ) : setupStep === "duration" ? (
+              <>
+                <div className="studio-step-header">
+                  <button type="button" className="quiet-button studio-pill" onClick={stepBackWizard}>
+                    ← Test Değiştir
+                  </button>
+                  <h2 data-explore-skip="true">Kaç dakika süre ayıralım?</h2>
+                  <span />
+                </div>
+                <div className="quadrant-grid hub-list" role="group" aria-label="Süre seçenekleri">
+                  {[
+                    { num: 1, label: "5 Dakika", desc: "Hızlı ısınma", value: 5 as const },
+                    { num: 2, label: "15 Dakika", desc: "Odaklı çalışma", value: 15 as const },
+                    { num: 3, label: "30 Dakika", desc: "Rahat deneme temposu", value: 30 as const },
+                    { num: 4, label: `${slot ? slot.base_minutes + slot.extra_minutes : 80} Dakika`, desc: "Tam sınav süresi", value: "full" as const },
+                  ].map(opt => (
+                    <button
+                      key={String(opt.value)}
+                      type="button"
+                      className={`quadrant-card ${(opt.value === "full" ? mode === "full" : mode === "short" && minutes === opt.value) ? "quadrant-card-primary" : ""}`}
+                      data-explore-summary={`${opt.label}, ${opt.desc}`}
+                      onClick={() => chooseWizardDuration(opt.value)}
+                    >
+                      <div className="quadrant-card-top" data-explore-skip="true">
+                        <span className="quadrant-num">{opt.num}</span>
                       </div>
-                      <label htmlFor={`coach-response-${result.question_id}`}>
-                        {result.coach_turns === 0 ? "Koça sor veya düşünceni yaz (isteğe bağlı)" : `Konuşmaya devam et (Tur ${result.coach_turns + 1} / 8)`}
-                      </label>
-                      <textarea
-                        id={`coach-response-${result.question_id}`}
-                        rows={2}
-                        placeholder="Örneğin: A ile C arasında kaldım, neden yanlış oldu?"
-                        value={coachResponse[result.question_id] ?? ""}
-                        maxLength={1000}
-                        onChange={event => setCoachResponse(current => ({ ...current, [result.question_id]: event.target.value }))}
-                        onKeyDown={event => {
-                          if (event.key === "Enter" && !event.shiftKey && !busy) {
-                            const draftMsg = (coachResponse[result.question_id] ?? "").trim();
-                            if (result.coach_turns === 0 || draftMsg) {
-                              event.preventDefault();
-                              void requestCoach(result.question_id, result.coach_turns + 1, draftMsg, true);
-                            }
-                          }
-                        }}
-                      />
-                      <div className="student-actions">
-                        <LocalDictation disabled={busy} onText={value => setCoachResponse(current => ({ ...current, [result.question_id]: value }))} />
-                        <button
-                          type="button"
-                          className="primary-action"
-                          disabled={busy || (result.coach_turns > 0 && !(coachResponse[result.question_id] ?? "").trim())}
-                          onClick={() => void requestCoach(result.question_id, result.coach_turns + 1, coachResponse[result.question_id] ?? "", true)}
-                        >
-                          {busy ? "Koç düşünüyor..." : result.coach_turns === 0 ? "Koçla konuşmayı başlat" : "Koça gönder"}
-                        </button>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="student-actions">
-                      <p className="source-note">Bu soru için 8 turluk koçluk sohbeti tamamlandı.</p>
-                      <button type="button" className="primary-action" onClick={() => selectTab("answer")}>Doğru cevabı gör</button>
-                      {safePos < visibleResults.length - 1 && (
-                        <button type="button" className="quiet-button" onClick={() => goReview(safePos + 1)}>Sonraki soruya geç</button>
-                      )}
-                    </div>
-                  )}
-                </>}
-              </section>
+                      <strong className="quadrant-title">{opt.label}</strong>
+                      <span className="quadrant-desc">{opt.desc}</span>
+                    </button>
+                  ))}
+                </div>
+              </>
+            ) : (
+              <div className="studio-card studio-confirm-card">
+                <span className="studio-badge" data-explore-skip="true">SON ADIM · HAZIR</span>
+                <h2>{selectedPack ? selectedPack.title : "AYT Tarih Denemesi"}</h2>
+                <p className="studio-confirm-meta" data-explore-skip="true">
+                  {selectedPack ? `${selectedPack.question_count} soru` : `${availability.session_question_count} soru`} ·{" "}
+                  {mode === "full" ? (slot ? slot.base_minutes + slot.extra_minutes : 80) : minutes} dakika
+                </p>
+                <div className="studio-confirm-actions">
+                  <button
+                    type="button"
+                    className="primary-action studio-giant-cta"
+                    disabled={busy || !selected || !slot || !confirmed}
+                    onClick={() => void startSession()}
+                  >
+                    {busy ? "Deneme açılıyor..." : "Denemeyi Başlat"}
+                  </button>
+                  <button type="button" className="quiet-button" disabled={busy} onClick={stepBackWizard}>
+                    ← Süreyi Değiştir
+                  </button>
+                </div>
+              </div>
             )}
-
-            {currentTab === "answer" && (
-              <section role="tabpanel" aria-label="Doğru cevap ve açıklama">
-                {result.correct_answer ? (
-                  <div className="notice">
-                    <p><strong>Doğru cevap:</strong> {result.correct_answer}</p>
-                    {result.explanation && <p>{result.explanation}</p>}
-                    <button type="button" className="quiet-button" onClick={() => speak(`Doğru cevap ${result.correct_answer}. ${result.explanation ?? ""}`)}>Açıklamayı dinle</button>
-                  </div>
-                ) : result.correct ? (
-                  <p className="notice">Bu soruyu doğru yanıtladın.</p>
-                ) : (
-                  <button type="button" className="primary-action" disabled={busy} onClick={() => void revealAnswer(result.question_id)}>
-                    {busy ? "Açılıyor..." : "Doğru cevabı ve açıklamayı göster"}
+          </section>
+        ) : exam.state === "active" && question ? (
+          /* AKTİF SORU SAHNESİ: Kaydırmasız 2 Sütunlu Sabit Kokpit */
+          <section className="cockpit-split clean-question-card" aria-labelledby="exam-question">
+            <div className="studio-card cockpit-stem-pane">
+              <div className="cockpit-audio-bar">
+                <button
+                  type="button"
+                  className="primary-action"
+                  aria-keyshortcuts="Alt+R"
+                  onClick={() => readUnitManual("stem", askAfterStem)}
+                >
+                  <span aria-hidden="true">▶ </span>Soruyu oku
+                </button>
+                <button
+                  type="button"
+                  className="quiet-button"
+                  aria-keyshortcuts="Alt+S"
+                  onClick={() => readAllChoices(askAfterChoices)}
+                >
+                  <span aria-hidden="true">☰ </span>Şıkları oku
+                </button>
+                {voiceStatus && (
+                  <button
+                    type="button"
+                    className="danger-button"
+                    aria-keyshortcuts="Alt+X"
+                    onClick={stopAllSpeech}
+                  >
+                    <span aria-hidden="true">■ </span>Durdur
                   </button>
                 )}
-              </section>
-            )}
+              </div>
 
-            {currentTab === "source" && (
-              <section className="exam-review-source" role="tabpanel" aria-label="Kaynak kanıtı">
-                {!cards ? (
-                  <button type="button" className="primary-action" disabled={busy} onClick={() => void openSource(result.question_id)}>
-                    {busy ? "Kanıt yükleniyor..." : "Kaynak kanıtını aç"}
-                  </button>
-                ) : cards.map((card, cardIndex) => (
-                  <div className="exam-source-card" key={`${card.source_id}-${cardIndex}`}>
-                    <p><strong>{card.source_title}</strong>{card.page != null ? ` · Sayfa ${card.page}` : ""}</p>
-                    <p>{card.quote}</p>
-                    <button type="button" className="quiet-button" onClick={() => speak(`${card.source_title}. ${card.page != null ? `Sayfa ${card.page}. ` : ""}${card.quote}`)}>Kanıtı dinle</button>
-                  </div>
-                ))}
-              </section>
-            )}
+              <div
+                id="exam-question"
+                className="practice-question cockpit-stem-scroll"
+                data-explore-skip="true"
+                onMouseEnter={() => scheduleHoverRead("stem", 160)}
+                onMouseLeave={() => cancelHoverRead(true)}
+              >
+                {renderQuestionBody(question.question)}
+              </div>
+            </div>
 
-            {currentTab === "retry" && !result.correct && (
-              <section className="exam-review-retry" role="tabpanel" aria-label="Yeniden dene">
-                {result.review_attempt ? (
-                  <p className="notice" role="status">
-                    <strong>Yeni seçimin:</strong> {result.review_attempt.choice_text} — {result.review_attempt.correct ? "doğru" : "yanlış"}. (İlk deneme puanın değişmedi.)
-                  </p>
-                ) : <>
-                  <fieldset>
-                    <legend>Yeni şıkkını seç (ilk puanın değişmez)</legend>
-                    {reviewQuestion.choices.map((choice, cIdx) => {
-                      const letter = "ABCDE"[cIdx] ?? String(cIdx + 1);
-                      return (
-                        <label className="learning-option" key={choice.id}>
-                          <input
-                            type="radio"
-                            name={`retry-${result.question_id}`}
-                            checked={(reviewChoices[result.question_id] ?? "") === choice.id}
-                            onChange={() => setReviewChoices(current => ({ ...current, [result.question_id]: choice.id }))}
-                          />
-                          <span className="choice-letter" aria-hidden="true">{letter}</span>
-                          <span>{choice.text}</span>
-                        </label>
-                      );
-                    })}
-                  </fieldset>
+            <div className="studio-card cockpit-choices-pane">
+              <fieldset className="cockpit-fieldset" disabled={busy || remaining === 0} aria-describedby="exam-question">
+                <legend className="sr-only">Şık seçin (A–E)</legend>
+                <div className="cockpit-choices-list">
+                  {question.choices.map((option, optionIndex) => {
+                    const letter = "ABCDE"[optionIndex] ?? String(optionIndex + 1);
+                    const checked = draft === option.id;
+                    return (
+                      <label
+                        className={`cockpit-choice ${checked ? "is-selected" : ""}`}
+                        key={option.id}
+                        data-explore-skip="true"
+                        onMouseEnter={() => scheduleHoverRead(`choice-${letter}`, 160)}
+                        onMouseLeave={() => cancelHoverRead(true)}
+                      >
+                        <input
+                          type="radio"
+                          name="exam-answer"
+                          checked={checked}
+                          onFocus={() => scheduleHoverRead(`choice-${letter}`, 30)}
+                          onChange={() => void saveAnswer(option.id)}
+                        />
+                        <span className="sr-only">Şık {letter}. </span>
+                        <span className="cockpit-choice-letter" aria-hidden="true">{letter}</span>
+                        <span className="cockpit-choice-text">{option.text}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </fieldset>
+
+              <div className="studio-action-dock">
+                <button
+                  type="button"
+                  className="quiet-button"
+                  disabled={busy || unsaved || index === 0}
+                  onClick={() => move(index - 1)}
+                >
+                  ← Önceki
+                </button>
+                {index < exam.questions.length - 1 ? (
                   <button
                     type="button"
                     className="primary-action"
-                    disabled={busy || !reviewChoices[result.question_id]}
-                    onClick={() => void saveReviewAttempt(result.question_id)}
+                    disabled={busy || unsaved}
+                    onClick={() => move(index + 1)}
                   >
-                    Yeni seçimimi kontrol et
+                    Sonraki →
                   </button>
-                </>}
+                ) : null}
+                <button
+                  type="button"
+                  className={index === exam.questions.length - 1 ? "primary-action" : "danger-button"}
+                  disabled={busy || unsaved}
+                  onClick={() => void finish()}
+                >
+                  Provayı bitir
+                </button>
+              </div>
+            </div>
+          </section>
+        ) : (
+          /* SONUÇ VE YAPAY ZEKÂ ÖĞRETMEN STÜDYOSU: Kaydırmasız 2 Sütunlu Sahne */
+          <section className="cockpit-split" aria-label="Deneme sonuçları ve öğretmen incelemesi">
+                {/* Sol Panel: Soru Özeti & Geçiş */}
+                <div className="studio-card cockpit-stem-pane">
+                  <div className="cockpit-review-head">
+                    <div className="studio-score-pills" data-explore-skip="true">
+                      <span className="score-pill is-good">{correctCount} Doğru</span>
+                      <span className="score-pill is-bad">{wrongCount} Yanlış</span>
+                      <span className="score-pill">{blankCount} Boş</span>
+                    </div>
+                    {missedCount > 0 && (
+                      <button
+                        type="button"
+                        className="quiet-button studio-pill"
+                        onClick={() => {
+                          setResultFilter(effectiveFilter === "missed" ? "all" : "missed");
+                          setReviewIndex(0);
+                        }}
+                      >
+                        {effectiveFilter === "missed" ? `Tüm Sorular (${allResults.length})` : `Sadece Yanlışlar (${missedCount})`}
+                      </button>
+                    )}
+                  </div>
+
+                  {result && reviewQuestion && (
+                    <>
+                      <div className="cockpit-audio-bar">
+                        <h2 className="studio-subhead" style={{ margin: 0 }}>
+                          Soru {originalIndex + 1} · {result.correct ? "Doğru" : result.answered ? "Yanlış" : "Boş"}
+                        </h2>
+                        <button type="button" className="quiet-button studio-pill" onClick={() => playReviewAudio("stem")}>
+                          ▶ Soruyu Dinle
+                        </button>
+                        {voiceStatus && (
+                          <button type="button" className="danger-button studio-pill" onClick={stop}>
+                            ■ Durdur
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="cockpit-stem-scroll" data-explore-skip="true">
+                        <div className="practice-question">{renderQuestionBody(reviewQuestion.question)}</div>
+                        <ol className="exam-review-choices" aria-label="Soru seçenekleri">
+                          {reviewQuestion.choices.map((choice, cIdx) => {
+                            const letter = "ABCDE"[cIdx] ?? String(cIdx + 1);
+                            const isSelected = exam.answers[result.question_id] === choice.id;
+                            return (
+                              <li key={choice.id}>
+                                <strong>{letter})</strong> {choice.text}
+                                {isSelected && <span className="choice-selected"> · Seçimin</span>}
+                              </li>
+                            );
+                          })}
+                        </ol>
+                      </div>
+
+                      <div className="studio-action-dock">
+                        <button type="button" className="quiet-button" disabled={safePos === 0} onClick={() => goReview(safePos - 1)}>
+                          ← Önceki Soru
+                        </button>
+                        <button
+                          type="button"
+                          className="primary-action"
+                          disabled={safePos >= visibleResults.length - 1}
+                          onClick={() => goReview(safePos + 1)}
+                        >
+                          Sonraki Soru →
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </div>
+
+                {/* Sağ Panel: Odaklı Tarih Öğretmeni Stüdyosu */}
+                {result && reviewQuestion && (
+                  <div className="studio-card cockpit-coach-pane">
+                    <div className="cockpit-coach-tabs" role="tablist" aria-label="İnceleme modu">
+                      {!result.correct && (
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={currentTab === "coach"}
+                          className={currentTab === "coach" ? "primary-action studio-pill" : "quiet-button studio-pill"}
+                          onClick={() => selectTab("coach")}
+                        >
+                          Tarih Öğretmeni
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={currentTab === "answer"}
+                        className={currentTab === "answer" ? "primary-action studio-pill" : "quiet-button studio-pill"}
+                        onClick={() => selectTab("answer")}
+                      >
+                        Doğru Cevap
+                      </button>
+                      {result.source_available && (
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={currentTab === "source"}
+                          className={currentTab === "source" ? "primary-action studio-pill" : "quiet-button studio-pill"}
+                          onClick={() => selectTab("source")}
+                        >
+                          MEB Kanıtı
+                        </button>
+                      )}
+                      {!result.correct && !result.answer_visible && (
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={currentTab === "retry"}
+                          className={currentTab === "retry" ? "primary-action studio-pill" : "quiet-button studio-pill"}
+                          onClick={() => selectTab("retry")}
+                        >
+                          Yeniden Dene
+                        </button>
+                      )}
+                    </div>
+
+                    {currentTab === "coach" && !result.correct && (
+                      <div className="cockpit-coach-body" role="tabpanel" aria-label="Tarih öğretmeni ile konuşma">
+                        {!result.source_available ? (
+                          <div className="studio-empty-center">
+                            <p>Bu soru için doğrulanmış MEB pasajı bulunmuyor; Doğru Cevap sekmesine geçebilirsin.</p>
+                          </div>
+                        ) : (
+                          <>
+                            <div className="coach-chat-thread cockpit-chat-scroll" aria-label="Öğretmen konuşması">
+                              {!coachHistoryItems.length ? (
+                                <div className="studio-empty-center" data-explore-skip="true">
+                                  <p>Takıldığın noktayı yaz, konuş veya doğrudan ipucu iste.</p>
+                                </div>
+                              ) : (
+                                coachHistoryItems.map((msg, msgIdx) => (
+                                  <div
+                                    key={`${result.question_id}-msg-${msgIdx}`}
+                                    className={`coach-chat-msg ${msg.role === "Öğrenci" ? "coach-chat-student" : "coach-chat-coach"}`}
+                                  >
+                                    <div className="coach-chat-meta" data-explore-skip="true">
+                                      <strong>{msg.role === "Öğrenci" ? "Sen" : "Tarih Öğretmeni"}</strong>
+                                      {msg.role === "Koç" && (
+                                        <button
+                                          type="button"
+                                          className="quiet-button studio-mini-btn"
+                                          onClick={() => speak(msg.content)}
+                                        >
+                                          ▶ Dinle
+                                        </button>
+                                      )}
+                                    </div>
+                                    <p data-explore-skip="true">{msg.content}</p>
+                                  </div>
+                                ))
+                              )}
+                            </div>
+
+                            {result.coach_turns < 8 ? (
+                              <div className="cockpit-chat-composer">
+                                <label className="sr-only" htmlFor={`coach-response-${result.question_id}`}>
+                                  Tarih öğretmenine sor veya yanıtla
+                                </label>
+                                <input
+                                  id={`coach-response-${result.question_id}`}
+                                  type="text"
+                                  placeholder={result.coach_turns === 0 ? "Örn: İki şık arasında kaldım (veya boş bırakıp İpucu İste)" : "Düşünceni yaz veya sesle söyle..."}
+                                  value={coachResponse[result.question_id] ?? ""}
+                                  maxLength={1000}
+                                  onChange={event =>
+                                    setCoachResponse(current => ({ ...current, [result.question_id]: event.target.value }))
+                                  }
+                                  onKeyDown={event => {
+                                    if (event.key === "Enter" && !busy) {
+                                      const draftMsg = (coachResponse[result.question_id] ?? "").trim();
+                                      if (result.coach_turns === 0 || draftMsg) {
+                                        event.preventDefault();
+                                        void requestCoach(result.question_id, result.coach_turns + 1, draftMsg, true);
+                                      }
+                                    }
+                                  }}
+                                />
+                                <LocalDictation
+                                  disabled={busy}
+                                  onText={value => setCoachResponse(current => ({ ...current, [result.question_id]: value }))}
+                                />
+                                <button
+                                  type="button"
+                                  className="primary-action"
+                                  disabled={busy || (result.coach_turns > 0 && !(coachResponse[result.question_id] ?? "").trim())}
+                                  onClick={() =>
+                                    void requestCoach(result.question_id, result.coach_turns + 1, coachResponse[result.question_id] ?? "", true)
+                                  }
+                                >
+                                  {busy ? "Düşünüyor..." : result.coach_turns === 0 && !(coachResponse[result.question_id] ?? "").trim() ? "İpucu İste" : "Gönder"}
+                                </button>
+                              </div>
+                            ) : (
+                              <div className="studio-action-dock">
+                                <button type="button" className="primary-action" onClick={() => selectTab("answer")}>
+                                  Doğru Cevabı Göster
+                                </button>
+                              </div>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    )}
+
+                    {currentTab === "answer" && (
+                      <div className="cockpit-coach-body" role="tabpanel" aria-label="Doğru cevap ve açıklama">
+                        {result.correct_answer ? (
+                          <div className="studio-summary-box">
+                            <p><strong>Doğru cevap:</strong> {result.correct_answer}</p>
+                            {result.explanation && <p>{result.explanation}</p>}
+                            <button
+                              type="button"
+                              className="primary-action"
+                              onClick={() => speak(`Doğru cevap ${result.correct_answer}. ${result.explanation ?? ""}`)}
+                            >
+                              ▶ Açıklamayı Dinle
+                            </button>
+                          </div>
+                        ) : result.correct ? (
+                          <div className="studio-empty-center">
+                            <p>Bu soruyu zaten doğru yanıtladın!</p>
+                          </div>
+                        ) : (
+                          <div className="studio-empty-center">
+                            <button
+                              type="button"
+                              className="primary-action"
+                              disabled={busy}
+                              onClick={() => void revealAnswer(result.question_id)}
+                            >
+                              {busy ? "Açılıyor..." : "Doğru Cevabı ve Açıklamayı Göster"}
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {currentTab === "source" && (
+                      <div className="cockpit-coach-body cockpit-chat-scroll" role="tabpanel" aria-label="MEB kaynak kanıtı">
+                        {!cards ? (
+                          <button type="button" className="primary-action" disabled={busy} onClick={() => void openSource(result.question_id)}>
+                            {busy ? "Yükleniyor..." : "MEB Kaynak Kanıtını Aç"}
+                          </button>
+                        ) : (
+                          cards.map((card, cardIndex) => (
+                            <div className="exam-source-card" key={`${card.source_id}-${cardIndex}`}>
+                              <p data-explore-skip="true">
+                                <strong>{card.source_title}</strong>
+                                {card.page != null ? ` · Sayfa ${card.page}` : ""}
+                              </p>
+                              <p data-explore-skip="true">{card.quote}</p>
+                              <button
+                                type="button"
+                                className="quiet-button studio-pill"
+                                onClick={() => speak(`${card.source_title}. ${card.page != null ? `Sayfa ${card.page}. ` : ""}${card.quote}`)}
+                              >
+                                ▶ Kanıtı Dinle
+                              </button>
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    )}
+
+                    {currentTab === "retry" && !result.correct && (
+                      <div className="cockpit-coach-body" role="tabpanel" aria-label="Yeniden dene">
+                        {result.review_attempt ? (
+                          <div className="studio-summary-box">
+                            <p>
+                              <strong>Yeni seçimin:</strong> {result.review_attempt.choice_text} —{" "}
+                              {result.review_attempt.correct ? "Doğru!" : "Yanlış."}
+                            </p>
+                          </div>
+                        ) : (
+                          <>
+                            <div className="cockpit-choices-list">
+                              {reviewQuestion.choices.map((choice, cIdx) => {
+                                const letter = "ABCDE"[cIdx] ?? String(cIdx + 1);
+                                const checked = (reviewChoices[result.question_id] ?? "") === choice.id;
+                                return (
+                                  <label className={`cockpit-choice ${checked ? "is-selected" : ""}`} key={choice.id}>
+                                    <input
+                                      type="radio"
+                                      name={`retry-${result.question_id}`}
+                                      checked={checked}
+                                      onChange={() => setReviewChoices(current => ({ ...current, [result.question_id]: choice.id }))}
+                                    />
+                                    <span className="cockpit-choice-letter" aria-hidden="true">{letter}</span>
+                                    <span className="cockpit-choice-text">{choice.text}</span>
+                                  </label>
+                                );
+                              })}
+                            </div>
+                            <button
+                              type="button"
+                              className="primary-action"
+                              disabled={busy || !reviewChoices[result.question_id]}
+                              onClick={() => void saveReviewAttempt(result.question_id)}
+                            >
+                              Seçimimi Kontrol Et
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
               </section>
-            )}
-          </>}
-        </section>;
-      })()}
-    </main>
-  </>;
+        )}
+      </main>
+    </div>
+  );
 }

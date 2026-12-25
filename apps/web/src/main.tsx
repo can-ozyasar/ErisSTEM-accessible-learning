@@ -18,7 +18,8 @@ import { ExamPractice } from "./ExamPractice";
 import { SetPractice } from "./SetPractice";
 import { VoiceCommandPanel } from "./VoiceCommandPanel";
 import { WritingSpace } from "./WritingSpace";
-import { ExploreSpeech } from "./ExploreSpeech";
+import { ExploreSpeech, emitContentPlayback } from "./ExploreSpeech";
+import { claimAudioChannel, releaseAudioChannel } from "./audio_arbiter";
 import { AccessibilitySettings } from "./AccessibilitySettings";
 import { EntryPortal, PortalNav, TeacherHome } from "./EntryPortal";
 import { VoiceCaneProvider } from "./VoiceCane";
@@ -74,6 +75,7 @@ function Reader({ documentId, onBack }: { documentId: string; onBack: () => void
   const main = useRef<HTMLElement>(null);
   const approvedAudio = useRef<HTMLAudioElement | null>(null);
   const approvedAudioUrl = useRef<string | null>(null);
+  const arbiterToken = useRef<number | null>(null);
   const requestSerial = useRef(0);
   const navigationCursor = useRef({ heading: -1, formula: -1 });
   useEffect(() => {
@@ -88,18 +90,33 @@ function Reader({ documentId, onBack }: { documentId: string; onBack: () => void
   useEffect(() => { if (content) main.current?.querySelector<HTMLElement>("h1")?.focus(); }, [content]);
   useEffect(() => { if (studyMode) studyHeading.current?.focus(); }, [studyMode, currentUnit]);
   useEffect(() => { if (answerVisible) answerHeading.current?.focus(); }, [answerVisible]);
-  useEffect(() => () => { requestSerial.current += 1; approvedAudio.current?.pause(); if (approvedAudioUrl.current) URL.revokeObjectURL(approvedAudioUrl.current); }, []);
-  const stop = useCallback(() => {
+  useEffect(() => () => {
+    requestSerial.current += 1;
+    approvedAudio.current?.pause();
+    if (approvedAudioUrl.current) URL.revokeObjectURL(approvedAudioUrl.current);
+    if (arbiterToken.current !== null) {
+      releaseAudioChannel(arbiterToken.current);
+      arbiterToken.current = null;
+    }
+    emitContentPlayback(false);
+  }, []);
+  const stopInternal = useCallback((releaseArbiter: boolean) => {
     requestSerial.current += 1;
     approvedAudio.current?.pause();
     approvedAudio.current = null;
     if (approvedAudioUrl.current) URL.revokeObjectURL(approvedAudioUrl.current);
     approvedAudioUrl.current = null;
+    if (releaseArbiter && arbiterToken.current !== null) {
+      releaseAudioChannel(arbiterToken.current);
+      arbiterToken.current = null;
+    }
+    emitContentPlayback(false);
     setPlaybackUrl(null);
     setPaused(false);
     setIsPlaying(false);
     setSpeechStatus("Sesli okuma durduruldu.");
   }, []);
+  const stop = useCallback(() => stopInternal(true), [stopInternal]);
   const speak = useCallback(async (index = currentUnit) => {
     const unit = plan?.plan.units[index];
     if (!unit || !content) return;
@@ -110,70 +127,92 @@ function Reader({ documentId, onBack }: { documentId: string; onBack: () => void
     approvedAudioUrl.current = null;
     setPlaybackUrl(null);
     setPaused(false);
+    const claimed = claimAudioChannel("content", () => stopInternal(false), unit.spoken_text || unit.navigation_label);
+    if (claimed === null) return;
+    arbiterToken.current = claimed;
+    emitContentPlayback(true);
+    const releaseIfMine = () => {
+      if (arbiterToken.current === claimed) {
+        releaseAudioChannel(claimed);
+        arbiterToken.current = null;
+      }
+      emitContentPlayback(false);
+    };
     try {
-    const response = await fetch(`${API}/v1/student/documents/${encodeURIComponent(content.id)}/audio/${encodeURIComponent(unit.id)}`, { headers: { "X-Role": "student" } });
-      if (serial !== requestSerial.current) return;
+      const response = await fetch(`${API}/v1/student/documents/${encodeURIComponent(content.id)}/audio/${encodeURIComponent(unit.id)}`, { headers: { "X-Role": "student" } });
+      if (serial !== requestSerial.current || arbiterToken.current !== claimed) return;
       if (response.ok) {
         const url = URL.createObjectURL(await response.blob());
-        if (serial !== requestSerial.current) { URL.revokeObjectURL(url); return; }
+        if (serial !== requestSerial.current || arbiterToken.current !== claimed) { URL.revokeObjectURL(url); return; }
         const audio = new Audio(url);
         audio.playbackRate = rate;
         approvedAudio.current = audio;
         approvedAudioUrl.current = url;
         setPlaybackUrl(url);
         audio.onplay = () => { setIsPlaying(true); setSpeechStatus(`${unit.navigation_label} onaylı sesle okunuyor.`); };
-        audio.onended = () => { if (serial === requestSerial.current) { setIsPlaying(false); setSpeechStatus(`${unit.navigation_label} tamamlandı. Ses denetiminden yeniden oynatabilirsiniz.`); } };
-        audio.onerror = () => { setIsPlaying(false); setSpeechStatus("Onaylı ses dosyası oynatılamadı."); };
+        audio.onended = () => { if (serial === requestSerial.current) { releaseIfMine(); setIsPlaying(false); setSpeechStatus(`${unit.navigation_label} tamamlandı.`); } };
+        audio.onerror = () => { releaseIfMine(); setIsPlaying(false); setSpeechStatus("Onaylı ses dosyası oynatılamadı."); };
         await audio.play();
         return;
       }
-      if (response.status !== 404) { setSpeechStatus("Onaylı ses hizmeti yanıt vermedi; otomatik yedeğe geçilmedi."); return; }
-    } catch { if (serial !== requestSerial.current) return; setSpeechStatus("Ses hizmetine erişilemedi veya ses oynatılamadı. Tekrar deneyin."); return; }
+      if (response.status !== 404) { releaseIfMine(); setSpeechStatus("Onaylı ses hizmeti yanıt vermedi."); return; }
+    } catch { if (serial !== requestSerial.current) return; releaseIfMine(); setSpeechStatus("Ses hizmetine erişilemedi. Tekrar deneyin."); return; }
     try {
       const localResponse = await fetch(`${API}/v1/student/documents/${encodeURIComponent(content.id)}/local-audio/${encodeURIComponent(unit.id)}`, { headers: { "X-Role": "student" } });
-      if (serial !== requestSerial.current) return;
+      if (serial !== requestSerial.current || arbiterToken.current !== claimed) return;
       if (localResponse.ok) {
         const url = URL.createObjectURL(await localResponse.blob());
-        if (serial !== requestSerial.current) { URL.revokeObjectURL(url); return; }
+        if (serial !== requestSerial.current || arbiterToken.current !== claimed) { URL.revokeObjectURL(url); return; }
         const audio = new Audio(url);
         audio.playbackRate = rate;
         approvedAudio.current = audio;
         approvedAudioUrl.current = url;
         setPlaybackUrl(url);
-        audio.onplay = () => { setIsPlaying(true); setSpeechStatus(`${unit.navigation_label} yerel Türkçe yapay sesle okunuyor.`); };
-        audio.onended = () => { if (serial === requestSerial.current) { setIsPlaying(false); setSpeechStatus(`${unit.navigation_label} tamamlandı. Ses denetiminden yeniden oynatabilirsiniz.`); } };
-        audio.onerror = () => { setIsPlaying(false); setSpeechStatus("Yerel ses dosyası oynatılamadı."); };
+        audio.onplay = () => { setIsPlaying(true); setSpeechStatus(`${unit.navigation_label} sesle okunuyor.`); };
+        audio.onended = () => { if (serial === requestSerial.current) { releaseIfMine(); setIsPlaying(false); setSpeechStatus(`${unit.navigation_label} tamamlandı.`); } };
+        audio.onerror = () => { releaseIfMine(); setIsPlaying(false); setSpeechStatus("Ses dosyası oynatılamadı."); };
         await audio.play();
         return;
       }
-      if (localResponse.status !== 503 && localResponse.status !== 404) { setSpeechStatus("Yerel ses hizmeti yanıt vermedi; otomatik yedeğe geçilmedi."); return; }
-    } catch { if (serial !== requestSerial.current) return; setSpeechStatus("Yerel Türkçe ses hizmetine erişilemedi. Tekrar deneyin."); return; }
-    if (serial === requestSerial.current) setSpeechStatus("Yerel ses kullanılamıyor. Metni ekran okuyucunuzla inceleyebilirsiniz.");
-  }, [content, currentUnit, plan, rate]);
+      if (localResponse.status !== 503 && localResponse.status !== 404) { releaseIfMine(); setSpeechStatus("Ses hizmeti yanıt vermedi."); return; }
+    } catch { if (serial !== requestSerial.current) return; releaseIfMine(); setSpeechStatus("Ses hizmetine erişilemedi. Tekrar deneyin."); return; }
+    if (serial === requestSerial.current) { releaseIfMine(); setSpeechStatus("Ses kullanılamıyor. Metni ekran okuyucunuzla inceleyebilirsiniz."); }
+  }, [content, currentUnit, plan, rate, stopInternal]);
   const speakTableCell = useCallback(async (spoken: string | null, label: string) => {
     stop();
     if (!spoken) { setSpeechStatus("Bu hücrede desteklenmeyen bir işaret var; yanlış okunuş üretilmedi. Ekran okuyucunuzla kaynak metni inceleyin."); return; }
     const serial = requestSerial.current;
+    const claimed = claimAudioChannel("content", () => stopInternal(false), spoken);
+    if (claimed === null) return;
+    arbiterToken.current = claimed;
+    emitContentPlayback(true);
+    const releaseIfMine = () => {
+      if (arbiterToken.current === claimed) {
+        releaseAudioChannel(claimed);
+        arbiterToken.current = null;
+      }
+      emitContentPlayback(false);
+    };
     try {
       const response = await fetch(`${API}/v1/student/interface-speech`, {
         method: "POST", headers: { "Content-Type": "application/json", "X-Role": "student" },
         body: JSON.stringify({ text: spoken }),
       });
-      if (serial !== requestSerial.current) return;
+      if (serial !== requestSerial.current || arbiterToken.current !== claimed) return;
       if (!response.ok) throw new Error("tts");
       const url = URL.createObjectURL(await response.blob());
-      if (serial !== requestSerial.current) { URL.revokeObjectURL(url); return; }
+      if (serial !== requestSerial.current || arbiterToken.current !== claimed) { URL.revokeObjectURL(url); return; }
       const audio = new Audio(url);
       audio.playbackRate = rate;
       approvedAudio.current = audio;
       approvedAudioUrl.current = url;
       setPlaybackUrl(url);
-      audio.onplay = () => { setIsPlaying(true); setSpeechStatus(`${label} yerel sesle okunuyor.`); };
-      audio.onended = () => { if (serial === requestSerial.current) { setIsPlaying(false); setSpeechStatus("Hücre okundu."); } };
-      audio.onerror = () => { if (serial === requestSerial.current) { setIsPlaying(false); setSpeechStatus("Hücre seslendirilemedi."); } };
+      audio.onplay = () => { setIsPlaying(true); setSpeechStatus(`${label} sesle okunuyor.`); };
+      audio.onended = () => { if (serial === requestSerial.current) { releaseIfMine(); setIsPlaying(false); setSpeechStatus("Hücre okundu."); } };
+      audio.onerror = () => { if (serial === requestSerial.current) { releaseIfMine(); setIsPlaying(false); setSpeechStatus("Hücre seslendirilemedi."); } };
       await audio.play();
-    } catch { if (serial === requestSerial.current) setSpeechStatus("Yerel ses kullanılamıyor. Hücre metnini ekran okuyucunuzla inceleyin."); }
-  }, [rate, stop]);
+    } catch { if (serial === requestSerial.current) { releaseIfMine(); setSpeechStatus("Ses kullanılamıyor. Hücre metnini ekran okuyucunuzla inceleyin."); } }
+  }, [rate, stop, stopInternal]);
   const togglePause = () => {
     if (approvedAudio.current) { if (paused) void approvedAudio.current.play(); else approvedAudio.current.pause(); }
     setPaused(!paused);

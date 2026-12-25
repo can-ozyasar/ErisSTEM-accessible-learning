@@ -1,49 +1,75 @@
+import { useEffect } from "react";
 import { useVoiceCaneScreen } from "./VoiceCane";
 
 const DESTINATIONS = [
   {
+    num: 1,
+    position: "Sol Üst · 1",
     view: "exam" as const,
-    title: "AYT Tarih denemesi",
-    description: "Denemeler, çıkmış sorular ve tarama testlerini sesle çöz.",
-    spokenLabel: "Tarih denemesi çöz",
+    title: "AYT Tarih Denemesi",
+    description: "Denemeler, çıkmış sorular ve yapay zekâ tarih öğretmeni",
+    spokenLabel: "1 numara, sol üst: AYT Tarih Denemesi çöz",
     primary: true,
   },
   {
-    view: "question-bank" as const,
-    title: "Tarih soru bankası",
-    description: "Konu seç, soruyu adım adım çöz ve koçla konuş.",
-    spokenLabel: "Tarih soru bankasını aç",
-    primary: false,
-  },
-  {
+    num: 2,
+    position: "Sağ Üst · 2",
     view: "history" as const,
-    title: "MEB Tarih Kitaplığı (9–12 & Özet)",
-    description: "9, 10, 11, 12. sınıf MEB kitapları ve AYT özetlerini sürekli sesli akışla dinle, ara ve yer imi ekle.",
-    spokenLabel: "MEB tarih kitaplığını aç",
+    title: "MEB Tarih Kitaplığı",
+    description: "9–12. sınıf ders kitaplarını ve özetleri sesli dinle",
+    spokenLabel: "2 numara, sağ üst: Millî Eğitim Tarih Kitaplığını aç",
     primary: false,
   },
   {
+    num: 3,
+    position: "Sol Alt · 3",
     view: "progress" as const,
-    title: "Gelişimim ve Raporum",
-    description: "Deneme başarın, hata defterin, sesli gelişim özetin ve kayıtlı yer imlerin.",
-    spokenLabel: "Gelişimimi ve raporumu aç",
+    title: "Gelişimim ve Hata Defterim",
+    description: "Sesli başarı özetin, yanlışların ve yer imlerin",
+    spokenLabel: "3 numara, sol alt: Gelişimimi ve hata defterimi aç",
     primary: false,
   },
   {
+    num: 4,
+    position: "Sağ Alt · 4",
     view: "writing" as const,
-    title: "Braille ile yaz",
-    description: "Kısa notunu taslakla ve dinle.",
-    spokenLabel: "Braille ile not yaz",
+    title: "Sesli & Braille Not Defteri",
+    description: "Kısa ders notlarını yaz ve sesli dinle",
+    spokenLabel: "4 numara, sağ alt: Sesli ve Braille not defterini aç",
     primary: false,
   },
 ] as const;
 
-export function StudentLibrary({ onNavigate }: { onNavigate: (view: "history" | "question-bank" | "writing" | "exam" | "progress") => void }) {
+export function StudentLibrary({
+  onNavigate,
+}: {
+  onNavigate: (view: "history" | "question-bank" | "writing" | "exam" | "progress") => void;
+}) {
+  useEffect(() => {
+    const onNumberKey = (event: KeyboardEvent) => {
+      if (event.altKey || event.ctrlKey || event.metaKey) return;
+      const active = document.activeElement;
+      if (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement || active instanceof HTMLSelectElement) {
+        return;
+      }
+      const idx = ["1", "2", "3", "4"].indexOf(event.key);
+      if (idx >= 0 && DESTINATIONS[idx]) {
+        event.preventDefault();
+        onNavigate(DESTINATIONS[idx].view);
+      }
+    };
+    window.addEventListener("keydown", onNumberKey);
+    return () => window.removeEventListener("keydown", onNumberKey);
+  }, [onNavigate]);
+
   useVoiceCaneScreen({
     screenId: "student-hub",
-    arrivalMessage: "Ana menüdesin. Tarih denemesi, soru bankası, MEB tarih kitaplığı, gelişim raporu veya Braille not alma açabilirsin.",
-    whereAmI: () => "Şu anda ana menü sayfasındasın. Bu sayfa çalışmak istediğin bölümü seçmen içindir. Burada deneme çözebilir, soru bankasına girebilir, Millî Eğitim tarih kitaplarını dinleyebilir, gelişim raporuna bakabilir veya Braille ile not yazabilirsin. Şunları diyebilirsin: denemeyi aç, tarih kitabını aç, gelişimimi aç veya Braille ile yaz.",
-    whatCanIDo: () => "Denemeyi aç, soru bankasını aç, tarih kitaplığını aç, gelişimimi aç veya Braille ile yaz diyebilirsin.",
+    arrivalMessage:
+      "Ana menüdesin. Ekranda kaydırmasız dört sabit köşe var: 1 Tarih Denemesi, 2 Tarih Kitaplığı, 3 Gelişimim, 4 Not Defteri.",
+    whereAmI: () =>
+      "Şu anda ana menüdesin. Sayfada kaydırma yoktur; dört ana bölüm ekranın dört köşesindedir. 1 veya sol üst Tarih Denemesi, 2 veya sağ üst Millî Eğitim Tarih Kitaplığı, 3 veya sol alt Gelişimim, 4 veya sağ alt Not Defteri. Numaraya basabilir veya denemeyi aç, tarih kitabını aç diyebilirsin.",
+    whatCanIDo: () =>
+      "1 ile 4 arası tuşa basabilir ya da denemeyi aç, tarih kitabını aç, gelişimimi aç veya not defterini aç diyebilirsin.",
     examples: ["denemeyi aç", "tarih kitabını aç", "gelişimimi aç", "neredeyim"],
     available: ["open_exam", "open_bank", "open_history", "open_progress", "open_writing"],
     onCommand: command => {
@@ -55,31 +81,36 @@ export function StudentLibrary({ onNavigate }: { onNavigate: (view: "history" | 
     },
   });
 
-  return <>
-    <a className="skip" href="#student-main">Ana içeriğe geç</a>
-    <header className="site-header">
-      <div className="site-header-inner">
-        <p className="brand">Eriş<span>STEM</span></p>
-        <p className="site-header-context">Öğrenci alanı</p>
-      </div>
-    </header>
-    <main id="student-main" className="student-shell student-hub">
-      <h1 tabIndex={-1}>Ne çalışmak istersin?</h1>
-
-      <nav className="hub-list" aria-label="Çalışma alanları">
-        {DESTINATIONS.map(item => (
-          <button
-            key={item.view}
-            type="button"
-            className={`hub-card ${item.primary ? "hub-card-primary" : ""}`}
-            data-explore-summary={item.spokenLabel}
-            onClick={() => onNavigate(item.view)}
-          >
-            <strong>{item.title}</strong>
-            <span>{item.description}</span>
-          </button>
-        ))}
-      </nav>
-    </main>
-  </>;
+  return (
+    <div className="studio-viewport">
+      <a className="skip" href="#student-main">Ana içeriğe geç</a>
+      <header className="studio-topbar">
+        <div className="studio-topbar-inner">
+          <p className="brand" data-explore-skip="true">Eriş<span>STEM</span></p>
+          <h1 tabIndex={-1} className="studio-topbar-title">Ne çalışmak istersin?</h1>
+          <span className="studio-topbar-hint" data-explore-skip="true">1–4 tuşları · Sabit 4 Köşe</span>
+        </div>
+      </header>
+      <main id="student-main" className="studio-stage">
+        <nav className="quadrant-grid hub-list" aria-label="Çalışma alanları">
+          {DESTINATIONS.map(item => (
+            <button
+              key={item.view}
+              type="button"
+              className={`quadrant-card ${item.primary ? "quadrant-card-primary" : ""}`}
+              data-explore-summary={item.spokenLabel}
+              onClick={() => onNavigate(item.view)}
+            >
+              <div className="quadrant-card-top" data-explore-skip="true">
+                <span className="quadrant-num">{item.num}</span>
+                <span className="quadrant-pos">{item.position}</span>
+              </div>
+              <strong className="quadrant-title">{item.title}</strong>
+              <span className="quadrant-desc">{item.description}</span>
+            </button>
+          ))}
+        </nav>
+      </main>
+    </div>
+  );
 }

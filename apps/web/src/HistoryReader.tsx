@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { claimAudioChannel, releaseAudioChannel, updateAudioCaption } from "./audio_arbiter";
 import { emitContentPlayback, EXPLORE_READ_EVENT } from "./ExploreSpeech";
 import { fetchAudio } from "./audio_cache";
 import { useVoiceCaneScreen } from "./VoiceCane";
@@ -51,10 +52,10 @@ const labels: Record<string, string> = {
   paragraph: "Metin",
   visual: "Görsel",
   qr_code: "Karekod",
-  question_or_instruction: "Soru veya yönerge",
-  worksheet_label: "Çalışma alanı",
+  question_or_instruction: "Soru",
+  worksheet_label: "Etkinlik",
   citation: "Kaynakça",
-  external_link: "Dış bağlantı",
+  external_link: "Bağlantı",
 };
 
 export function HistoryReader({
@@ -68,15 +69,15 @@ export function HistoryReader({
   initialPage?: number;
   initialSearch?: string;
 }) {
-  const savedLast = useRef(loadLastPosition());
   const [books, setBooks] = useState<Book[]>([]);
-  const [bookId, setBookId] = useState<string>(initialBookId || savedLast.current?.bookId || "tarih-9");
-  const [pageNumber, setPageNumber] = useState<number>(initialPage || savedLast.current?.page || 14);
+  const [bookId, setBookId] = useState<string>(() => initialBookId || loadLastPosition()?.bookId || "tarih-9");
+  const [pageNumber, setPageNumber] = useState<number>(() => initialPage || loadLastPosition()?.page || 14);
   const [page, setPage] = useState<Page | null>(null);
   const [selectedId, setSelectedId] = useState("");
-  const [status, setStatus] = useState("MEB tarih kitaplığı yükleniyor.");
-  const [audioUrl, setAudioUrl] = useState<string | null>(null);
+  const [isPlaying, setIsPlaying] = useState(false);
   const [continuousMode, setContinuousMode] = useState(false);
+  const [showVisualScan, setShowVisualScan] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(Boolean(initialSearch));
   const [speed, setSpeed] = useState<number>(() => {
     try {
       const saved = Number(window.localStorage.getItem("eristem:history-speed"));
@@ -89,15 +90,17 @@ export function HistoryReader({
   const [searchResults, setSearchResults] = useState<SearchHit[]>([]);
   const [searching, setSearching] = useState(false);
   const [bookmarks, setBookmarks] = useState<ReadingBookmark[]>(() => listBookmarks());
-  const [answer, setAnswer] = useState("");
-  const [showEvidence, setShowEvidence] = useState(false);
 
   const audio = useRef<HTMLAudioElement | null>(null);
   const currentUrl = useRef<string | null>(null);
   const selection = useRef(0);
+  const arbiterToken = useRef<number | null>(null);
   const playbackActive = useRef(false);
   const continuousRef = useRef(false);
   const speedRef = useRef(speed);
+  const speakNextRef = useRef<
+    ((region: Region | null, keepContinuous?: boolean, existingClaim?: number) => Promise<void>) | null
+  >(null);
 
   useEffect(() => {
     continuousRef.current = continuousMode;
@@ -114,12 +117,12 @@ export function HistoryReader({
   }, [speed]);
 
   const setPlayback = useCallback((active: boolean) => {
+    setIsPlaying(active);
     if (playbackActive.current === active) return;
     playbackActive.current = active;
     emitContentPlayback(active);
   }, []);
 
-  // Load all 5 MEB books
   useEffect(() => {
     const controller = new AbortController();
     void fetch(`${API}/v1/history/books`, { signal: controller.signal })
@@ -136,19 +139,15 @@ export function HistoryReader({
           setPageNumber(match.default_page);
         }
       })
-      .catch(() => {
-        if (!controller.signal.aborted) setStatus("MEB tarih kitapları sunucuda bulunamadı.");
-      });
+      .catch(() => undefined);
     return () => controller.abort();
   }, [bookId]);
 
   const book = books.find(b => b.id === bookId) ?? books[0] ?? null;
 
-  // Load current page of active book
   useEffect(() => {
     if (!bookId) return;
     const controller = new AbortController();
-    setStatus(`Sayfa ${pageNumber} yükleniyor.`);
     void fetch(`${API}/v1/history/books/${encodeURIComponent(bookId)}/pages/${pageNumber}`, {
       signal: controller.signal,
     })
@@ -159,33 +158,16 @@ export function HistoryReader({
       .then(value => {
         if (controller.signal.aborted) return;
         setPage(value);
-        setSelectedId("");
-        setShowEvidence(false);
-        setAnswer("");
-        setStatus(`${value.regions.length} erişilebilir bölüm hazır.`);
+        const firstReadable = value.regions.find(r => Boolean(r.spoken_text || r.text) && r.kind !== "external_link") ?? value.regions[0];
+        setSelectedId(firstReadable?.id ?? "");
         const activeBook = books.find(b => b.id === bookId);
         if (activeBook) recordReadingVisit(activeBook.id, activeBook.short_title, pageNumber);
       })
-      .catch(() => {
-        if (!controller.signal.aborted) setStatus("Sayfa yüklenemedi.");
-      });
+      .catch(() => undefined);
     return () => controller.abort();
   }, [bookId, pageNumber, books]);
 
-  useEffect(
-    () => () => {
-      selection.current++;
-      continuousRef.current = false;
-      audio.current?.pause();
-      if (currentUrl.current) URL.revokeObjectURL(currentUrl.current);
-      setPlayback(false);
-    },
-    [setPlayback],
-  );
-
-  const selected = page?.regions.find(region => region.id === selectedId) ?? null;
-
-  const clearAudio = useCallback(() => {
+  const clearAudioInternal = useCallback((releaseArbiter: boolean) => {
     selection.current++;
     continuousRef.current = false;
     setContinuousMode(false);
@@ -193,135 +175,147 @@ export function HistoryReader({
     audio.current = null;
     if (currentUrl.current) URL.revokeObjectURL(currentUrl.current);
     currentUrl.current = null;
-    setAudioUrl(null);
+    if (releaseArbiter && arbiterToken.current !== null) {
+      releaseAudioChannel(arbiterToken.current);
+      arbiterToken.current = null;
+    }
     setPlayback(false);
   }, [setPlayback]);
+
+  const clearAudio = useCallback(() => {
+    clearAudioInternal(true);
+  }, [clearAudioInternal]);
+
+  useEffect(() => () => clearAudioInternal(true), [clearAudioInternal]);
+
+  const readableRegions = (page?.regions ?? []).filter(r => Boolean(r.text || r.spoken_text));
+  const selected = readableRegions.find(region => region.id === selectedId) ?? readableRegions[0] ?? null;
+  const selectedIndex = selected ? readableRegions.findIndex(r => r.id === selected.id) : -1;
 
   const choose = useCallback(
     (region: Region) => {
       clearAudio();
       setSelectedId(region.id);
-      setShowEvidence(false);
-      setAnswer("");
     },
     [clearAudio],
   );
 
   const speak = useCallback(
-    async (region: Region | null = selected, keepContinuous = false) => {
+    async (region: Region | null = selected, keepContinuous = false, existingClaim?: number) => {
       if (!region?.spoken_text) return;
       const serial = ++selection.current;
       audio.current?.pause();
       if (currentUrl.current) URL.revokeObjectURL(currentUrl.current);
       currentUrl.current = null;
-      setAudioUrl(null);
       setSelectedId(region.id);
       if (!keepContinuous) {
         continuousRef.current = false;
         setContinuousMode(false);
       }
+
+      const claimed =
+        existingClaim ??
+        claimAudioChannel(
+          "content",
+          () => clearAudioInternal(false),
+          region.text || region.spoken_text,
+        );
+      if (claimed === null) return;
+      arbiterToken.current = claimed;
+      updateAudioCaption(claimed, region.text || region.spoken_text);
       setPlayback(true);
-      setStatus("Yerel Türkçe ses hazırlanıyor.");
+
       try {
         const data = await fetchAudio(
           `history:${bookId}:${pageNumber}:${region.id}:${region.spoken_text}`,
           `${API}/v1/history/books/${encodeURIComponent(bookId)}/pages/${pageNumber}/regions/${region.id}/audio`,
         );
         const url = URL.createObjectURL(new Blob([data.slice(0)], { type: "audio/wav" }));
-        if (serial !== selection.current) {
+        if (serial !== selection.current || arbiterToken.current !== claimed) {
           URL.revokeObjectURL(url);
           return;
         }
         currentUrl.current = url;
-        setAudioUrl(url);
         const player = new Audio(url);
         player.playbackRate = speedRef.current;
         audio.current = player;
         player.onended = () => {
-          if (serial !== selection.current) return;
-          if (continuousRef.current && page?.regions.length) {
-            const idx = page.regions.findIndex(r => r.id === region.id);
-            const nextReadable = page.regions
+          if (serial !== selection.current || arbiterToken.current !== claimed) return;
+          if (continuousRef.current && readableRegions.length) {
+            const idx = readableRegions.findIndex(r => r.id === region.id);
+            const nextReadable = readableRegions
               .slice(idx + 1)
               .find(r => Boolean(r.spoken_text) && r.kind !== "external_link");
             if (nextReadable) {
-              void speak(nextReadable, true);
+              void speakNextRef.current?.(nextReadable, true, claimed);
               return;
             }
-            continuousRef.current = false;
-            setContinuousMode(false);
-            setPlayback(false);
-            setStatus(`Sayfa ${pageNumber} baştan sona okundu. Sonraki sayfaya geçebilirsiniz.`);
-            return;
+          }
+          continuousRef.current = false;
+          setContinuousMode(false);
+          if (arbiterToken.current === claimed) {
+            releaseAudioChannel(claimed);
+            arbiterToken.current = null;
           }
           setPlayback(false);
-          setStatus("Bölüm okundu.");
         };
         player.onerror = () => {
           if (serial === selection.current) {
             continuousRef.current = false;
             setContinuousMode(false);
+            if (arbiterToken.current === claimed) {
+              releaseAudioChannel(claimed);
+              arbiterToken.current = null;
+            }
             setPlayback(false);
-            setStatus("Yerel ses kullanılamadı. Metin ekran okuyucuyla erişilebilir.");
           }
         };
         await player.play();
-        if (serial === selection.current) {
-          setStatus(
-            continuousRef.current
-              ? `Sürekli akış (${speedRef.current}x): Bölüm ${region.reading_order} okunuyor.`
-              : `Seçili bölüm (${speedRef.current}x) okunuyor.`,
-          );
-        }
       } catch {
         if (serial === selection.current) {
           continuousRef.current = false;
           setContinuousMode(false);
+          if (arbiterToken.current === claimed) {
+            releaseAudioChannel(claimed);
+            arbiterToken.current = null;
+          }
           setPlayback(false);
-          setStatus("Yerel ses kullanılamadı. Metin ekran okuyucuyla erişilebilir.");
         }
       }
     },
-    [bookId, page, pageNumber, selected, setPlayback],
+    [bookId, clearAudioInternal, pageNumber, readableRegions, selected, setPlayback],
   );
 
+  useEffect(() => {
+    speakNextRef.current = speak;
+  }, [speak]);
+
   const startContinuousPageRead = useCallback(() => {
-    if (!page?.regions.length) return;
-    const readable = page.regions.filter(r => Boolean(r.spoken_text) && r.kind !== "external_link");
-    if (!readable.length) {
-      setStatus("Bu sayfada seslendirilebilir metin bölümü bulunamadı.");
-      return;
-    }
-    const startFrom = selected && selected.spoken_text && selected.kind !== "external_link" ? selected : readable[0];
+    const playable = readableRegions.filter(r => Boolean(r.spoken_text) && r.kind !== "external_link");
+    if (!playable.length) return;
+    const startFrom = selected && selected.spoken_text && selected.kind !== "external_link" ? selected : playable[0];
     continuousRef.current = true;
     setContinuousMode(true);
     void speak(startFrom, true);
-  }, [page, selected, speak]);
+  }, [readableRegions, selected, speak]);
 
   const runSearch = useCallback(
     async (queryText: string) => {
       const q = queryText.trim();
       if (q.length < 2) {
         setSearchResults([]);
-        setStatus("Aramak için en az 2 harf yazın.");
         return;
       }
       setSearching(true);
-      setStatus(`"${q}" terimi kitapta aranıyor...`);
       try {
         const res = await fetch(
-          `${API}/v1/history/books/${encodeURIComponent(bookId)}/search?q=${encodeURIComponent(q)}&limit=12`,
+          `${API}/v1/history/books/${encodeURIComponent(bookId)}/search?q=${encodeURIComponent(q)}&limit=10`,
         );
         if (!res.ok) throw Error();
         const data = (await res.json()) as { results: SearchHit[] };
         setSearchResults(data.results);
-        setStatus(
-          data.results.length
-            ? `"${q}" için ${data.results.length} sayfada eşleşme bulundu.`
-            : `"${q}" bu kitapta bulunamadı; başka bir MEB kitabını seçebilirsiniz.`,
-        );
       } catch {
-        setStatus("Kitap araması yapılamadı.");
+        setSearchResults([]);
       } finally {
         setSearching(false);
       }
@@ -331,7 +325,9 @@ export function HistoryReader({
 
   useEffect(() => {
     if (initialSearch && initialSearch.trim().length >= 2) {
-      void runSearch(initialSearch);
+      queueMicrotask(() => {
+        void runSearch(initialSearch);
+      });
     }
   }, [initialSearch, runSearch]);
 
@@ -345,36 +341,28 @@ export function HistoryReader({
       setSearchResults([]);
       setBookId(found.id);
       setPageNumber(targetPage ?? found.default_page);
-      setStatus(`${found.title} açılıyor.`);
     },
     [books, clearAudio],
   );
 
   const saveCurrentBookmark = useCallback(() => {
     if (!book) return;
-    const snippet = selected?.text || selected?.spoken_text || page?.regions[0]?.text || `Sayfa ${pageNumber}`;
+    const snippet = selected?.text || selected?.spoken_text || `Sayfa ${pageNumber}`;
     const updated = addBookmark(book.id, book.short_title, pageNumber, snippet);
     setBookmarks(updated);
-    setStatus(`Yer imi kaydedildi: ${book.short_title}, sayfa ${pageNumber}.`);
-  }, [book, page, pageNumber, selected]);
+  }, [book, pageNumber, selected]);
 
   useEffect(() => {
     const readMarkedRegion = (event: Event) => {
       const id = (event as CustomEvent<{ id?: string }>).detail?.id;
-      const region = page?.regions.find(item => item.id === id);
+      const region = readableRegions.find(item => item.id === id);
       if (!region) return;
       choose(region);
       void speak(region);
     };
     window.addEventListener(EXPLORE_READ_EVENT, readMarkedRegion);
     return () => window.removeEventListener(EXPLORE_READ_EVENT, readMarkedRegion);
-  }, [choose, page, speak]);
-
-  const prompts = page?.regions.filter(region => region.kind === "question_or_instruction") ?? [];
-  const evidence =
-    page?.regions
-      .filter(region => region.reading_order < (selected?.reading_order ?? 0) && ["paragraph", "visual"].includes(region.kind))
-      .slice(-5) ?? [];
+  }, [choose, readableRegions, speak]);
 
   const go = useCallback(
     (value: number) => {
@@ -382,7 +370,7 @@ export function HistoryReader({
       clearAudio();
       setPage(null);
       setSelectedId("");
-      setStatus(`Sayfa ${value} yükleniyor.`);
+      setDrawerOpen(false);
       setPageNumber(value);
     },
     [book, clearAudio],
@@ -390,17 +378,22 @@ export function HistoryReader({
 
   const moveRegion = useCallback(
     (offset: number) => {
-      if (!page?.regions.length) return;
-      const current = page.regions.findIndex(region => region.id === selectedId);
-      const nextIndex = current < 0 ? 0 : Math.max(0, Math.min(page.regions.length - 1, current + offset));
-      const next = page.regions[nextIndex];
+      if (!readableRegions.length) return;
+      const nextIndex = selectedIndex < 0 ? 0 : Math.max(0, Math.min(readableRegions.length - 1, selectedIndex + offset));
+      const next = readableRegions[nextIndex];
       if (next) {
         choose(next);
         void speak(next);
       }
     },
-    [choose, page, selectedId, speak],
+    [choose, readableRegions, selectedIndex, speak],
   );
+
+  const cycleSpeed = () => {
+    const idx = SPEEDS.indexOf(speed as (typeof SPEEDS)[number]);
+    const next = SPEEDS[(idx + 1) % SPEEDS.length];
+    setSpeed(next);
+  };
 
   useEffect(() => {
     const onShortcut = (event: KeyboardEvent) => {
@@ -408,11 +401,7 @@ export function HistoryReader({
       const key = event.key.toLowerCase();
       if (key === "r") {
         event.preventDefault();
-        const region = selected ?? page?.regions[0] ?? null;
-        if (region) {
-          if (!selected) choose(region);
-          void speak(region);
-        }
+        if (selected) void speak(selected);
       } else if (key === "a") {
         event.preventDefault();
         startContinuousPageRead();
@@ -422,7 +411,6 @@ export function HistoryReader({
       } else if (key === "x") {
         event.preventDefault();
         clearAudio();
-        setStatus("Ses durduruldu.");
       } else if (key === "arrowleft" && pageNumber > 1) {
         event.preventDefault();
         go(pageNumber - 1);
@@ -439,27 +427,26 @@ export function HistoryReader({
     };
     window.addEventListener("keydown", onShortcut);
     return () => window.removeEventListener("keydown", onShortcut);
-  }, [book, choose, clearAudio, go, moveRegion, page, pageNumber, saveCurrentBookmark, selected, speak, startContinuousPageRead]);
+  }, [book, clearAudio, go, moveRegion, pageNumber, saveCurrentBookmark, selected, speak, startContinuousPageRead]);
 
-  const selectedIndex = page?.regions.findIndex(region => region.id === selectedId) ?? -1;
   const activeBookTitle = book?.short_title ?? "MEB Tarih Kitabı";
 
   useVoiceCaneScreen({
     screenId: `history-${bookId}-p-${pageNumber}`,
-    arrivalMessage: `${activeBookTitle}, sayfa ${pageNumber}. Sayfayı baştan sona dinlemek için baştan sona oku, kitap değiştirmek için onuncu sınıf veya inkılap kitabı diyebilirsin.`,
+    arrivalMessage: `${activeBookTitle}, sayfa ${pageNumber}. Dinlemek için baştan sona oku, kitap değiştirmek için onuncu sınıf veya inkılap kitabı diyebilirsin.`,
     whereAmI: () =>
-      `Şu anda Millî Eğitim tarih kitaplığı sayfasındasın, ${activeBookTitle}, ${pageNumber}. sayfadasın. Bu sayfa 9, 10, 11, 12. sınıf ders kitaplarını ve konu özetlerini sesli dinlemen içindir. Şunları diyebilirsin: baştan sona oku, sonraki sayfa, yer imi ekle, onuncu sınıf kitabı veya inkılap kitabı.`,
+      `Şu anda Millî Eğitim tarih kitaplığı ekranındasın, ${activeBookTitle}, ${pageNumber}. sayfadasın. Kaydırma yoktur; aktif bölüm tam ortadadır, ses denetimleri ise en alttadır. Baştan sona oku, sonraki bölüm, sonraki sayfa, yer imi ekle veya onuncu sınıf kitabı diyebilirsin.`,
     whatCanIDo: () =>
-      "Baştan sona oku, seçili bölümü oku, sonraki sayfa, yer imi ekle, onuncu sınıf kitabı, on birinci sınıf kitabı, inkılap kitabı veya konu özetleri diyebilirsin.",
-    examples: ["baştan sona oku", "yer imi ekle", "onuncu sınıf kitabı", "inkılap kitabı"],
+      "Baştan sona oku, sonraki bölüm, sonraki sayfa, yer imi ekle, onuncu sınıf kitabı, on birinci sınıf kitabı veya inkılap kitabı diyebilirsin.",
+    examples: ["baştan sona oku", "sonraki bölüm", "yer imi ekle", "inkılap kitabı"],
     available: [
       "back",
       "stop_audio",
       ...(book ? ["go_page" as const] : []),
       ...(book && pageNumber < book.page_count ? ["next_page" as const] : []),
       ...(pageNumber > 1 ? ["previous_page" as const] : []),
-      ...(page?.regions.length ? ["select_region" as const, "read_selected" as const] : []),
-      ...(page?.regions.length && selectedIndex < page.regions.length - 1 ? ["next_unit" as const] : []),
+      ...(readableRegions.length ? ["select_region" as const, "read_selected" as const] : []),
+      ...(readableRegions.length && selectedIndex < readableRegions.length - 1 ? ["next_unit" as const] : []),
       ...(selectedIndex > 0 ? ["previous_unit" as const] : []),
     ],
     supportsFreeText: true,
@@ -500,24 +487,18 @@ export function HistoryReader({
       else if (command.kind === "previous_page") go(pageNumber - 1);
       else if (command.kind === "go_page") {
         if (book && command.number <= book.page_count) go(command.number);
-        else setStatus("Kitapta o numarada sayfa yok.");
       } else if (command.kind === "next_unit") moveRegion(1);
       else if (command.kind === "previous_unit") moveRegion(-1);
       else if (command.kind === "select_region") {
-        const region = page?.regions[command.number - 1];
+        const region = readableRegions[command.number - 1];
         if (region) {
           choose(region);
           void speak(region);
-        } else setStatus("Bu sayfada o numarada bölüm yok.");
+        }
       } else if (command.kind === "read_selected") {
-        const region = selected ?? page?.regions[0];
-        if (region) {
-          if (!selected) choose(region);
-          void speak(region);
-        } else setStatus("Önce bir bölüm seçin.");
+        if (selected) void speak(selected);
       } else if (command.kind === "stop_audio") {
         clearAudio();
-        setStatus("Ses durduruldu.");
       } else if (command.kind === "back") {
         clearAudio();
         onBack();
@@ -528,35 +509,48 @@ export function HistoryReader({
   const bookBookmarks = bookmarks.filter(b => b.bookId === bookId);
 
   return (
-    <>
-      <a className="skip" href="#history-main">
-        İçeriğe geç
-      </a>
-      <header>
-        <p className="brand">
-          Eriş<span>STEM</span> · MEB Tarih Kitaplığı
-        </p>
+    <div className="studio-viewport">
+      <a className="skip" href="#history-main">İçeriğe geç</a>
+      <header className="studio-topbar">
+        <div className="studio-topbar-inner">
+          <button
+            className="studio-back-btn"
+            type="button"
+            onClick={() => {
+              clearAudio();
+              onBack();
+            }}
+          >
+            ← Ana menü
+          </button>
+          <h1 tabIndex={-1} className="studio-topbar-title">
+            {book?.short_title ?? "MEB Tarih Kitaplığı"} · Sayfa {pageNumber} / {book?.page_count ?? "…"}
+          </h1>
+          <div className="studio-topbar-actions">
+            <button
+              type="button"
+              className="quiet-button studio-chip-btn"
+              aria-expanded={drawerOpen}
+              onClick={() => setDrawerOpen(v => !v)}
+            >
+              {drawerOpen ? "✕ Kapat" : `Ara & Yer İmi (${bookBookmarks.length})`}
+            </button>
+            <button
+              type="button"
+              className="quiet-button studio-chip-btn"
+              aria-pressed={showVisualScan}
+              onClick={() => setShowVisualScan(v => !v)}
+            >
+              {showVisualScan ? "Sade Metin" : "Sayfa Görseli"}
+            </button>
+          </div>
+        </div>
       </header>
-      <main id="history-main" className="history-shell">
-        <button
-          className="quiet-action"
-          type="button"
-          onClick={() => {
-            clearAudio();
-            onBack();
-          }}
-        >
-          ← Ana menü
-        </button>
-        <h1 tabIndex={-1}>{book?.title ?? "MEB Tarih Kitaplığı"}</h1>
-        {book?.summary && <p className="source-note">{book.summary}</p>}
-        <p className="status-banner history-status" role="status">
-          {status}
-        </p>
 
-        {/* 5 MEB Kitabı Seçici Raf */}
-        <section aria-label="MEB kitap seçimi" style={{ marginBottom: 14 }}>
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+      <main id="history-main" className="studio-stage studio-reader-stage">
+        {/* Sabit Üst Raf: 5 Kitap Seçici + Sayfa Geçişi */}
+        <div className="studio-reader-shelf">
+          <div className="studio-book-pills" role="group" aria-label="MEB kitap seçimi">
             {books.map(item => {
               const active = item.id === bookId;
               return (
@@ -564,347 +558,197 @@ export function HistoryReader({
                   key={item.id}
                   type="button"
                   aria-pressed={active}
-                  className={active ? "primary-action" : "quiet-button"}
+                  className={active ? "primary-action studio-pill" : "quiet-button studio-pill"}
                   onClick={() => switchBook(item.id)}
-                  data-explore-summary={`${item.short_title}. ${item.page_count} sayfa. ${item.summary}`}
+                  data-explore-summary={`${item.short_title}, ${item.page_count} sayfa`}
                 >
-                  {item.short_title} ({item.page_count} s.)
+                  {item.short_title}
                 </button>
               );
             })}
           </div>
-        </section>
-
-        {/* Sayfa + Ünite + Arama Kontrolleri */}
-        <nav className="history-navigation" aria-label="Kitap sayfaları">
-          <button type="button" onClick={() => go(pageNumber - 1)} disabled={pageNumber <= 1}>
-            ← Önceki sayfa
-          </button>
-          <strong>
-            Sayfa {pageNumber}
-            <span aria-hidden="true"> / {book?.page_count ?? "…"}</span>
-          </strong>
-          <button type="button" onClick={() => go(pageNumber + 1)} disabled={!book || pageNumber >= book.page_count}>
-            Sonraki sayfa →
-          </button>
-
-          {book && book.units.length > 0 && (
-            <label style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-              <span>Üniteye atla:</span>
+          <div className="studio-page-stepper">
+            <button type="button" className="quiet-button studio-pill" onClick={() => go(pageNumber - 1)} disabled={pageNumber <= 1}>
+              ← Önceki Sayfa
+            </button>
+            {book && book.units.length > 0 && (
               <select
-                aria-label="Ünite veya tema seç"
+                aria-label="Üniteye atla"
+                className="studio-unit-select"
                 value=""
                 onChange={event => {
                   const target = Number(event.target.value);
                   if (target > 0) go(target);
                 }}
               >
-                <option value="">Bölüm seçin ({book.units.length})</option>
+                <option value="">Ünite seç ({book.units.length})</option>
                 {book.units.map(u => (
                   <option key={`${u.page}-${u.label}`} value={u.page}>
                     {u.label} (s.{u.page})
                   </option>
                 ))}
               </select>
-            </label>
-          )}
-
-          <details>
-            <summary>Sayfaya git ve kaynak bilgisi</summary>
-            <label>
-              PDF sayfası{" "}
-              <input
-                type="number"
-                min={1}
-                max={book?.page_count ?? 350}
-                value={pageNumber}
-                onChange={event => go(Number(event.target.value))}
-              />
-            </label>
-            {book?.source_url && (
-              <p className="source-note">
-                <a href={book.source_url} target="_blank" rel="noreferrer">
-                  MEB resmî kitap sayfası
-                </a>
-              </p>
             )}
-          </details>
-        </nav>
-
-        {/* Sesli Kitap Akışı, Hız ve Yer İmi Çubuğu */}
-        <div className="audio-toggle-row" style={{ flexWrap: "wrap", gap: 8 }}>
-          <button
-            type="button"
-            className="primary-action"
-            aria-keyshortcuts="Alt+A"
-            aria-pressed={continuousMode}
-            onClick={startContinuousPageRead}
-            disabled={!page?.regions.length}
-          >
-            ▶ Sayfayı baştan sona dinle
-          </button>
-          <button
-            type="button"
-            className="quiet-button"
-            aria-keyshortcuts="Alt+R"
-            onClick={() => {
-              const region = selected ?? page?.regions[0] ?? null;
-              if (region) {
-                if (!selected) choose(region);
-                void speak(region);
-              }
-            }}
-          >
-            Seçili bölümü oku
-          </button>
-          <button
-            type="button"
-            className="quiet-button"
-            aria-keyshortcuts="Alt+Down"
-            onClick={() => moveRegion(1)}
-            disabled={!page?.regions.length}
-          >
-            Sonraki bölüm
-          </button>
-          <label style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-            <span>Hız:</span>
-            <select
-              aria-label="Sesli okuma hızı"
-              value={speed}
-              onChange={e => setSpeed(Number(e.target.value))}
-            >
-              {SPEEDS.map(s => (
-                <option key={s} value={s}>
-                  {s.toFixed(2).replace(/\.00$/, "")}x
-                </option>
-              ))}
-            </select>
-          </label>
-          <button type="button" className="quiet-button" aria-keyshortcuts="Alt+B" onClick={saveCurrentBookmark}>
-            ★ Yer imi ekle
-          </button>
-          {audioUrl && (
             <button
               type="button"
-              className="quiet-button"
-              aria-keyshortcuts="Alt+X"
-              onClick={() => {
-                clearAudio();
-                setStatus("Ses durduruldu.");
-              }}
+              className="quiet-button studio-pill"
+              onClick={() => go(pageNumber + 1)}
+              disabled={!book || pageNumber >= book.page_count}
             >
-              ■ Durdur
+              Sonraki Sayfa →
             </button>
-          )}
+          </div>
         </div>
 
-        {/* Kitap İçi Erişilebilir Arama + Kayıtlı Yer İmleri */}
-        <details className="compact-disclosure" open={Boolean(initialSearch) || searchResults.length > 0}>
-          <summary>
-            Kitap içi arama ve yer imleri ({bookBookmarks.length} yer imi)
-          </summary>
-          <div style={{ display: "grid", gap: 12, paddingTop: 8 }}>
+        {/* Arama & Yer İmleri Katmanı */}
+        {drawerOpen ? (
+          <section className="studio-card studio-overlay-card" aria-label="Kitap içi arama ve yer imleri">
             <form
+              className="studio-search-row"
               onSubmit={e => {
                 e.preventDefault();
                 void runSearch(searchQuery);
               }}
-              style={{ display: "flex", gap: 8, flexWrap: "wrap" }}
             >
-              <label htmlFor="book-search-input" className="sr-only">
-                Aktif MEB kitabında kavram veya olay ara
-              </label>
+              <label htmlFor="book-search-input" className="sr-only">Kitapta kavram ara</label>
               <input
                 id="book-search-input"
                 type="search"
                 value={searchQuery}
                 onChange={e => setSearchQuery(e.target.value)}
                 placeholder="Örn. Lozan, Amasya Genelgesi, Miryokefalon..."
-                style={{ flex: "1 1 240px", padding: "8px 10px" }}
               />
               <button type="submit" className="primary-action" disabled={searching}>
-                {searching ? "Aranıyor..." : "Kitapta ara"}
+                {searching ? "Aranıyor..." : "Ara"}
               </button>
             </form>
-
-            {searchResults.length > 0 && (
-              <ul style={{ margin: 0, paddingLeft: 18, display: "grid", gap: 6 }}>
-                {searchResults.map(hit => (
-                  <li key={hit.page}>
-                    <button type="button" className="quiet-button" onClick={() => go(hit.page)}>
-                      <strong>Sayfa {hit.page}</strong> ({hit.match_count} eşleşme): {hit.snippet}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-
-            {bookBookmarks.length > 0 && (
+            <div className="studio-drawer-columns">
               <div>
-                <h2 style={{ fontSize: "1rem", margin: "4px 0 6px" }}>Bu kitaptaki yer imlerin</h2>
-                <ul style={{ margin: 0, paddingLeft: 18, display: "grid", gap: 6 }}>
-                  {bookBookmarks.map(bm => (
-                    <li key={bm.id} style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-                      <button type="button" className="quiet-button" onClick={() => go(bm.page)}>
-                        Sayfa {bm.page}: {bm.snippet}
+                <h2 className="studio-subhead">Arama Sonuçları</h2>
+                {searchResults.length === 0 ? (
+                  <p className="source-note" data-explore-skip="true">Arama yapınca eşleşen sayfalar burada listelenir.</p>
+                ) : (
+                  <div className="studio-compact-list">
+                    {searchResults.slice(0, 5).map(hit => (
+                      <button key={hit.page} type="button" className="quiet-button" onClick={() => go(hit.page)}>
+                        <strong>Sayfa {hit.page}:</strong> {hit.snippet.slice(0, 90)}
                       </button>
-                      <button
-                        type="button"
-                        className="quiet-action"
-                        aria-label={`Sayfa ${bm.page} yer imini sil`}
-                        onClick={() => setBookmarks(removeBookmark(bm.id))}
-                      >
-                        Sil
-                      </button>
-                    </li>
-                  ))}
-                </ul>
+                    ))}
+                  </div>
+                )}
               </div>
-            )}
-          </div>
-        </details>
-
-        {page && (
-          <div className="history-layout">
-            <section aria-label={`Sayfa ${pageNumber} görseli`}>
-              <div className="history-page" style={{ aspectRatio: `${page.width}/${page.height}` }}>
+              <div>
+                <h2 className="studio-subhead">Yer İmlerim ({bookBookmarks.length})</h2>
+                {bookBookmarks.length === 0 ? (
+                  <p className="source-note" data-explore-skip="true">Sayfadayken Alt+B veya Yer İmi düğmesiyle kaydedebilirsin.</p>
+                ) : (
+                  <div className="studio-compact-list">
+                    {bookBookmarks.slice(0, 5).map(bm => (
+                      <div key={bm.id} className="studio-bookmark-row">
+                        <button type="button" className="quiet-button" onClick={() => go(bm.page)}>
+                          <strong>Sayfa {bm.page}:</strong> {bm.snippet.slice(0, 75)}
+                        </button>
+                        <button
+                          type="button"
+                          className="danger-button"
+                          aria-label={`Sayfa ${bm.page} yer imini sil`}
+                          onClick={() => setBookmarks(removeBookmark(bm.id))}
+                        >
+                          Sil
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          </section>
+        ) : (
+          /* Odaklı Tek-Bölüm Okuma Sahnesi (Kaydırmasız!) */
+          <div className={showVisualScan ? "studio-reader-split" : "studio-reader-single"}>
+            {showVisualScan && page && (
+              <div className="studio-scan-pane" aria-label={`Sayfa ${pageNumber} görseli`}>
                 <img
                   src={`${API}/v1/history/books/${encodeURIComponent(bookId)}/pages/${pageNumber}/image`}
-                  alt={`${activeBookTitle} PDF sayfası ${pageNumber}; seçilebilir alanlar metin listesinde de sunulur.`}
+                  alt={`${activeBookTitle} sayfa ${pageNumber}`}
                 />
-                {page.regions.map(region => (
-                  <button
-                    key={region.id}
-                    type="button"
-                    className={`history-hotspot ${selectedId === region.id ? "history-hotspot-selected" : ""}`}
-                    style={{
-                      left: `${(region.bbox[0] / page.width) * 100}%`,
-                      top: `${(region.bbox[1] / page.height) * 100}%`,
-                      width: `${((region.bbox[2] - region.bbox[0]) / page.width) * 100}%`,
-                      height: `${((region.bbox[3] - region.bbox[1]) / page.height) * 100}%`,
-                    }}
-                    data-explore-read-id={region.id}
-                    data-explore-summary={`${labels[region.kind] ?? region.kind}. Sayfadaki kaynak bölümü`}
-                    onClick={() => choose(region)}
-                    aria-label={`${labels[region.kind] ?? region.kind}: ${region.text || region.spoken_text}`}
-                    title={labels[region.kind] ?? region.kind}
-                  />
-                ))}
               </div>
-            </section>
-            <aside className="history-panel">
-              <h2>Sayfadaki bölümler</h2>
-              <ol>
-                {page.regions.map(region => (
-                  <li key={region.id}>
-                    <button
-                      type="button"
-                      data-explore-read-id={region.id}
-                      data-explore-summary={`${labels[region.kind] ?? region.kind}. Sayfadaki kaynak bölümü`}
-                      className={selectedId === region.id ? "history-selected" : ""}
-                      onClick={() => choose(region)}
-                    >
-                      {labels[region.kind] ?? region.kind}: {(region.text || region.spoken_text).slice(0, 110)}
-                    </button>
-                  </li>
-                ))}
-              </ol>
-              {selected && (
-                <section className="history-detail" aria-live="polite">
-                  <h3>Seçili bölüm: {labels[selected.kind] ?? selected.kind}</h3>
-                  <p>{selected.text || selected.spoken_text}</p>
-                  {selected.kind === "visual" && (
-                    <p className="source-note">
-                      {selected.description ? selected.description : "Görselin ayrıntılı betimlemesi henüz doğrulanmadı."}
-                    </p>
-                  )}
-                  {selected.kind === "external_link" && (
-                    <a href={selected.text} target="_blank" rel="noreferrer">
-                      Bağlantıyı aç
-                    </a>
-                  )}
-                  <div className="student-actions">
-                    <button type="button" onClick={() => void speak()} disabled={!selected.spoken_text}>
-                      Seçili bölümü seslendir
-                    </button>
-                    {audioUrl && (
-                      <button
-                        type="button"
-                        className="danger-button"
-                        onClick={() => {
-                          clearAudio();
-                          setStatus("Ses durduruldu.");
-                        }}
-                      >
-                        Durdur
-                      </button>
+            )}
+            <article
+              className={`studio-card studio-reading-card ${isPlaying ? "is-speaking-highlight" : ""}`}
+              aria-label="Aktif okuma bölümü"
+            >
+              {!page ? (
+                <p className="studio-reading-body">Sayfa hazırlanıyor...</p>
+              ) : !selected ? (
+                <p className="studio-reading-body">Bu sayfada okunabilir metin bölümü bulunmuyor. Sonraki sayfaya geçebilirsin.</p>
+              ) : (
+                <>
+                  <div className="studio-reading-meta" data-explore-skip="true">
+                    <span className="studio-badge">{labels[selected.kind] ?? "Metin"}</span>
+                    <span>Bölüm {selectedIndex + 1} / {readableRegions.length}</span>
+                  </div>
+                  <div
+                    className="studio-reading-scroll"
+                    data-explore-read-id={selected.id}
+                    data-explore-summary={selected.text || selected.spoken_text}
+                  >
+                    <p className="studio-reading-body">{selected.text || selected.spoken_text}</p>
+                    {selected.kind === "visual" && selected.description && (
+                      <p className="source-note">{selected.description}</p>
                     )}
                   </div>
-                </section>
-              )}
-            </aside>
-          </div>
-        )}
-
-        {page && prompts.length > 0 && (
-          <details className="compact-disclosure">
-            <summary>Kitap içi soru-cevap çalışması ({prompts.length} soru)</summary>
-            <section className="history-study">
-              <label>
-                Soru seç{" "}
-                <select
-                  value={selected?.kind === "question_or_instruction" ? selected.id : ""}
-                  onChange={event => {
-                    const region = prompts.find(item => item.id === event.target.value);
-                    if (region) choose(region);
-                  }}
-                >
-                  <option value="">Bir soru seçin</option>
-                  {prompts.map(region => (
-                    <option key={region.id} value={region.id}>
-                      {region.text.slice(0, 125)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              {selected?.kind === "question_or_instruction" && (
-                <>
-                  <button type="button" onClick={() => void speak()}>
-                    Soruyu sesli oku
-                  </button>
-                  <label>
-                    Yanıtım{" "}
-                    <textarea
-                      value={answer}
-                      onChange={event => setAnswer(event.target.value)}
-                      placeholder="Yanıtınızı burada taslaklayın."
-                    />
-                  </label>
-                  <button type="button" onClick={() => setShowEvidence(!showEvidence)}>
-                    {showEvidence ? "Kaynak ipuçlarını gizle" : "Kaynak ipuçlarını göster"}
-                  </button>
-                  {showEvidence && (
-                    <ul>
-                      {evidence.map(region => (
-                        <li key={region.id}>
-                          <button
-                            type="button"
-                            data-explore-read-id={region.id}
-                            data-explore-summary={`${labels[region.kind]}. Kaynak ipucu`}
-                            onClick={() => choose(region)}
-                          >
-                            {labels[region.kind]}: {region.text.slice(0, 160) || region.spoken_text.slice(0, 160)}
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
                 </>
               )}
-            </section>
-          </details>
+
+              {/* Sabit Alt 4-Düğmeli Ses Oynatıcı */}
+              <div className="studio-action-dock">
+                <button
+                  type="button"
+                  className="quiet-button"
+                  disabled={selectedIndex <= 0}
+                  onClick={() => moveRegion(-1)}
+                >
+                  ← Önceki Bölüm
+                </button>
+                <button
+                  type="button"
+                  className="primary-action"
+                  aria-keyshortcuts="Alt+A"
+                  disabled={!readableRegions.length}
+                  onClick={() => (isPlaying ? clearAudio() : startContinuousPageRead())}
+                >
+                  {isPlaying ? "■ Sesi Durdur" : "▶ Sayfayı Dinle"}
+                </button>
+                <button
+                  type="button"
+                  className="quiet-button"
+                  disabled={!readableRegions.length || selectedIndex >= readableRegions.length - 1}
+                  onClick={() => moveRegion(1)}
+                >
+                  Sonraki Bölüm →
+                </button>
+                <button
+                  type="button"
+                  className="quiet-button"
+                  aria-label={`Okuma hızı ${speed} çarpı. Değiştirmek için tıkla.`}
+                  onClick={cycleSpeed}
+                >
+                  Hız: {speed}x
+                </button>
+                <button
+                  type="button"
+                  className="quiet-button"
+                  aria-keyshortcuts="Alt+B"
+                  onClick={saveCurrentBookmark}
+                >
+                  ★ Yer İmi
+                </button>
+              </div>
+            </article>
+          </div>
         )}
       </main>
-    </>
+    </div>
   );
 }

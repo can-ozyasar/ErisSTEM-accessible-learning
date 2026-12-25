@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 type Job = {
   id: string;
@@ -17,7 +17,7 @@ export function KaggleTtsPlayback({ api }: { api: string }) {
   const [playing, setPlaying] = useState<string | null>(null);
   const audio = useRef<HTMLAudioElement | null>(null);
 
-  const load = async () => {
+  const load = useCallback(async () => {
     setMessage("Üretilen sesler aranıyor.");
     try {
       const response = await fetch(`${api}/v1/teacher/kaggle-tts/jobs`, { headers: { "X-Role": "teacher" } });
@@ -28,9 +28,16 @@ export function KaggleTtsPlayback({ api }: { api: string }) {
     } catch {
       setMessage("Ses listesi alınamadı. Yerel uygulamanın çalıştığını kontrol et.");
     }
-  };
+  }, [api]);
 
-  useEffect(() => { void load(); return () => { audio.current?.pause(); }; }, []);
+  useEffect(() => {
+    queueMicrotask(() => {
+      void load();
+    });
+    return () => {
+      audio.current?.pause();
+    };
+  }, [load]);
 
   const play = async (job: Job) => {
     audio.current?.pause();

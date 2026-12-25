@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { claimAudioChannel, releaseAudioChannel } from "./audio_arbiter";
 import { useLearningSpeech } from "./useLearningSpeech";
 import { playCue } from "./sound_cues";
 
@@ -162,7 +163,10 @@ export function QuestionTutor({
         const response = await fetch(`${api}/v1/question-bank/student/questions/${questionId}/tutor/kaggle/audio/${started.job_id}`, { headers: { "X-Role": "student" } });
         if (response.headers.get("content-type")?.includes("audio/wav")) {
           const url = URL.createObjectURL(await response.blob()); audioUrl.current = url;
-          const player = new Audio(url); audio.current = player; await player.play(); setNotice("Koç yanıtı okunuyor."); return;
+          const player = new Audio(url); audio.current = player;
+          const tok = claimAudioChannel("content", () => { player.pause(); }, entry.response.short_spoken_text);
+          player.onended = () => { if (tok !== null) releaseAudioChannel(tok); };
+          await player.play(); return;
         }
         if (!response.ok) throw Error("Ses alınamadı.");
         await new Promise(resolve => window.setTimeout(resolve, 2_000));
@@ -188,11 +192,7 @@ export function QuestionTutor({
       const nextEntry: Entry = { message: value, response: result, selectedChoice: turn.selected_choice, remoteJobId };
       setEntries(previous => [...previous, nextEntry]);
       setMessage("");
-      if (result.external_requested && result.provider !== "deepseek") {
-        setNotice("DeepSeek API yanıt vermediği için yerel güvenli şablon gösterildi.");
-      } else {
-        setNotice(`Koç yanıtı hazır (${providerLabel(result.provider)}).`);
-      }
+      setNotice("");
       playCue("reply");
       if (autoSpeak || speakReply) void playReplyAudio(nextEntry);
     };

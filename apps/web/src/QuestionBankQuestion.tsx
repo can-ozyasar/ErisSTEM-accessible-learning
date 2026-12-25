@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { claimAudioChannel, releaseAudioChannel } from "./audio_arbiter";
 import { emitContentPlayback, EXPLORE_READ_EVENT } from "./ExploreSpeech";
 import { fetchAudio } from "./audio_cache";
 import { QuestionTutor, TUTOR_HINT_EVENT } from "./QuestionTutor";
@@ -44,12 +45,17 @@ export function QuestionBankQuestion({ question, units, segments, api, onBack, o
   const cacheKey = useCallback((unitId: string) => `question:${question.id}:${unitId}:${[...units, ...segments].map(unit => unit.spoken_text).join("|")}`, [question.id, segments, units]);
   const audioUrl = useCallback((unitId: string) => `${api}/v1/question-bank/student/questions/${encodeURIComponent(question.id)}/audio/${encodeURIComponent(unitId)}`, [api, question.id]);
 
+  const arbiterToken = useRef<number | null>(null);
   const stop = useCallback(() => {
     serial.current += 1;
     player.current?.pause();
     player.current = null;
     if (url.current) URL.revokeObjectURL(url.current);
     url.current = null;
+    if (arbiterToken.current !== null) {
+      releaseAudioChannel(arbiterToken.current);
+      arbiterToken.current = null;
+    }
     setPlayback(false);
     setIsPlaying(false);
     setAudioStatus("");
@@ -67,14 +73,22 @@ export function QuestionBankQuestion({ question, units, segments, api, onBack, o
   const playSegmentSequence = useCallback(async (items: { id: string }[], labelPrefix: string) => {
     if (!items.length) { setAudioStatus("Okunacak bölüm bulunamadı."); return; }
     stop();
+    const claimed = claimAudioChannel("content", () => {
+      serial.current += 1;
+      player.current?.pause();
+      player.current = null;
+      setPlayback(false);
+      setIsPlaying(false);
+    }, labelPrefix);
+    if (claimed === null) return;
+    arbiterToken.current = claimed;
     setPlayback(true);
     const request = serial.current;
-    setAudioStatus("Ses hazırlanıyor.");
     try {
       for (let index = 0; index < items.length; index += 1) {
         const segment = items[index];
         const data = await fetchAudio(cacheKey(segment.id), audioUrl(segment.id), { headers: { "X-Role": "student" } });
-        if (request !== serial.current) return;
+        if (request !== serial.current || arbiterToken.current !== claimed) return;
         const upcoming = items[index + 1];
         if (upcoming) void fetchAudio(cacheKey(upcoming.id), audioUrl(upcoming.id), { headers: { "X-Role": "student" } }).catch(() => undefined);
         if (url.current) URL.revokeObjectURL(url.current);
@@ -82,7 +96,6 @@ export function QuestionBankQuestion({ question, units, segments, api, onBack, o
         url.current = nextUrl;
         const next = new Audio(nextUrl);
         player.current = next;
-        setAudioStatus(`${labelPrefix} (${index + 1}/${items.length}).`);
         await new Promise<void>((resolve, reject) => {
           next.onended = () => resolve();
           next.onpause = () => resolve();
@@ -92,33 +105,63 @@ export function QuestionBankQuestion({ question, units, segments, api, onBack, o
         if (request !== serial.current) return;
         setIsPlaying(false);
       }
+      if (arbiterToken.current === claimed) {
+        releaseAudioChannel(claimed);
+        arbiterToken.current = null;
+      }
       setPlayback(false);
-      setAudioStatus("Okuma tamamlandı.");
+      setAudioStatus("");
     } catch {
       if (request === serial.current) {
+        if (arbiterToken.current === claimed) {
+          releaseAudioChannel(claimed);
+          arbiterToken.current = null;
+        }
         setPlayback(false);
         setIsPlaying(false);
-        setAudioStatus("Yerel ses kullanılamıyor; metin ekran okuyucuya açıktır.");
       }
     }
   }, [audioUrl, cacheKey, setPlayback, stop]);
 
   const play = useCallback(async (unitId: string) => {
     stop();
+    const claimed = claimAudioChannel("content", () => {
+      serial.current += 1;
+      player.current?.pause();
+      player.current = null;
+      setPlayback(false);
+      setIsPlaying(false);
+    });
+    if (claimed === null) return;
+    arbiterToken.current = claimed;
     setPlayback(true);
     const request = serial.current;
-    setAudioStatus("Ses hazırlanıyor.");
     try {
       const data = await fetchAudio(cacheKey(unitId), audioUrl(unitId), { headers: { "X-Role": "student" } });
-      if (request !== serial.current) return;
+      if (request !== serial.current || arbiterToken.current !== claimed) return;
       const nextUrl = URL.createObjectURL(new Blob([data.slice(0)], { type: "audio/wav" }));
       url.current = nextUrl;
       const next = new Audio(nextUrl); player.current = next;
-      next.onended = () => { if (request === serial.current) { setPlayback(false); setIsPlaying(false); setAudioStatus("Okuma tamamlandı."); } };
-      next.onerror = () => { if (request === serial.current) { setPlayback(false); setIsPlaying(false); setAudioStatus("Yerel ses kullanılamıyor; metin ekran okuyucuya açıktır."); } };
+      next.onended = () => {
+        if (request === serial.current) {
+          if (arbiterToken.current === claimed) { releaseAudioChannel(claimed); arbiterToken.current = null; }
+          setPlayback(false); setIsPlaying(false); setAudioStatus("");
+        }
+      };
+      next.onerror = () => {
+        if (request === serial.current) {
+          if (arbiterToken.current === claimed) { releaseAudioChannel(claimed); arbiterToken.current = null; }
+          setPlayback(false); setIsPlaying(false);
+        }
+      };
       await next.play();
-      if (request === serial.current) { setIsPlaying(true); setAudioStatus("Seçili bölüm okunuyor."); }
-    } catch { if (request === serial.current) { setPlayback(false); setAudioStatus("Yerel ses kullanılamıyor; metin ekran okuyucuya açıktır."); } }
+      if (request === serial.current) { setIsPlaying(true); }
+    } catch {
+      if (request === serial.current) {
+        if (arbiterToken.current === claimed) { releaseAudioChannel(claimed); arbiterToken.current = null; }
+        setPlayback(false);
+      }
+    }
   }, [audioUrl, cacheKey, setPlayback, stop]);
 
   const playQuestion = useCallback(async () => {

@@ -9,7 +9,6 @@ import {
   type ReactNode,
 } from "react";
 import {
-  EXPLORE_ANNOUNCE_EVENT,
   EXPLORE_TOGGLE_EVENT,
   GUIDE_SPEAK_EVENT,
   GUIDE_SPEAK_FINISHED_EVENT,
@@ -20,7 +19,7 @@ import {
 import { readSpeechPreferences, saveSpeechPreferences } from "./speech_preferences";
 import { ACCESSIBILITY_COMMAND_EVENT, SETTINGS_PANEL_EVENT, VOICE_TRIGGER_EVENT } from "./VoiceCommandPanel";
 import { clarifyText, feedbackFor, kindsForLlm, resolveLocal, validateLlmIntent } from "./intent_engine";
-import { parseNaturalVoiceCommand, stripWakeWordsFromTranscript, type VoiceIntent, type VoiceKind } from "./voice_commands";
+import { stripWakeWordsFromTranscript, type VoiceIntent, type VoiceKind } from "./voice_commands";
 import { playCue } from "./sound_cues";
 
 /** Opens the keyboard-operable progress assistant without requiring a microphone. */
@@ -463,7 +462,7 @@ export function VoiceCaneProvider({
       }
     }
     return false;
-  }, [applyWakeEnabled, speakGuide]);
+  }, [announceWhereAmI, applyWakeEnabled, speakGuide]);
 
   const route = useCallback((transcript: string) => {
     const clean = transcript.trim();
@@ -578,7 +577,7 @@ export function VoiceCaneProvider({
       .catch(() => {
         if (live.current) clarify();
       });
-  }, [executeIntent, speakGuide]);
+  }, [executeIntent]);
 
   // Connect to Desktop Offline Vosk Wake-Word Engine when running inside Electron
   useEffect(() => {
@@ -642,7 +641,7 @@ export function VoiceCaneProvider({
       window.removeEventListener(TTS_PLAYBACK_EVENT, onPlayback);
       unsubscribe();
     };
-  }, [route]);
+  }, [route, setListeningSync]);
 
   const browserWakeRef = useRef<() => void>(() => undefined);
 
@@ -842,7 +841,7 @@ export function VoiceCaneProvider({
       playCue("error");
       setStatus("Mikrofon başlatılamadı; yazarak deneyebilirsin.");
     }
-  }, [desktopAvailable, route, stopBrowserWake]);
+  }, [desktopAvailable, route, setListeningSync, stopBrowserWake]);
 
   const openProgressAssistant = useCallback(() => {
     if (!assistantEnabledRef.current) {
@@ -933,7 +932,7 @@ export function VoiceCaneProvider({
       window.removeEventListener(VOICE_GUIDE_TRIGGER_EVENT, openProgressAssistant);
       window.removeEventListener("keydown", onGlobalKey);
     };
-  }, [applyWakeEnabled, micAvailable, openProgressAssistant, startListening]);
+  }, [announceWhereAmI, applyWakeEnabled, micAvailable, openProgressAssistant, startListening]);
 
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -993,27 +992,11 @@ export function VoiceCaneProvider({
           </div>
         )}
         <div className="voice-cane-pill">
-          {micAvailable && (
-            <button
-              type="button"
-              className={`voice-cane-wake-btn ${wakeEnabled ? "is-wake-on" : ""}`}
-              aria-keyshortcuts="Alt+U"
-              aria-pressed={wakeEnabled}
-              aria-label={wakeEnabled ? "Sürekli uyandırma açık: Eriş dinleniyor. Kapatmak için bas veya Alt artı U." : "Sürekli uyandırma kapalı. Açmak için bas veya Alt artı U."}
-              onClick={() => void applyWakeEnabled(!wakeEnabled, true)}
-            >
-              <span
-                aria-hidden="true"
-                className={`wake-led ${wakeStage === "listening_command" ? "is-command" : wakeEnabled ? (speechActivity ? "is-speech" : "is-live") : ""}`}
-              />
-              <span>{wakeEnabled ? "Eriş" : "Uyandır"}</span>
-            </button>
-          )}
           <button
             type="button"
             className="voice-cane-wake-btn"
             aria-keyshortcuts="Alt+W"
-            aria-label="Hangi sayfadayım ve bu sayfa ne işe yarar? Alt artı W."
+            aria-label="Neredeyim ve bu sayfada ne yapabilirim? Alt artı W."
             onClick={announceWhereAmI}
           >
             <span>Neredeyim?</span>
@@ -1023,34 +1006,27 @@ export function VoiceCaneProvider({
             className={`voice-cane-mic ${listening ? "is-listening" : ""}`}
             aria-keyshortcuts="Alt+M"
             aria-pressed={listening}
-            aria-label={listening ? "Dinlemeyi durdur" : "Sesli rehberle konuş"}
+            aria-label={listening ? "Dinlemeyi durdur" : "Sesli komut ver; Alt artı M"}
             disabled={!micAvailable || !assistantEnabled}
-            onClick={() => listening ? (pending.current = null, recognition.current?.abort()) : void startListening()}
+            onClick={() => (listening ? ((pending.current = null), recognition.current?.abort()) : void startListening())}
           >
-            <span aria-hidden="true">{listening ? "■" : "🎤"}</span>
-            <span>{listening ? "Dinliyorum" : "Konuşarak yönet"}</span>
-          </button>
-          <button
-            type="button"
-            className="voice-cane-guide-btn"
-            aria-keyshortcuts="Alt+Y"
-            aria-label={assistantEnabled ? "İlerleme asistanını aç; Alt artı Y" : "Sesli ilerleme asistanını yeniden aç; Alt artı Y"}
-            onClick={openProgressAssistant}
-          >
-            <span aria-hidden="true">☰</span>
-            <span>{assistantEnabled ? "İlerleme" : "Asistanı aç"}</span>
+            <span
+              aria-hidden="true"
+              className={`wake-led ${listening || wakeStage === "listening_command" ? "is-command" : wakeEnabled ? (speechActivity ? "is-speech" : "is-live") : ""}`}
+            />
+            <span>{listening ? "Dinliyorum" : "Konuş"}</span>
           </button>
           <button
             type="button"
             className="voice-cane-drawer-btn"
             aria-expanded={drawerOpen}
-            aria-label="Komut yaz ve neredeyim seçeneklerini aç"
+            aria-label="Yazılı komut ve uyandırma seçenekleri"
             onClick={() => setDrawerOpen(open => !open)}
           >
             <span aria-hidden="true">{drawerOpen ? "✕" : "⌨"}</span>
           </button>
         </div>
-        <span className="sr-only" role="status">{status}</span>
+        <span className="sr-only" aria-live="off">{status}</span>
       </aside>
     </VoiceCaneContext.Provider>
   );

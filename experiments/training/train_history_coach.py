@@ -950,10 +950,13 @@ def run_simpo_stage(
 
     encoded_pairs: list[tuple[dict[str, list[int]], dict[str, list[int]]]] = []
     for p in pairs:
+        raw_prompt = p.get("prompt") or p.get("prompt_messages")
+        if not raw_prompt:
+            raise KeyError(f"SimPO pair missing 'prompt'/'prompt_messages': {p.get('id')}")
         base_prompt = (
-            inject_pedagogical_move(p["prompt"], response_mode=str(p.get("response_mode") or "guided_retry"))
+            inject_pedagogical_move(raw_prompt, response_mode=str(p.get("response_mode") or "guided_retry"))
             if use_bridge_hints
-            else p["prompt"]
+            else raw_prompt
         )
         enc_c = tokenize_with_assistant_mask(
             [*base_prompt, {"role": "assistant", "content": p["chosen"]}],

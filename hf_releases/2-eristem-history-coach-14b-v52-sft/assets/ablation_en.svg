@@ -1,0 +1,104 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 360" width="920" height="360" role="img" aria-label="Qwen3-14B v2 to v5.2-SFT sealed test ablation and blind expert audit">
+  <rect width="920" height="360" fill="#ffffff"/>
+  <rect x="0.5" y="0.5" width="919" height="359" fill="none" stroke="#e2e8f0" stroke-width="1"/>
+
+  <!-- Title -->
+  <text x="28" y="34" fill="#0f172a" font-family="Inter, Helvetica Neue, Arial, sans-serif" font-size="15.5" font-weight="700">
+    Model Evolution &amp; Ablation: Sealed Closed-Test (n=108) &amp; Blind Audit (n=36)
+  </text>
+  <text x="28" y="53" fill="#64748b" font-family="Inter, Helvetica Neue, Arial, sans-serif" font-size="11.5">
+    Base: Qwen/Qwen3-14B · 0% overlap with train/dev · Evaluated on NVIDIA L4 24 GB (Q8_0 GGUF)
+  </text>
+  <line x1="28" y1="66" x2="892" y2="66" stroke="#e2e8f0" stroke-width="1"/>
+
+  <!-- LEFT PANEL -->
+  <text x="28" y="92" fill="#1e293b" font-family="Inter, Helvetica Neue, Arial, sans-serif" font-size="13" font-weight="700">
+    A. Sealed Closed-Test (n=108) — Compliance &amp; Ungrounded Rate
+  </text>
+
+  <rect x="28" y="102" width="10" height="10" fill="#64748b"/>
+  <text x="43" y="111" fill="#475569" font-family="Inter, Helvetica Neue, Arial, sans-serif" font-size="10.5">Contract Pass (%)</text>
+  <rect x="155" y="102" width="10" height="10" fill="#b91c1c"/>
+  <text x="170" y="111" fill="#475569" font-family="Inter, Helvetica Neue, Arial, sans-serif" font-size="10.5">Ungrounded Rate (%)</text>
+  <rect x="298" y="102" width="10" height="10" fill="#0f766e"/>
+  <text x="313" y="111" fill="#475569" font-family="Inter, Helvetica Neue, Arial, sans-serif" font-size="10.5">Final Production (v5.2-SFT)</text>
+
+  <line x1="122" y1="124" x2="122" y2="294" stroke="#94a3b8" stroke-width="1"/>
+  <line x1="184.5" y1="124" x2="184.5" y2="294" stroke="#f1f5f9" stroke-width="1"/>
+  <line x1="247" y1="124" x2="247" y2="294" stroke="#f1f5f9" stroke-width="1"/>
+  <line x1="309.5" y1="124" x2="309.5" y2="294" stroke="#f1f5f9" stroke-width="1"/>
+  <line x1="372" y1="124" x2="372" y2="294" stroke="#f1f5f9" stroke-width="1"/>
+  <line x1="122" y1="294" x2="380" y2="294" stroke="#94a3b8" stroke-width="1"/>
+
+  <text x="122" y="310" text-anchor="middle" fill="#64748b" font-family="Inter, Helvetica Neue, Arial, sans-serif" font-size="10">0%</text>
+  <text x="185" y="310" text-anchor="middle" fill="#64748b" font-family="Inter, Helvetica Neue, Arial, sans-serif" font-size="10">25%</text>
+  <text x="247" y="310" text-anchor="middle" fill="#64748b" font-family="Inter, Helvetica Neue, Arial, sans-serif" font-size="10">50%</text>
+  <text x="310" y="310" text-anchor="middle" fill="#64748b" font-family="Inter, Helvetica Neue, Arial, sans-serif" font-size="10">75%</text>
+  <text x="372" y="310" text-anchor="middle" fill="#64748b" font-family="Inter, Helvetica Neue, Arial, sans-serif" font-size="10">100%</text>
+
+  <text x="114" y="146" text-anchor="end" fill="#334155" font-family="Inter, Helvetica Neue, Arial, sans-serif" font-size="11.5">v2-SimPO</text>
+  <rect x="122" y="132" width="240.7" height="12" fill="#94a3b8"/>
+  <text x="368" y="142" fill="#334155" font-family="Inter, Helvetica Neue, Arial, sans-serif" font-size="10.5">96.3%</text>
+  <rect x="122" y="146" width="27.8" height="10" fill="#b91c1c"/>
+  <text x="155" y="155" fill="#b91c1c" font-family="Inter, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="600">11.1% ungrounded</text>
+
+  <text x="114" y="190" text-anchor="end" fill="#334155" font-family="Inter, Helvetica Neue, Arial, sans-serif" font-size="11.5">v3 (Q8_0)</text>
+  <rect x="122" y="176" width="187.5" height="12" fill="#64748b"/>
+  <text x="315" y="186" fill="#334155" font-family="Inter, Helvetica Neue, Arial, sans-serif" font-size="10.5">75.0% (98.2% forced ?)</text>
+  <rect x="122" y="190" width="2" height="10" fill="#b91c1c"/>
+  <text x="130" y="199" fill="#64748b" font-family="Inter, Helvetica Neue, Arial, sans-serif" font-size="10">0.0% ungrounded</text>
+
+  <text x="114" y="234" text-anchor="end" fill="#334155" font-family="Inter, Helvetica Neue, Arial, sans-serif" font-size="11.5">v4 (Q8_0)</text>
+  <rect x="122" y="220" width="145.8" height="12" fill="#64748b"/>
+  <text x="273" y="230" fill="#334155" font-family="Inter, Helvetica Neue, Arial, sans-serif" font-size="10.5">58.3% (state conflict)</text>
+  <rect x="122" y="234" width="2" height="10" fill="#b91c1c"/>
+  <text x="130" y="243" fill="#64748b" font-family="Inter, Helvetica Neue, Arial, sans-serif" font-size="10">0.0% ungrounded</text>
+
+  <text x="114" y="276" text-anchor="end" fill="#0f172a" font-family="Inter, Helvetica Neue, Arial, sans-serif" font-size="11.5" font-weight="700">v5.2-SFT</text>
+  <rect x="122" y="262" width="201.4" height="14" fill="#0f766e"/>
+  <text x="329" y="273" fill="#0f766e" font-family="Inter, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="700">80.6% (balanced)</text>
+  <rect x="122" y="278" width="2" height="10" fill="#0f766e"/>
+  <text x="130" y="287" fill="#0f766e" font-family="Inter, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="600">0.0% ungrounded · D2: 0.849</text>
+
+  <!-- Divider -->
+  <line x1="478" y1="84" x2="478" y2="320" stroke="#e2e8f0" stroke-width="1"/>
+
+  <!-- RIGHT PANEL -->
+  <text x="500" y="92" fill="#1e293b" font-family="Inter, Helvetica Neue, Arial, sans-serif" font-size="13" font-weight="700">
+    B. Blind Expert Audit (n=36): v5.2-SimPO vs v5.2-SFT
+  </text>
+
+  <rect x="500" y="102" width="10" height="10" fill="#94a3b8"/>
+  <text x="515" y="111" fill="#475569" font-family="Inter, Helvetica Neue, Arial, sans-serif" font-size="10.5">v5.2-SimPO (margin=+1.125)</text>
+  <rect x="692" y="102" width="10" height="10" fill="#0f766e"/>
+  <text x="707" y="111" fill="#475569" font-family="Inter, Helvetica Neue, Arial, sans-serif" font-size="10.5">v5.2-SFT (Selected)</text>
+
+  <line x1="665" y1="124" x2="665" y2="294" stroke="#94a3b8" stroke-width="1"/>
+  <line x1="765" y1="124" x2="765" y2="294" stroke="#f1f5f9" stroke-width="1"/>
+  <line x1="865" y1="124" x2="865" y2="294" stroke="#f1f5f9" stroke-width="1"/>
+  <line x1="665" y1="294" x2="872" y2="294" stroke="#94a3b8" stroke-width="1"/>
+  <text x="665" y="310" text-anchor="middle" fill="#64748b" font-family="Inter, Helvetica Neue, Arial, sans-serif" font-size="10">0%</text>
+  <text x="765" y="310" text-anchor="middle" fill="#64748b" font-family="Inter, Helvetica Neue, Arial, sans-serif" font-size="10">50%</text>
+  <text x="865" y="310" text-anchor="middle" fill="#64748b" font-family="Inter, Helvetica Neue, Arial, sans-serif" font-size="10">100%</text>
+
+  <text x="657" y="148" text-anchor="end" fill="#334155" font-family="Inter, Helvetica Neue, Arial, sans-serif" font-size="11">Hallucination-Free (36)</text>
+  <rect x="665" y="132" width="200" height="12" fill="#94a3b8"/>
+  <rect x="665" y="146" width="200" height="12" fill="#0f766e"/>
+  <text x="871" y="149" fill="#0f766e" font-family="Inter, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="700">36/36</text>
+
+  <text x="657" y="202" text-anchor="end" fill="#334155" font-family="Inter, Helvetica Neue, Arial, sans-serif" font-size="11">Zero Meta-Leaks (36)</text>
+  <rect x="665" y="186" width="200" height="12" fill="#94a3b8"/>
+  <rect x="665" y="200" width="200" height="12" fill="#0f766e"/>
+  <text x="871" y="203" fill="#0f766e" font-family="Inter, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="700">36/36</text>
+
+  <text x="657" y="256" text-anchor="end" fill="#0f172a" font-family="Inter, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="700">Natural Prose (18)</text>
+  <rect x="665" y="240" width="22.2" height="12" fill="#94a3b8"/>
+  <text x="693" y="250" fill="#64748b" font-family="Inter, Helvetica Neue, Arial, sans-serif" font-size="10">2/18 (16 repetitive openers)</text>
+  <rect x="665" y="254" width="200" height="13" fill="#0f766e"/>
+  <text x="871" y="264" fill="#0f766e" font-family="Inter, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="700">18/18</text>
+
+  <!-- Footnote -->
+  <text x="28" y="342" fill="#64748b" font-family="Inter, Helvetica Neue, Arial, sans-serif" font-size="10.5">
+    Source: reports/eval_closed_test_*.json. v5.2-SimPO also produced 1/36 &lt;/think&gt; token bleed, whereas v5.2-SFT achieved 0/36.
+  </text>
+</svg>

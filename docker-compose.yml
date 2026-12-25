@@ -33,11 +33,13 @@ services:
       LOCAL_TUTOR_LLM_MODEL: ${LOCAL_TUTOR_LLM_MODEL:-eristem-history-coach}
       LOCAL_TUTOR_LLM_API_KEY: ${LOCAL_TUTOR_LLM_API_KEY:-}
       LOCAL_TUTOR_DIALOGUE_V2: ${LOCAL_TUTOR_DIALOGUE_V2:-1}
-      LOCAL_TUTOR_BRIDGE_HINTS: ${LOCAL_TUTOR_BRIDGE_HINTS:-1}
-      LOCAL_TUTOR_PROMPT_VERSION: ${LOCAL_TUTOR_PROMPT_VERSION:-v2}
+      LOCAL_TUTOR_BRIDGE_HINTS: ${LOCAL_TUTOR_BRIDGE_HINTS:-0}
+      LOCAL_TUTOR_PROMPT_VERSION: ${LOCAL_TUTOR_PROMPT_VERSION:-v5}
       LOCAL_TUTOR_LLM_PREWARM: ${LOCAL_TUTOR_LLM_PREWARM:-0}
-      # Enabling the endpoint also requires a private, sealed-evaluation and
-      # expert-review acceptance manifest. Empty keeps the LLM route closed.
+      LOCAL_TUTOR_LLM_SERVE: ${LOCAL_TUTOR_LLM_SERVE:-0}
+      LOCAL_TUTOR_LLM_REQUIRE_MANIFEST: ${LOCAL_TUTOR_LLM_REQUIRE_MANIFEST:-1}
+      # Enabling the endpoint with REQUIRE_MANIFEST=1 also requires a private
+      # acceptance manifest. Empty keeps the manifest-gated route closed.
       LOCAL_TUTOR_LLM_ACCEPTANCE_MANIFEST: ${LOCAL_TUTOR_LLM_ACCEPTANCE_MANIFEST:-}
       # Disabled by default. This is a queued Kaggle notebook bridge for
       # teacher-triggered GPU jobs, never the interactive student coach path.

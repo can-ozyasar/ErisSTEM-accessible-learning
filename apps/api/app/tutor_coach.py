@@ -269,15 +269,18 @@ def _safe_dialogue_reply(text: str, *, has_evidence: bool = True) -> bool:
 
 
 def local_llm_serving_accepted() -> bool:
-    """Return whether a local adapter has passed the non-bypassable pilot gate.
+    """Return whether the configured local/Colab LLM endpoint is enabled for serving.
 
-    ``LOCAL_TUTOR_LLM_SERVE`` is deliberately insufficient on its own.  An
-    operator must point at a private acceptance record that ties the candidate
-    checksum to a completed sealed evaluation and an expert review.  A missing,
-    malformed, or stale record always leaves the deterministic coach in place.
+    Requires ``LOCAL_TUTOR_LLM_SERVE=1``. By default (``LOCAL_TUTOR_LLM_REQUIRE_MANIFEST=1``),
+    also validates the private ``acceptance_manifest.json`` record. Setting
+    ``LOCAL_TUTOR_LLM_REQUIRE_MANIFEST=0`` explicitly enables direct local pilot serving
+    when ``LOCAL_TUTOR_LLM_URL`` is configured (while keeping runtime ``socra_gate_check``
+    and self-repair active).
     """
     if os.getenv("LOCAL_TUTOR_LLM_SERVE", "").casefold() not in {"1", "true", "yes"}:
         return False
+    if os.getenv("LOCAL_TUTOR_LLM_REQUIRE_MANIFEST", "1").casefold() in {"0", "false", "no"}:
+        return bool(os.getenv("LOCAL_TUTOR_LLM_URL", "").strip())
     raw_path = os.getenv("LOCAL_TUTOR_LLM_ACCEPTANCE_MANIFEST", "").strip()
     if not raw_path:
         return False

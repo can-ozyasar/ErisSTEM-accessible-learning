@@ -1,0 +1,50 @@
+{
+  "model_name": "eristem-chatterbox-tr-t3-v5",
+  "release_tier": "research_preview",
+  "base_model": {
+    "repository": "ResembleAI/chatterbox",
+    "revision": "5bb1f6ee58e50c3b8d408bc82a6d3740c2db6e18",
+    "code_commit": "5de7a54aa4e5e2baadb0182dde554908b48b85c2",
+    "adapted_module": "T3 only (t3_mtl23ls_v3.safetensors); voice encoder (ve.pt) and S3Gen (s3gen.pt) frozen"
+  },
+  "artifact": {
+    "filename": "t3_mtl23ls_v3.safetensors",
+    "size_bytes": 2143989752,
+    "sha256": "8ec3a3312b9586a8650c38d2c8e8e8b6214851f13afbaa935ed4c9d598af8503"
+  },
+  "training": {
+    "dataset_source": "omersaidd/tts_nisan_kumru_tur",
+    "dataset_revision": "678712b026da89058feb010886de23983cc8563b",
+    "conditioning": "cross-reference same-speaker (>=6s ref from a different utterance) + transitive grouped split",
+    "accepted_utterances": 1602,
+    "train_utterances": 1478,
+    "val_utterances": 124,
+    "total_duration_seconds": 11703.85,
+    "optimizer_steps": 1500,
+    "monitor_loss_start": 6.027237,
+    "monitor_loss_step_1500": 4.929451,
+    "val_mean_loss_124": 5.038001
+  },
+  "evaluation": {
+    "dev_blind_ab_14_pairs_single_listener": {
+      "v5_preferred": 10,
+      "base_v3_preferred": 3,
+      "tie": 1,
+      "whisper_char_accuracy_base_v3": 0.9347,
+      "whisper_char_accuracy_v5": 0.9398,
+      "whisper_delta_pp": 0.51,
+      "synthesis_failures": 0
+    },
+    "new_history_blind_ab_8_pairs_numbers_fixed_single_listener": {
+      "v5_preferred": 3,
+      "base_v3_preferred": 5,
+      "tie": 0,
+      "note": "Demonstrates that V5 is an experimental domain/prosody adaptation, not a universal win over base V3 across all unseen texts."
+    },
+    "t4_latency_benchmark_13_samples": {
+      "base_v3_median_rtf": 0.9923,
+      "finetuned_median_rtf": 1.0016,
+      "batch_production_verified": "255+ Turkish history text units synthesized with 0 synthesis failures"
+    }
+  }
+}

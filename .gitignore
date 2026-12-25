@@ -22,3 +22,9 @@ build/
 .ruff_cache/
 apps/desktop/models/intent-router/
 apps/api/app/data/
+# Hugging Face yayın paketlerindeki büyük model ikilileri Git'e eklenmez (HF Hub'a yüklenir).
+hf_releases/**/*.onnx
+hf_releases/**/*.gguf
+hf_releases/**/*.safetensors
+hf_releases/**/*.bin
+hf_releases/**/sft_adapter/

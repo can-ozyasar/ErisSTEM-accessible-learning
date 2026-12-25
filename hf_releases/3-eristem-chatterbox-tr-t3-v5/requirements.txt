@@ -1,0 +1,7 @@
+torch>=2.4.0
+numpy>=1.26.0
+soundfile>=0.12.1
+safetensors>=0.4.5
+huggingface_hub>=0.26.0
+# Pinned official Chatterbox commit verified with V5 T3 weights:
+# pip install "git+https://github.com/resemble-ai/chatterbox.git@5de7a54aa4e5e2baadb0182dde554908b48b85c2"

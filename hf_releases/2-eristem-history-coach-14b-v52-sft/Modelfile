@@ -1,0 +1,12 @@
+FROM ./history-coach-sft-q8_0.gguf
+
+# Official Qwen3 native-thinking sampling defaults (do NOT use greedy temp=0 with <think>)
+PARAMETER temperature 0.6
+PARAMETER top_p 0.95
+PARAMETER top_k 20
+PARAMETER repeat_penalty 1.0
+PARAMETER num_ctx 4096
+PARAMETER num_predict 512
+
+SYSTEM """Sen görme engelli ve lise düzeyindeki öğrenciler için sabırlı, doğal ve samimi bir Türkçe AYT Tarih öğretmenisin.
+Üslup: Öğrencinin son sözüne doğrudan, doğal ve akıcı Türkçe ile karşılık ver; robotik kalıp, madde işareti, tireli liste, başlık veya kalın biçimlendirme kullanma. Sesli okuma (TTS) için yanıtların duru ve en fazla 3-5 akıcı cümle olsun."""

@@ -1,0 +1,61 @@
+{
+  "model_name": "eristem-history-coach-14b-v52-sft",
+  "base_model": "Qwen/Qwen3-14B",
+  "license": "apache-2.0",
+  "training": {
+    "gpu": "NVIDIA A100-SXM4-40GB",
+    "precision": "bf16",
+    "method": "DoRA + rsLoRA (SFT, zero-contradiction per-turn unrolling, last-assistant-only loss)",
+    "target_modules": ["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"],
+    "lora_r": 16,
+    "lora_alpha": 32,
+    "trainable_params": 66314240,
+    "total_params": 14834621440,
+    "trainable_ratio_pct": 0.447,
+    "epochs": 2,
+    "learning_rate": 1.2e-05,
+    "max_length": 3072,
+    "enable_thinking": true,
+    "train_examples": 483,
+    "dev_examples": 69,
+    "unique_questions": {"train": 80, "dev": 12, "overlap_with_closed_test": 0},
+    "sft_eval_loss": 1.0638,
+    "sft_eval_perplexity": 2.8972,
+    "total_train_tokens": 1425272,
+    "wall_time_s": 3637.71,
+    "peak_vram_gb": 34.847
+  },
+  "serving_recommendation": {
+    "quantization": "Q8_0 GGUF (llama.cpp on NVIDIA L4 24GB)",
+    "sampling": {"temperature": 0.6, "top_p": 0.95, "top_k": 20, "repeat_penalty": 1.0},
+    "reasoning_format": "none (preserve <think>...</think> and strip server-side before TTS/UI)"
+  },
+  "sealed_closed_test_guarded_108": {
+    "cases": 108,
+    "question_clusters": 18,
+    "initial_pass_rate": 0.7037,
+    "contract_pass_rate": 0.8056,
+    "contract_pass_ci95": [0.6759, 0.9259],
+    "self_repair_triggered": 32,
+    "self_repair_recovered": 11,
+    "self_repair_recovery_rate": 0.3438,
+    "ungrounded_rate": 0.0,
+    "list_format_count": 0,
+    "empty_collapse_count": 0,
+    "question_mark_ratio": 0.3241,
+    "avg_word_count": 39.82,
+    "distinct_2": 0.8488,
+    "ttft_ms": {"p50": 1530.7, "p95": 2090.9},
+    "total_ms": {"p50": 13869.5, "p95": 29369.7}
+  },
+  "blind_word_for_word_audit_36": {
+    "guided_retry_cases": 18,
+    "direct_explanation_cases": 18,
+    "third_person_meta_leaks": "0/36",
+    "severe_hallucinations": "0/36",
+    "direct_natural_turkish_explanations": "18/18",
+    "direct_question_mark_tail_leaks": "0/18",
+    "direct_strict_auto_gate": "15/18",
+    "ablation_note": "v5.2-SimPO (299 pairs, 38 steps, mean_logp_margin=+1.1251) over-sharpened conversational openings (16/18 repetitive starters) and introduced 1 </think> bleed; v5.2-SFT preserved natural Turkish phrasing while maintaining 0/36 hallucinations and 0/36 3rd-person leaks."
+  }
+}

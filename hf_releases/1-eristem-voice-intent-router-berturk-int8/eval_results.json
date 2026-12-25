@@ -1,0 +1,72 @@
+{
+  "model_name": "eristem-voice-intent-router-berturk-int8",
+  "base_model": "dbmdz/bert-base-turkish-cased",
+  "license": "MIT",
+  "num_labels": 60,
+  "dataset_splits": {
+    "train": 4165,
+    "val": 534,
+    "test_heldout": 519,
+    "test_hard_freeform": 23,
+    "leakage_train_vs_heldout": 0,
+    "leakage_train_vs_hard": 0
+  },
+  "paired_local_cpu_benchmark": {
+    "hardware": "AMD Ryzen 7 5700U (16 logical cores, AC=1, performance governor, onnxruntime 1.32.0, 4 threads)",
+    "disk_mb": 106.32,
+    "cold_load_ms": 377.7,
+    "rss_delta_mb": 204.91,
+    "latency_ms": {
+      "samples": 542,
+      "mean": 33.97,
+      "p50": 33.74,
+      "p95": 35.6,
+      "p99": 38.83
+    },
+    "recommended_production_threshold": 0.55,
+    "ultra_safe_threshold": 0.75,
+    "thresholds": {
+      "0.35": {
+        "heldout_accuracy": 0.973,
+        "heldout_macro_f1": 0.9301,
+        "heldout_abstain": "35/41",
+        "hard_freeform_accuracy": 0.7391,
+        "hard_freeform_false_actions": 1
+      },
+      "0.55": {
+        "heldout_accuracy": 0.973,
+        "heldout_macro_f1": 0.947,
+        "heldout_abstain": "37/41",
+        "hard_freeform_accuracy": 0.6522,
+        "hard_freeform_false_actions": 0
+      },
+      "0.75": {
+        "heldout_accuracy": 0.9576,
+        "heldout_macro_f1": 0.9141,
+        "heldout_abstain": "41/41",
+        "hard_freeform_accuracy": 0.5217,
+        "hard_freeform_false_actions": 0
+      }
+    }
+  },
+  "baselines_comparison": {
+    "qwen2_5_1_5b_ollama_q4km_same_cpu": {
+      "disk_mb": 986.0,
+      "approx_ram_mb": 1100.0,
+      "p50_ms": 755.0,
+      "p95_ms": 7123.0,
+      "hard_freeform_accuracy": 0.261,
+      "hard_freeform_false_actions": 1
+    },
+    "bilge_embedding_1b_lora_colab_l4": {
+      "est_int8_mb": 1212.7,
+      "colab_cpu_fp32_p50_ms": 345.95,
+      "colab_cpu_fp32_p95_ms": 514.52,
+      "heldout_accuracy": 0.9672,
+      "heldout_macro_f1": 0.9588,
+      "heldout_abstain": "40/41",
+      "hard_freeform_accuracy": 0.6957,
+      "hard_freeform_false_actions": 0
+    }
+  }
+}

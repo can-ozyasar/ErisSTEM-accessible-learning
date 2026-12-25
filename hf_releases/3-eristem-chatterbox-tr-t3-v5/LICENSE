@@ -1,0 +1,29 @@
+MIT License (Code & Model Card) + Ethical Voice-Rights Notice
+
+Copyright (c) 2026 Muhammed Can Özyaşar — ErişSTEM Project
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of the software, training/inference scripts, and documentation files in this
+repository (the "Software"), to deal in the Software without restriction,
+including without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, subject to the
+following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+---
+IMPORTANT VOICE RIGHTS & RESEARCH-ONLY NOTICE FOR TTS WEIGHTS:
+1. Base Model: Derived from ResembleAI/chatterbox (MIT License,
+   revision 5bb1f6ee58e50c3b8d408bc82a6d3740c2db6e18).
+2. Fine-Tuning Audio Source: T3 weights were adapted using filtered Turkish
+   single-speaker speech streamed from `omersaidd/tts_nisan_kumru_tur`
+   (revision 678712b026da89058feb010886de23983cc8563b). No raw audio,
+   transcripts, or reference speaker WAV files are redistributed here.
+3. Responsible Use: These experimental T3 weights are intended strictly for
+   non-commercial academic research and accessible educational speech
+   synthesis. Do NOT use this checkpoint for unauthorized voice cloning,
+   impersonation, deception, or commercial voice products without explicit
+   written consent of the target voice actor.
+
+THE SOFTWARE AND WEIGHTS ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND.

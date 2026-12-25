@@ -1,5 +1,6 @@
 {
   "model_name": "eristem-history-coach-14b-v52-sft",
+  "hf_repo_id": "canoz3/eristem-history-coach-14b-v52-sft",
   "base_model": "Qwen/Qwen3-14B",
   "license": "apache-2.0",
   "training": {
@@ -30,6 +31,16 @@
     "sampling": {"temperature": 0.6, "top_p": 0.95, "top_k": 20, "repeat_penalty": 1.0},
     "reasoning_format": "none (preserve <think>...</think> and strip server-side before TTS/UI)"
   },
+  "version_ablation_sealed_108": [
+    {"version": "14b-v2-sft", "contract_pass_rate": 0.9074, "ungrounded_rate": 0.0648, "question_mark_ratio": 0.3426, "distinct_2": 0.7227, "ttft_p50_ms": 693.0},
+    {"version": "14b-v2-simpo", "contract_pass_rate": 0.9630, "ungrounded_rate": 0.1111, "question_mark_ratio": 0.5278, "distinct_2": 0.7707, "ttft_p50_ms": 473.1},
+    {"version": "14b-v2-simpo-guarded", "contract_pass_rate": 0.8796, "ungrounded_rate": 0.1019, "question_mark_ratio": 0.4630, "distinct_2": 0.7741, "ttft_p50_ms": 555.3},
+    {"version": "8b-v3-q8", "contract_pass_rate": 0.7593, "ungrounded_rate": 0.0, "question_mark_ratio": 0.9815, "distinct_2": 0.8468, "ttft_p50_ms": 483.6},
+    {"version": "14b-v3-q4km", "contract_pass_rate": 0.7315, "ungrounded_rate": 0.0, "question_mark_ratio": 0.9722, "distinct_2": 0.8406, "ttft_p50_ms": 540.4},
+    {"version": "14b-v3-q8", "contract_pass_rate": 0.7500, "ungrounded_rate": 0.0, "question_mark_ratio": 0.9815, "distinct_2": 0.8420, "ttft_p50_ms": 635.4},
+    {"version": "14b-v4-q8", "contract_pass_rate": 0.5833, "ungrounded_rate": 0.0, "question_mark_ratio": 0.1296, "distinct_2": 0.8294, "ttft_p50_ms": 549.9},
+    {"version": "14b-v52-sft-guarded", "contract_pass_rate": 0.8056, "ungrounded_rate": 0.0, "question_mark_ratio": 0.3241, "distinct_2": 0.8488, "ttft_p50_ms": 1530.7}
+  ],
   "sealed_closed_test_guarded_108": {
     "cases": 108,
     "question_clusters": 18,

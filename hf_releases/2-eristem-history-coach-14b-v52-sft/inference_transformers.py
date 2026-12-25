@@ -11,7 +11,8 @@ from prompt_contract import build_tutor_messages_v5, extract_thinking_block, str
 
 def main() -> None:
     base_model_id = "Qwen/Qwen3-14B"
-    adapter_id = os.environ.get("ERISTEM_ADAPTER_PATH", "./sft_adapter")
+    adapter_id = os.environ.get("ERISTEM_ADAPTER_PATH", "canoz3/eristem-history-coach-14b-v52-sft")
+    subfolder = None if os.path.isdir(adapter_id) else "sft_adapter"
 
     tokenizer = AutoTokenizer.from_pretrained(base_model_id)
     base = AutoModelForCausalLM.from_pretrained(
@@ -19,7 +20,7 @@ def main() -> None:
         torch_dtype=torch.bfloat16,
         device_map="auto",
     )
-    model = PeftModel.from_pretrained(base, adapter_id)
+    model = PeftModel.from_pretrained(base, adapter_id, subfolder=subfolder)
     model.eval()
 
     messages = build_tutor_messages_v5(

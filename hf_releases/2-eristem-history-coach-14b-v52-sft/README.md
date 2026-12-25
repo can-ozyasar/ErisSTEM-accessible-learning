@@ -37,148 +37,92 @@ model-index:
           - type: ungrounded_rate
             value: 0.0
             name: Ungrounded Hallucination Rate
-          - type: initial_pass_rate
-            value: 0.7037
-            name: Initial Pass Rate (Before Self-Repair)
           - type: distinct_2
             value: 0.8488
             name: Lexical Diversity (Distinct-2)
 ---
 
-# ErişSTEM History Coach 14B (`v5.2-SFT`)
+# ErişSTEM Tarih Öğretmeni 14B (`v5.2-SFT`) — Qwen3-14B
 
-> **Language / Dil:** [English](#english-documentation) · [Türkçe](#türkçe-dokümantasyon)
+> **Dil / Language:** [Türkçe](#-türkçe) · [English](#-english)
 
-A Turkish, **evidence-grounded Socratic & Direct-Explanation History Tutor** fine-tuned from [`Qwen/Qwen3-14B`](https://huggingface.co/Qwen/Qwen3-14B) (`Apache-2.0`) on an `NVIDIA A100-SXM4-40GB` using **BF16 DoRA + rsLoRA**, **zero-contradiction per-turn unrolling (`last-assistant-only` loss)**, and **native first-person Turkish `<think>...</think>` internal reasoning**.
+![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-10b981.svg)
+![Base: Qwen3-14B](https://img.shields.io/badge/Base-Qwen3--14B-0ea5e9.svg)
+![Method: BF16 DoRA+rsLoRA](https://img.shields.io/badge/BF16-DoRA%2BrsLoRA-6366f1.svg)
+![Hallucination: 0.0%](https://img.shields.io/badge/Ungrounded-0.0%25-10b981.svg)
 
-Built for **ErişSTEM**, an accessible voice-first learning platform for visually impaired high-school (YKS/AYT) students, every spoken response is crafted as calm, natural, 3–5 sentence Turkish prose ready for direct Text-to-Speech (TTS) playback — with zero markdown, zero bullet lists, and **`0.0%` ungrounded claims** on the 108-case sealed evaluation suite.
-
----
-
-<a id="english-documentation"></a>
-## English Documentation
-
-### Why `v5.2-SFT`? Key Engineering Findings Across 5 Generations
-
-This release documents a complete, empirical fine-tuning journey (`v2 -> v3 -> v4 -> v5.1 -> v5.2-SimPO -> v5.2-SFT`) on the **exact same 108-case sealed `closed_test` split** (`18` unseen question clusters, `0%` overlap with train/dev):
-
-1. **Why Paper Metrics Alone Mislead (`v2`):** `v2-SimPO` reached `96.30%` surface contract pass, **but suffered `11.11%` ungrounded hallucinations** (`10.19%` even guarded) and low lexical diversity (`Distinct-2 = 0.77`).
-2. **Why Over-Constraining Destroys Pedagogy (`v3`):** Tightening format rules drove ungrounded claims to `0.0%`, **but collapsed the tutor into robotic question-asking (`98.15%` question-mark ratio)** regardless of what the student actually asked.
-3. **Why Multi-Turn `--train-all-turns` Leaks Answers (`v4`):** Training all assistant turns under one static system prompt caused state contradiction between hidden-answer turns (`guided_retry`) and revealed-answer turns (`direct_explanation`), dropping pass rate to `58.33%` with `14/18` early answer leaks in blind review.
-4. **The `v5` Architectural Fix:** Unrolling every dialogue turn into its own state-consistent prefix (`last-assistant-only` loss) + native first-person Turkish `<think>...</think>` verification + partial-evidence honesty.
-5. **Why `v5.2-SFT` Beat `v5.2-SimPO`:** In `36` word-for-word blind audits (`18` guided + `18` direct), `v5.2-SimPO` (`299` pairs, `38` steps, `mean_logp_margin = +1.1251`) over-sharpened conversational Turkish (`16/18` repetitive `"Çok..."` openers and `1` `</think>` token bleed). **`v5.2-SFT`** (`eval_loss = 1.0638`) kept `0/36` hallucinations, `0/36` 3rd-person leaks, **`18/18` natural varied direct explanations**, and the **highest lexical diversity (`Distinct-2 = 0.8488`)** of any run.
+![Ablasyon ve Kör Denetim Özeti](./assets/ablation_chart.svg)
 
 ---
 
-### Quantitative Model Evolution & Ablation Benchmarks
+## 🇹🇷 Türkçe
 
-#### 1. Sealed `closed_test` (`n = 108` cases / `18` unseen question clusters, `0` train/dev overlap)
+### Ne İşe Yarar?
+Görme engelli ve lise/YKS düzeyindeki öğrenciler için [`Qwen/Qwen3-14B`](https://huggingface.co/Qwen/Qwen3-14B) (`Apache-2.0`) tabanından `A100` üzerinde **BF16 DoRA + rsLoRA** ile eğitilmiş, **kaynak kanıtına bağlı Türkçe Sokratik & Doğrudan Anlatım Tarih Öğretmenidir**.
 
-| Model Generation | Mode / Serving | Contract Pass | Ungrounded Rate | Question `?` Ratio | Lexical Diversity (`Distinct-2`) | TTFT `p50` | Key Diagnosis |
+- **İki Net Öğretim Modu:** Çözüm kapalıyken (`guided_retry`) doğru şıkkı ifşa etmeden kavramı netleştirip öğrenciyi düşündürür; çözüm açıldığında (`direct_explanation`) kanıta dayalı 3–5 cümlelik akıcı açıklama sunar.
+- **Sesli Okuma (TTS) Odaklı Doğal Türkçe:** Madde işareti, yıldız veya markdown kullanmaz; doğrudan TTS'e gönderilebilecek duru Türkçe paragraflar üretir.
+- **Yerleşik Türkçe `<think>` & Kısmi-Kanıt Dürüstlüğü:** Yanıt üretmeden önce `<think>...</think>` içinde kanıt ve sızıntı kontrolü yapar; sorulan kavram verilen kanıtta yoksa uydurmak yerine dürüstçe belirtir.
+
+### 5 Nesillik Ölçümlü Ablasyon (`closed_test`, `n=108` · 0 Sızıntı)
+
+| Sürüm | Sunum / Yöntem | Sözleşme Geçişi | Kanıtsız Uydurma | Soru `?` Oranı | Çeşitlilik (`D2`) | TTFT `p50` | Temel Teşhis |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :--- |
-| `14B v2-SFT` | Non-thinking (`vLLM`) | `90.74%` | `6.48%` | `34.26%` | `0.7227` | `693 ms` | Hallucinated dates/facts |
-| `14B v2-SimPO` | Non-thinking (`vLLM FP8`) | `96.30%` | `11.11%` | `52.78%` | `0.7707` | `473 ms` | High surface pass, high ungrounded rate |
-| `14B v2-SimPO` (Guarded) | Non-thinking + Guard | `87.96%` | `10.19%` | `46.30%` | `0.7741` | `555 ms` | Guard alone couldn't eliminate `v2` hallucinations |
-| `8B v3` (`Q8_0`) | Non-thinking (`llama.cpp`) | `75.93%` | **`0.0%`** | `98.15%` | `0.8468` | `484 ms` | Robotic forced question endings |
-| `14B v3` (`Q4_K_M`) | Non-thinking (`llama.cpp`) | `73.15%` | **`0.0%`** | `97.22%` | `0.8406` | `540 ms` | Robotic forced question endings |
-| `14B v3` (`Q8_0`) | Non-thinking (`llama.cpp`) | `75.00%` | **`0.0%`** | `98.15%` | `0.8420` | `635 ms` | Robotic forced question endings |
-| `14B v4` (`Q8_0`) | `--train-all-turns` | `58.33%` | **`0.0%`** | `12.96%` | `0.8294` | `550 ms` | Multi-turn state contradiction → early leaks |
-| **`14B v5.2-SFT` (Production)** | **Native `<think>` + `Q8_0` + SocraGate** | **`80.56%`** *(CI: `[67.6%, 92.6%]`)* | **`0.0%`** *(CI: `[0.0%, 0.0%]`)* | **`32.41%`** *(balanced)* | **`0.8488`** *(highest)* | **`1,531 ms`** | **Best balance: zero hallucinations + natural prose + zero leaks** |
+| `14B v2-SimPO` | Non-thinking (`vLLM FP8`) | `%96.30` | `%11.11` | `%52.78` | `0.7707` | `473 ms` | Yüzey geçişi yüksek, uydurma yüksek |
+| `14B v3` (`Q8_0`) | Non-thinking (`llama.cpp`) | `%75.00` | **`%0.0`** | `%98.15` | `0.8420` | `635 ms` | Robotik zorunlu `?` kalıbı |
+| `14B v4` (`Q8_0`) | `--train-all-turns` | `%58.33` | **`%0.0`** | `%12.96` | `0.8294` | `550 ms` | Çok turlu durum çelişkisi → erken ifşa |
+| **`14B v5.2-SFT` (Final)** | **Yerleşik `<think>` + `Q8_0` + SocraGate** | **`%80.56`** *(87/108)* | **`%0.0`** *(0/108)* | **`%32.41`** *(dengeli)* | **`0.8488`** *(en yüksek)* | **`1,531 ms`** | **Sıfır uydurma + doğal dil + sıfır sızıntı** |
 
-*`v5.2-SFT` guarded breakdown (`n=108`): Initial pass `70.37%` (`76/108`), Self-Repair triggered `32` times with `34.38%` recovery (`+11` → `87/108 = 80.56%`), `0/108` markdown/list violations, `0/108` empty collapses, mean spoken length `39.8 words`.*
+> **Neden `v5.2-SimPO` Yerine `v5.2-SFT`?** `36` kelimesi kelimesine kör uzman denetiminde `v5.2-SimPO` (`margin=+1.125`) doğrudan anlatımları aşırı sertleştirip `16/18` tekrarlı açılış ve `1` `</think>` sızıntısı üretti; **`v5.2-SFT`** (`eval_loss=1.0638`) **`0/36` halüsinasyon**, **`0/36` 3. şahıs sızıntısı** ve **`18/18` doğal Türkçe açıklama** ile final üretim modeli seçildi.
 
-#### 2. Word-for-Word Blind Expert Audit (`n = 36` unseen cases: `18` Guided + `18` Direct)
+### Hızlı Başlangıç
 
-| Audit Dimension | `v5.1` | `v5.2-SimPO` (`margin=+1.125`) | **`v5.2-SFT` (Production Winner)** |
-| :--- | :---: | :---: | :---: |
-| 3rd-Person Meta Leaks (`"Öğrenci..."`) | `4 / 18` | `0 / 36` | **`0 / 36`** |
-| Severe Historical Hallucinations | `2 / 18` | `0 / 36` | **`0 / 36`** |
-| Natural Varied Direct Explanations | Mixed | `2 / 18` *(16 repetitive `"Çok..."` openers)* | **`18 / 18`** |
-| Direct Mode `?` Tail Leaks | `0 / 18` | `0 / 18` | **`0 / 18`** |
-| `</think>` Token Bleed | `0 / 36` | `1 / 36` | **`0 / 36`** |
+> **Önemli Qwen3 `<think>` Kuralı:** Mutlaka `temperature=0.6`, `top_p=0.95`, `top_k=20`, `repeat_penalty=1.0` kullanın (`temperature=0` tekrar döngüsüne yol açar). `llama-server`'da `--reasoning-format none` verin ve TTS/UI öncesi `<think>...</think>` bloğunu [`prompt_contract.py`](./prompt_contract.py) ile ayıklayın.
 
----
-
-### Training Hyperparameters
-
-| Parameter | Value |
-| :--- | :--- |
-| Base Model | [`Qwen/Qwen3-14B`](https://huggingface.co/Qwen/Qwen3-14B) (`14.83B` params, `Apache-2.0`) |
-| Hardware & Precision | `NVIDIA A100-SXM4-40GB`, native `BF16` (`peak VRAM: 34.85 GB`) |
-| Adapter Architecture | `DoRA + rsLoRA` (`r=16`, `alpha=32`, `q/k/v/o/gate/up/down_proj`) |
-| Trainable Parameters | `66,314,240` (`0.447%`) |
-| Optimization | `2` epochs, `lr=1.2e-5` cosine schedule, `max_length=3072`, `last-assistant-only` loss |
-| Dataset Scope | `92` unique questions (`80` train / `12` dev, `0` closed_test overlap) → `483` SFT / `69` dev |
-| Training Tokens & Wall Time | `1,425,272` tokens, `3,637.7 s` (`~60.6 min`) |
-| Final Dev Evaluation | `eval_loss = 1.0638`, `perplexity = 2.8972` |
-
----
-
-### Quickstart & Serving
-
-> **Critical Qwen3 Thinking Rule:** Always use `temperature=0.6`, `top_p=0.95`, `top_k=20`, `repeat_penalty=1.0`. Never use greedy decoding (`temperature=0`) with `<think>`. In `llama-server`, pass `--reasoning-format none` and strip `<think>...</think>` via [`prompt_contract.py`](./prompt_contract.py) before TTS/UI display.
-
-#### Option 1 — `llama.cpp` (`Q8_0 GGUF` on 24 GB GPU: L4 / RTX 3090 / 4090)
-
+**1) `llama.cpp` (`Q8_0 GGUF` — 24 GB GPU: L4 / RTX 3090 / 4090):**
 ```bash
-llama-server \
-  -m history-coach-sft-q8_0.gguf \
-  --alias eristem-history-coach \
-  --host 127.0.0.1 --port 8000 \
-  -ngl 99 -c 4096 --reasoning-format none
+llama-server -m history-coach-sft-q8_0.gguf --alias eristem-history-coach \
+  --host 127.0.0.1 --port 8000 -ngl 99 -c 4096 --reasoning-format none
+python inference_llama_cpp.py
 ```
 
-Then run [`inference_llama_cpp.py`](./inference_llama_cpp.py).
-
-#### Option 2 — Hugging Face `transformers` + `peft` (`sft_adapter/`)
-
+**2) `transformers` + `peft` (`sft_adapter/`):**
 ```python
 import torch
 from peft import PeftModel
 from transformers import AutoModelForCausalLM, AutoTokenizer
-from prompt_contract import build_tutor_messages_v5, strip_thinking_block
 
-base_id = "Qwen/Qwen3-14B"
-tokenizer = AutoTokenizer.from_pretrained(base_id)
-base = AutoModelForCausalLM.from_pretrained(base_id, torch_dtype=torch.bfloat16, device_map="auto")
+base = AutoModelForCausalLM.from_pretrained("Qwen/Qwen3-14B", torch_dtype=torch.bfloat16, device_map="auto")
 model = PeftModel.from_pretrained(base, "canoz3/eristem-history-coach-14b-v52-sft", subfolder="sft_adapter")
 ```
+Tam örnekler: [`inference_transformers.py`](./inference_transformers.py) · [`inference_llama_cpp.py`](./inference_llama_cpp.py) · [`Modelfile`](./Modelfile).
 
-See the full runnable script in [`inference_transformers.py`](./inference_transformers.py).
-
----
-
-### Copyright Hygiene & Limitations
-
-- **Zero Copyrighted Textbooks or Private Questions Redistributed:** This repository publishes **only** model weights, prompt contracts, inference code, and aggregate benchmark metrics. No copyrighted MEB textbook PDFs or sealed exam items are included.
-- **Intended Scope:** Turkish high-school / YKS-AYT History tutoring grounded in a supplied reference passage. Pair with `check_socra_gate` in [`prompt_contract.py`](./prompt_contract.py) for strict production deployments.
+### Eğitim Özeti & Telif Hijyeni
+- **Donanım & Ayarlar:** `NVIDIA A100-SXM4-40GB` (`34.85 GB` VRAM), `BF16 DoRA+rsLoRA` (`r=16`, `alpha=32`, 7 projeksiyon, `%0.447` eğitilebilir parametre), `2 epoch`, `lr=1.2e-5`, `max_length=3072`, `last-assistant-only` kayıp, `92` benzersiz soru (`483` SFT / `69` dev, `closed_test` ile `0` çakışma).
+- **Telif Koruması:** Bu depoda **yalnızca** eğitilmiş model ağırlıkları, açık prompt sözleşmesi, çıkarım kodları ve toplu metrikler paylaşılır; telifli MEB kitap PDF'leri veya kapalı sınav soruları kesinlikle yer almaz.
 
 ---
 
-<a id="türkçe-dokümantasyon"></a>
-## Türkçe Dokümantasyon
+## 🇬🇧 English
 
-### Bu Model Ne İşe Yarar?
+### Overview
+An **evidence-grounded Turkish Socratic & Direct-Explanation History Tutor** fine-tuned from [`Qwen/Qwen3-14B`](https://huggingface.co/Qwen/Qwen3-14B) (`Apache-2.0`) on an `NVIDIA A100-SXM4-40GB` using **BF16 DoRA + rsLoRA**, **zero-contradiction per-turn unrolling (`last-assistant-only` loss)**, and **native first-person Turkish `<think>...</think>` verification**.
 
-**ErişSTEM Tarih Öğretmeni 14B (`v5.2-SFT`)**, görme engelli ve lise/YKS düzeyindeki öğrenciler için **verilen kaynak kanıtına sadık kalan**, cevabı hemen ifşa etmeden rehberlik eden (Sokratik `guided_retry`) ve çözüm açıldığında akıcı, sesli okumaya (TTS) uygun 3–5 cümlelik Türkçe açıklamalar sunan açık ağırlıklı bir öğretmen modelidir.
+Built for **ErişSTEM** (a voice-first learning platform for visually impaired students), it outputs clean 3–5 sentence TTS-ready Turkish prose with zero markdown/lists and **`0.0%` ungrounded hallucinations** across `108` sealed test cases.
 
-### Neden `v5.2-SFT` Seçildi? (`v2 → v5.2` Evrim Özeti)
+### Key Empirical Findings (`v2 → v5.2-SFT`)
+1. **`v2` (`SimPO`):** High surface pass (`96.30%`), **but `11.11%` ungrounded claims** — demonstrating why surface gates alone miss factual drift.
+2. **`v3` (`8B/14B`):** Eliminated ungrounded claims (`0.0%`), **but collapsed into `98.15%` forced question endings**.
+3. **`v4` (`--train-all-turns`):** Training hidden-answer and revealed-answer turns under one static system prompt caused state contradiction (`58.33%` pass, early leaks).
+4. **`v5.2-SFT` vs. `v5.2-SimPO` (`n=36` blind audit):** Per-turn unrolling + native Turkish `<think>` eliminated both hallucinations (`0/36`) and 3rd-person meta leaks (`0/36`). While `v5.2-SimPO` (`margin=+1.125`) over-sharpened phrasing (`16/18` repetitive openers + `1` `</think>` bleed), **`v5.2-SFT`** delivered **`18/18` natural varied explanations**, **`80.56%` guarded compliance** (`CI95: [67.6%, 92.6%]`), **`0.0%` ungrounded rate**, and the highest **`Distinct-2` (`0.8488`)**.
 
-Aynı `108` vakalık kilitli kapalı testte (`closed_test`, eğitim/doğrulama ile `0` çakışma):
-- **`v2-SimPO`:** Yüzey geçişi `%96.30` görünse de **`%11.11` kanıtsız uydurma** yaptı.
-- **`v3` (`8B/14B`):** Kanıtsız uydurma `%0.0`'a indi ancak model robotik biçimde **`%98.15` oranında soru işaretiyle biten kalıba** sıkıştı.
-- **`v4`:** Çok turlu tek sistem istemi çelişkisi nedeniyle geçiş oranı `%58.33`'e düştü ve erken cevap ifşası arttı.
-- **`v5.2-SimPO`:** `margin=+1.1251` ile aşırı hizalandığı için doğrudan anlatımlarda `16/18` tekrarlı açılış ve `1` adet `</think>` sızıntısı oluşturdu.
-- **`v5.2-SFT` (Final Üretim Modeli):** Sıfır çelişkili tur bazlı unrolling (`last-assistant-only` kayıp) ve yerleşik Türkçe `<think>...</think>` iç kontrolüyle **`%80.56` korumalı geçiş**, **`%0.0` kanıtsız uydurma**, tüm serilerdeki en yüksek dil çeşitliliği (**`Distinct-2 = 0.8488`**) ve `36` kör uzman denetiminde **`0/36` halüsinasyon, `0/36` 3. şahıs sızıntısı, `18/18` doğal Türkçe açıklama** elde etti.
-
-### Telif ve Kullanım Kuralları
-
-- Bu Hugging Face deposu yalnızca **eğitilmiş model ağırlıklarını (`sft_adapter/` ve `Q8_0 GGUF`)**, açık prompt sözleşmesini ([`prompt_contract.py`](./prompt_contract.py)), çıkarım örneklerini ve toplu ölçüm metriklerini içerir; telifli MEB ders kitapları veya kapalı sınav soruları **paylaşılmaz**.
-- `llama.cpp` ile sunarken mutlaka `--reasoning-format none` ve resmi Qwen3 örneklemesi (`temperature=0.6`, `top_p=0.95`, `top_k=20`, `repeat_penalty=1.0`) kullanın; `<think>...</think>` bloğunu `strip_thinking_block` ile ayıklayıp TTS'e temiz Türkçe metin gönderin.
+### Serving & Limitations
+- Use official Qwen3 thinking sampling (`temperature=0.6`, `top_p=0.95`, `top_k=20`, `repeat_penalty=1.0`), pass `--reasoning-format none` in `llama-server`, and strip `<think>...</think>` with [`prompt_contract.py`](./prompt_contract.py) before UI/TTS.
+- Specialized for Turkish high-school History tutoring with supplied reference passages; pair with `check_socra_gate` for strict no-leak educational deployments. No copyrighted textbooks or sealed evaluation items are redistributed.
 
 ---
 
-## Citation / Atıf
+## Atıf / Citation
 
 ```bibtex
 @misc{ozyasar2026eristem_history_coach,
